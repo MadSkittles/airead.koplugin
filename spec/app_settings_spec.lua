@@ -1,0 +1,132 @@
+-- App 设置 / 阅读设置: switches backed by KOReader and plugin settings.
+package.path = "./?.lua;./?/init.lua;" .. package.path
+local checks = 0
+local function expect(condition, message)
+    checks = checks + 1
+    if not condition then error(message or ("check " .. checks .. " failed"), 2) end
+end
+
+local global = { screensaver_type = "random_image", highlight_drawing_style = "lighten" }
+G_reader_settings = {
+    readSetting = function(_self, key) return global[key] end,
+    saveSetting = function(_self, key, value) global[key] = value end,
+}
+package.preload["ui/uimanager"] = function()
+    return { show = function() end, close = function() end, scheduleIn = function() end, setDirty = function() end }
+end
+package.preload["airead.lib.plugin_util"] = function()
+    return { tr = function(text) return text end, T = function(text, ...)
+        local values = { ... }
+        return (text:gsub("%%(%d)", function(index) return tostring(values[tonumber(index)]) end))
+    end }
+end
+
+local dialogs = {}
+package.preload["ui/widget/buttondialog"] = function()
+    return { new = function(_self, options) dialogs[#dialogs + 1] = options; return options end }
+end
+
+package.preload["ffi/blitbuffer"] = function()
+    return { COLOR_BLACK = 0, COLOR_WHITE = 1, COLOR_DARK_GRAY = 2, COLOR_LIGHT_GRAY = 3, COLOR_GRAY = 4 }
+end
+package.preload["device"] = function() return { screen = { scaleBySize = function(_self, value) return value end } } end
+package.preload["ui/font"] = function()
+    return { getFace = function(_self, name, size) return { name = name, size = size } end }
+end
+local Theme = require("airead.ui.app.theme")
+
+local AppSettings = require("airead.ui.app_settings")
+local stored = { cache = { auto_prefetch_next_chapter = false } }
+local host = setmetatable({
+    settings = {
+        get = function(_self, key, default) if stored[key] ~= nil then return stored[key] end return default end,
+        set = function(_self, key, value) stored[key] = value end,
+        flush = function() end,
+    },
+}, { __index = AppSettings })
+
+-- 封面壁纸: book cover as screensaver, restoring the previous screensaver when turned off.
+expect(host:coverWallpaperOn() == false, "cover wallpaper off")
+host:setCoverWallpaper(true)
+expect(global.screensaver_type == "cover" and host:coverWallpaperOn(), "cover wallpaper on")
+host:setCoverWallpaper(false)
+expect(global.screensaver_type == "random_image", "previous screensaver restored")
+
+-- 默认划线样式: 浅灰色块 (lighten) <-> 实线 (underscore).
+expect(host:highlightStyleName() == "Gray block", "gray block")
+host:toggleHighlightStyle()
+expect(global.highlight_drawing_style == "underscore" and host:highlightStyleName() == "Solid line", "solid line")
+
+-- 左侧点击下一页 and 正文首行缩进 (default for new books) live in the reader settings.
+expect(host:leftTapNextOn() == false, "left tap off by default")
+host:setLeftTapNext(true)
+expect(host:leftTapNextOn() and stored.reader_chrome.left_tap_next == true, "left tap on")
+expect(host:defaultIndentOn() == true, "indent default on")
+host:setDefaultIndent(false)
+expect(stored.reader_chrome.typeset_defaults.indent == false and not host:defaultIndentOn(), "indent default off")
+
+-- 相邻章节预加载 is the open-source prefetch switch.
+host:setPrefetch(true)
+expect(stored.cache.auto_prefetch_next_chapter == true and host:prefetchOn(), "prefetch on")
+
+-- Rows of the reading settings page.
+local rows = host:readingSettingsRows()
+local titles = {}
+for _i, row in ipairs(rows) do titles[#titles + 1] = row.title end
+expect(table.concat(titles, ",") == "Cover as screensaver,Reading status bar,Corner long-press,Default highlight style,"
+    .. "Left tap turns to the next page,Body first-line indent,Two columns in landscape,Preload the next chapter",
+    table.concat(titles, ","))
+expect(host:dualColumnOn(), "two columns on by default")
+host:setDualColumn(false)
+expect(not host:dualColumnOn() and stored.reader_chrome.dual_column == false, "two columns off")
+
+-- 四角长按 page: one row per corner with its action; a chooser sets it.
+local corners = { top_left = "none", top_right = "bookmark", bottom_left = "none", bottom_right = "refresh" }
+host.chromeCornerActions = function() return corners end
+host.chromeSetCornerAction = function(_self, corner, action) corners[corner] = action end
+local refreshed = 0
+local shell = { refresh = function() refreshed = refreshed + 1 end }
+local corner_rows = host:cornerSettingsRows(shell)
+local labels = {}
+for _i, row in ipairs(corner_rows) do labels[#labels + 1] = row.title .. "=" .. row.subtitle_func() end
+expect(table.concat(labels, ",") == "Top left=Not set,Top right=Add/remove bookmark,Bottom left=Not set,"
+    .. "Bottom right=Full refresh", table.concat(labels, ","))
+corner_rows[1].link()
+local dialog = dialogs[#dialogs]
+local choices = {}
+for _i, row in ipairs(dialog.buttons) do choices[#choices + 1] = row[1].text end
+expect(dialog.title == "Top left" and table.concat(choices, ",") == "✓ Not set,Add/remove bookmark,Full refresh",
+    "chooser marks the current action: " .. table.concat(choices, ","))
+dialog.buttons[3][1].callback()
+expect(corners.top_left == "refresh" and refreshed == 1 and corner_rows[1].subtitle_func() == "Full refresh",
+    "choice saved and shown")
+
+-- 字体大小: App interface text (小 / 标准 / 大 / 特大), applied at once and saved.
+expect(host:fontSizeName() == "Standard", "standard text size")
+host:setAppFontScale(1.1)
+expect(stored.app_ui.font_scale == 1.1 and Theme.fontScale() == 1.1 and host:fontSizeName() == "Large", "large text")
+host:chooseAppFontScale(shell)
+local font_dialog = dialogs[#dialogs]
+local options = {}
+for _i, row in ipairs(font_dialog.buttons) do options[#options + 1] = row[1].text end
+expect(table.concat(options, ",") == "Small,Standard,✓ Large,Extra large", table.concat(options, ","))
+local before = refreshed
+font_dialog.buttons[1][1].callback()
+expect(stored.app_ui.font_scale == 0.9 and Theme.fontScale() == 0.9 and refreshed == before + 1, "small text chosen")
+-- 版本更新: the update channel (this project's releases); a found version shows on the row.
+local update_calls = 0
+host.version = "1.0.0"
+host.updater = {
+    available_version = function() return nil end,
+    show_cached_update = function() update_calls = update_calls + 1 end,
+}
+local version_row = host:versionUpdateRow()
+expect(version_row.title == "Version update" and version_row.subtitle == "AIRead 1.0.0", version_row.subtitle)
+version_row.link()
+expect(update_calls == 1, "tapping the row checks for updates")
+host.updater.available_version = function() return "1.0.1" end
+version_row = host:versionUpdateRow()
+expect(version_row.subtitle == "AIRead 1.0.0 · v1.0.1 available", version_row.subtitle)
+version_row.link()
+expect(update_calls == 2, "tapping the row offers the found version")
+print(("app_settings_spec: %d checks"):format(checks))

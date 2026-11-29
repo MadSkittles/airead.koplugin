@@ -1,0 +1,40 @@
+AIRead (airead.koplugin)
+Copyright (C) 2026 MadSkittles and contributors
+
+Based on WeRead KOReader Plugin, https://github.com/finlater/weread.koplugin
+Copyright (C) 2026 finlater and contributors
+
+The project source code is licensed under the GNU Affero General Public
+License version 3. See LICENSE for the complete license text.
+
+Third-party material:
+
+- fonts/NotoEmoji-Regular.ttf
+  Copyright 2013 Google LLC
+  Licensed under the SIL Open Font License, Version 1.1.
+  See fonts/LICENSE for the complete license text.
+
+- WeRead e-ink app protocol: reading-time signature
+  Project: AnkioTomas/moon, https://github.com/AnkioTomas/moon
+  Revision 43b2181da6eb5285b62114da85e1413d2f8464e4,
+  book.koplugin/source/wechat/app.lua and tests/source/wechat/app_spec.lua.
+  The signature transformation (airead/lib/eink_readtime.lua, sign()) is
+  adapted from it and checked against its reference vector
+  (scripts/verify_eink_readtime.py selftest --moon-spec). Licensed under the GNU General Public
+  License version 3; see licenses/moon-GPL-3.0.txt. The GPL-covered portions
+  keep GPL-3.0; the combined work is distributed under AGPL-3.0 as permitted
+  by section 13 of both licenses.
+
+- WeRead e-ink app protocol: login, weekly rewards, shelf removal, WeChat
+  articles and offline reading-time batches
+  Project: MiuRead (觅阅), https://github.com/miumiupy98-art/miuread-koreader
+  Licensed under the GNU Affero General Public License version 3, like this
+  project. Request shapes and paging rules are adapted in
+  airead/lib/eink_client.lua, airead/lib/eink_readtime.lua,
+  airead/lib/app/rewards_model.lua and airead/lib/app/articles_model.lua.
+  The e-ink QR login also follows the endpoint notes of teng-lin/weread-omni
+  (MIT, https://github.com/teng-lin/weread-omni); no code is copied from it.
+
+This is an unofficial project. It is not affiliated with, endorsed by, or
+sponsored by WeRead, Tencent, or KOReader. All product names and trademarks
+belong to their respective owners.

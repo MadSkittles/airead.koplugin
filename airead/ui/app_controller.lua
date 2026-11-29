@@ -1,0 +1,960 @@
+--[[--
+App-style UI controller (plugin mixin): opens the store / shelf / me shell and
+provides its data and actions on top of the existing services (library DB,
+client, cover cache, book pages, menus).
+]]
+
+local UIManager = require("ui/uimanager")
+local PluginUtil = require("airead.lib.plugin_util")
+local AccountModel = require("airead.lib.app.account_model")
+local ArticlesModel = require("airead.lib.app.articles_model")
+local Content = require("airead.lib.content")
+local ProfileModel = require("airead.lib.app.profile_model")
+local RewardsModel = require("airead.lib.app.rewards_model")
+local StoreModel = require("airead.lib.app.store_model")
+local BookReviews = require("airead.lib.book_reviews")
+local WeRead = require("airead.lib.protocol")
+local logger = require("airead.lib.logger")
+
+local _ = PluginUtil.tr
+local T = PluginUtil.T
+
+-- Survives the plugin instance: ReaderUI and FileManager each get their own.
+local AppState = { reopen_tab = nil }
+
+local M = {}
+
+function M:openWeReaderApp(tab)
+    if self.app_shell and not self.app_shell.closed then
+        self.app_shell:switchTab(tab or self.app_shell.active)
+        return
+    end
+    local AppShell = require("airead.ui.app.shell")
+    self.app_shelf_snapshot = nil
+    self.app_shell = AppShell:new{
+        tabs = {
+            { name = "store", icon = "compass", view = require("airead.ui.app.store_tab"):new(self) },
+            { name = "shelf", icon = "books", view = require("airead.ui.app.shelf_tab"):new(self) },
+            { name = "me", icon = "person", view = require("airead.ui.app.profile_tab"):new(self) },
+        },
+        active = tab or "shelf",
+        minute_refresh = function() return self.chromeStatus and self:chromeStatus().auto_refresh end,
+        on_close = function()
+            self.app_shell = nil
+            if self.app_cover_loader then self.app_cover_loader:cancel() end
+        end,
+    }
+    UIManager:show(self.app_shell)
+end
+
+--- Dispatcher action "airead_app" (gesture / key binding).
+function M:onShowAIReadApp()
+    if self.ui and self.ui.document then
+        self:showInfo(_("Close the book to open the WeRead App."))
+        return true
+    end
+    self:openWeReaderApp()
+    return true
+end
+
+--- "返回 KOReader": close the App and do not bring it back after reading.
+function M:closeWeReaderApp()
+    AppState.reopen_tab, AppState.reopen_pages = nil, nil
+    if self.app_shell then self.app_shell:close() end
+end
+
+--- Called by closeWeReadUI() before a document opens: remember the tab and the pages opened
+-- on it so the App comes back where it was when the reader closes (a book from its details
+-- page, an article from the 微信文章 list), then get out of the reader's way.
+function M:suspendWeReaderAppForReading()
+    local shell = self.app_shell
+    if shell and not shell.closed then
+        AppState.reopen_tab = shell.active
+        AppState.reopen_pages = shell.stack
+        shell:close()
+    end
+end
+
+--- Bring the App back on the file manager after a book opened from it is closed.
+function M:maybeReopenWeReaderApp()
+    if not AppState.reopen_tab or not self.ui or self.ui.document then return end
+    local tab, pages = AppState.reopen_tab, AppState.reopen_pages
+    AppState.reopen_tab, AppState.reopen_pages = nil, nil
+    UIManager:nextTick(function()
+        self:openWeReaderApp(tab)
+        local shell = self.app_shell
+        if not shell or type(pages) ~= "table" or #pages == 0 then return end
+        -- The pages belong to the plugin instance of the file manager that opened the book; this
+        -- is a new one. Pages that reach the plugin through view.host follow it; a page without
+        -- (a generic list whose rows were built by the old instance) ends the restored pages.
+        for _i, view in ipairs(pages) do
+            if type(view) ~= "table" or view.host == nil then break end
+            view.host = self
+            shell.stack[#shell.stack + 1] = view
+        end
+        if #shell.stack == 0 then return end
+        local view = shell:currentView()
+        if view and view.onShow then view:onShow(shell) end
+        shell:refresh("flashui")
+    end)
+end
+
+------------------------------------------------------------------------------
+-- Shelf data
+
+function M:getAppShelfSnapshot()
+    if not self.app_shelf_snapshot then
+        local db = self.library_db
+        self.app_shelf_snapshot = {
+            books = db and db:getShelf() or {},
+            archives = db and db:getShelfArchives() or {},
+            mp = db and db:getShelfExtra("mp") or nil,
+            albums = db and db:getShelfExtra("albums") or nil,
+        }
+        -- 订阅的公众号 (fetchSubscribedAccounts) for the 公众号 folder, each with when it was last
+        -- opened here (rememberMPAccount), which places the folder like a book's last reading.
+        local subscribed = db and db:getShelfExtra("mp_subscribed") or nil
+        if type(subscribed) == "table" and type(subscribed.accounts) == "table" then
+            local records = self.settings:get("books", {})
+            for _i, account in ipairs(subscribed.accounts) do
+                local record = type(records) == "table" and records[account.bookId] or nil
+                account.readUpdateTime = type(record) == "table" and tonumber(record.updated_at) or nil
+            end
+            self.app_shelf_snapshot.mp_subscribed = subscribed.accounts
+            self.app_shelf_snapshot.mp_subscribed_at = tonumber(subscribed.fetched_at)
+        end
+    end
+    return self.app_shelf_snapshot
+end
+
+function M:appShelfIsEmpty()
+    return #self:getAppShelfSnapshot().books == 0
+end
+
+--- Fetch the cloud shelf (read-only /shelf/sync) and refresh caches; on_done(ok).
+function M:refreshAppShelf(on_done)
+    local function finish(ok)
+        if on_done then on_done(ok) end
+    end
+    if self.app_shelf_refreshing then return end
+    if not self:requireLogin(false, true) then return finish(false) end
+    self.app_shelf_refreshing = true
+    self:showBusy(_("Loading bookshelf..."))
+    local started = self:runOnlineTask(_("Bookshelf"), function()
+        local ok, snapshot = pcall(self.fetchAndCacheShelf, self)
+        -- The accounts followed in WeChat are only on the e-ink protocol (after the authorization).
+        if ok and self:einkClient():authorized() then
+            local ok_subscribed, err = pcall(self.fetchSubscribedAccounts, self)
+            if not ok_subscribed then logger.warn("subscribed public accounts failed:", PluginUtil.log_error(err)) end
+        end
+        self.app_shelf_refreshing = nil
+        self:closeBusy()
+        if ok then
+            self.app_shelf_snapshot = nil
+            -- Keep the classic shelf in sync with the same snapshot.
+            self:applyShelfSnapshot(snapshot.books, snapshot.archives)
+        else
+            logger.err("app shelf refresh failed:", PluginUtil.log_error(snapshot))
+            self:showInfo(T(_("Load bookshelf failed:\n%1"), PluginUtil.display_error(snapshot)))
+        end
+        finish(ok)
+    end)
+    if started == false then
+        self.app_shelf_refreshing = nil
+        self:closeBusy()
+        finish(false)
+    end
+end
+
+------------------------------------------------------------------------------
+-- Covers
+
+function M:getAppCoverLoader()
+    if not self.app_cover_loader then
+        local CoverLoader = require("airead.ui.app.cover_loader")
+        self.app_cover_loader = CoverLoader:new{
+            cache = self:getShelfCoverCache(),
+            client = self.client,
+            temp_dir = self.settings.data_dir .. "/workers",
+            is_online = function() return self:isNetworkConnected() end,
+        }
+    end
+    return self.app_cover_loader
+end
+
+function M:appCoverPath(book)
+    if type(book) == "table" and book.local_path then return self:appLocalCoverPath(book) end
+    return self:getAppCoverLoader():pathFor(book)
+end
+
+--- Fetch the missing covers of `books` (WeRead covers download, 本机书籍 covers come from
+-- KOReader's cover cache); on_update() when some arrived.
+function M:loadAppCovers(books, on_update)
+    local cloud, device = {}, {}
+    for _i, book in ipairs(books or {}) do
+        if type(book) == "table" and book.local_path then device[#device + 1] = book else cloud[#cloud + 1] = book end
+    end
+    if #device > 0 then self:loadAppLocalCovers(device, on_update) end
+    return self:getAppCoverLoader():request(cloud, on_update)
+end
+
+------------------------------------------------------------------------------
+-- Store and profile data
+
+local RECOMMEND_CONTEXT = "KOReader 微信读书插件：书城首页「猜你喜欢」"
+
+--- /book/recommend batch; callback(list) or callback(nil, err).
+function M:loadAppRecommendations(offset, count, callback)
+    if not self.settings:is_api_configured() then return callback(nil, "login") end
+    local started = self:runOnlineTask(_("Guess you like"), function()
+        local ok, result = pcall(self.client.gateway, self.client, "/book/recommend", {
+            count = count, maxIdx = offset, context = RECOMMEND_CONTEXT,
+        })
+        if ok then
+            callback(StoreModel.recommendations(result))
+        else
+            logger.warn("app recommendations failed:", PluginUtil.log_error(result))
+            callback(nil, result)
+        end
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- Rankings and categories (/web/categories, public); cached per App session.
+function M:loadAppStoreCategories(callback)
+    if self.app_store_tree then return callback(self.app_store_tree) end
+    local started = self:runOnlineTask(_("Bookstore"), function()
+        local ok, result = pcall(self.client.get_store_categories, self.client)
+        if ok then
+            self.app_store_tree = StoreModel.parse_categories(result)
+            callback(self.app_store_tree)
+        else
+            logger.warn("app store categories failed:", PluginUtil.log_error(result))
+            callback(nil, result)
+        end
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- One page (~20 books) of a category or ranking; callback(page) or callback(nil, err).
+function M:loadAppCategoryBooks(category_id, max_index, callback)
+    local started = self:runOnlineTask(_("Bookstore"), function()
+        local ok, result = pcall(self.client.get_category_books, self.client, category_id, max_index)
+        if ok then
+            callback(StoreModel.category_books(result))
+        else
+            logger.warn("app category books failed:", PluginUtil.log_error(result))
+            callback(nil, result)
+        end
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- 书城搜索: one batch of e-book results after `max_index` (gateway /store/search); with
+-- `category_id`, only the books of that category (分类内搜索).
+function M:loadAppSearchBooks(keyword, max_index, callback, category_id)
+    local params = { keyword = keyword, scope = 10, maxIdx = max_index or 0, count = 20 }
+    local scoped = category_id and StoreModel.category_search(category_id)
+    if scoped then params.categoryId, params.scope = scoped.categoryId, scoped.scope end
+    local started = self:runOnlineTask(_("Search"), function()
+        local ok, result = pcall(self.client.gateway, self.client, "/store/search", params)
+        if ok then
+            callback(StoreModel.search_books(result, max_index))
+        else
+            logger.warn("app search failed:", PluginUtil.log_error(result))
+            callback(nil, result)
+        end
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- 书城 search bar: ask for a title or author, then show the results page.
+function M:showAppSearch()
+    if not self.app_shell then return end
+    self:showAppTextInput{
+        title = _("Search WeRead"),
+        hint = _("Title or author"),
+        callback = function(text)
+            text = text and text:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if text == "" then return end
+            self.app_shell:push(require("airead.ui.app.search_page"):new(self, text))
+        end,
+    }
+end
+
+--- 「搜索 文学 的书籍」 on a category page: ask for a title or author, then show the books of
+-- that category that match (entry = { id, title }).
+function M:showAppCategorySearch(entry)
+    if not self.app_shell or type(entry) ~= "table" then return end
+    self:showAppTextInput{
+        title = T(_("Search %1 books"), entry.title or ""),
+        hint = _("Title or author"),
+        callback = function(text)
+            text = text and text:gsub("^%s+", ""):gsub("%s+$", "") or ""
+            if text == "" then return end
+            self.app_shell:push(require("airead.ui.app.search_page"):new(self, text, entry))
+        end,
+    }
+end
+
+--- Open a ranking/category list; groups with sub-categories open a chooser first.
+function M:openAppCategory(entry, is_ranking)
+    if not self.app_shell or type(entry) ~= "table" then return end
+    if type(entry.sub) == "table" and #entry.sub > 0 then
+        local rows = {}
+        for _i, sub in ipairs(entry.sub) do
+            rows[#rows + 1] = {
+                title = sub.title,
+                subtitle = sub.total and T(_("%1 books"), sub.total) or nil,
+                callback = function() self:openAppCategory(sub, false) end,
+            }
+        end
+        self.app_shell:push(require("airead.ui.app.list_page"):new(entry.title, rows))
+        return
+    end
+    self.app_shell:push(require("airead.ui.app.category_page"):new(self, entry, is_ranking))
+end
+
+function M:appAccountName()
+    local account = self.settings:get("account", {})
+    return type(account) == "table" and type(account.name) == "string" and account.name ~= ""
+        and account.name or nil
+end
+
+--- Nickname and reading-time summary; callback(profile) always fires.
+function M:loadAppProfile(callback)
+    local profile = { name = self:appAccountName() }
+    if not self.settings:is_api_configured() then return callback(profile) end
+    local started = self:runOnlineTask(_("Reading statistics"), function()
+        local client = self.client
+        -- 账户 row: "书币 18.60 | 会员卡还剩 20 天" (read-only web reads).
+        if self.settings:is_cookie_configured() then
+            profile.account_text = self:appAccountSubtitle(self:fetchAppAccountData())
+        end
+        local ok_user, user = pcall(client.gateway, client, "/user", {})
+        if ok_user and type(user) == "table" and type(user.name) == "string" and user.name ~= "" then
+            profile.name = user.name
+        end
+        local ok_all, overall = pcall(client.gateway, client, "/readdata/detail", { mode = "overall", baseTime = 0 })
+        local ok_week, weekly = pcall(client.gateway, client, "/readdata/detail", { mode = "weekly", baseTime = os.time() })
+        for key, value in pairs(ProfileModel.summary(ok_all and overall or nil, ok_week and weekly or nil)) do
+            profile[key] = value
+        end
+        callback(profile)
+    end)
+    if started == false then callback(profile) end
+end
+
+------------------------------------------------------------------------------
+-- Actions
+
+function M:appOpenBook(book)
+    local id = type(book) == "table" and (book.bookId or book.book_id) or nil
+    if not id then return end
+    if WeRead.is_mp_book(id) then return self:showAppMpAccount(book) end
+    if not self.app_shell then return self:showBookRecord(book) end
+    self.app_shell:push(require("airead.ui.app.book_page"):new(self, book))
+end
+
+--- /web/book/info details; callback(info) or callback(nil, err).
+function M:loadAppBookInfo(book_id, callback)
+    local started = self:runOnlineTask(_("Book details"), function()
+        local ok, info = pcall(self.client.get_web_book_info, self.client, book_id)
+        if ok and type(info) == "table" then
+            callback(info)
+        else
+            logger.warn("app book info failed:", PluginUtil.log_error(info))
+            callback(nil, info)
+        end
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- Open the book for reading: cached files first, otherwise download the chapter at
+-- the saved reading position (or the first chapter) and open it. Opening a document
+-- closes the App (closeWeReadUI); the App returns when reading ends.
+function M:appStartReading(book)
+    local record = self:prepareBookRecord(book)
+    if not record then return end
+    if self:hasCachedBookFiles(record) then return self:openBookForReading(record) end
+    self:loadChapters(record, function(chapters)
+        if type(chapters) ~= "table" or #chapters == 0 then
+            self:showInfo(_("No chapters available."))
+            return
+        end
+        local target = chapters[1]
+        for _i, chapter in ipairs(chapters) do
+            if record.chapter_uid ~= nil and tostring(chapter.chapterUid) == tostring(record.chapter_uid) then
+                target = chapter
+                break
+            end
+        end
+        self:appOpenChapterNow(record, target)
+    end)
+end
+
+--- Open `chapter` of `book` now: the cached file, or download it and open it when done
+-- (no confirmation, like the closed-source App).
+function M:appOpenChapterNow(book, chapter)
+    local cached = book.cached_chapters
+        and book.cached_chapters[tostring(chapter.chapterUid or chapter.chapterId or 1)]
+    if cached and PluginUtil.file_exists(cached) then return self:openFile(cached) end
+    self.downloader:start(book, { chapter }, "chapter", { single_chapter = true, open_on_complete = true })
+end
+
+--- 书评 of `book`: the App page in `shell` (filter: "all" | "good" | "fair" | "poor"), or the
+-- plain review list outside the App.
+function M:showAppBookReviews(book, filter, shell)
+    local record = self:prepareBookRecord(book) or book
+    if shell then
+        if not self:requireLogin(false, true) then return end
+        shell:push(require("airead.ui.app.reviews_page"):new(self, record, filter))
+        return
+    end
+    self:showBookReviews(record)
+end
+
+--- Reviews of a book for the App 书评 page (gateway /review/list, read-only):
+-- callback(airead.lib.book_reviews list) or callback(nil, err).
+function M:loadAppBookReviews(book_id, list_type, callback)
+    local started = self:runOnlineTask(_("Book reviews"), function()
+        local ok, result = pcall(function()
+            return BookReviews.normalize_list(self.client:get_book_reviews(book_id, list_type, 20))
+        end)
+        if ok then
+            callback(result)
+        else
+            logger.warn("app book reviews failed:", PluginUtil.log_error(result))
+            callback(nil, result)
+        end
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- Native KOReader text input. opts: { title, text, hint, clear_text, callback(text) }
+function M:showAppTextInput(opts)
+    local dialog
+    local row = {
+        { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+    }
+    if opts.clear_text then
+        row[#row + 1] = { text = opts.clear_text, callback = function()
+            UIManager:close(dialog)
+            opts.callback("")
+        end }
+    end
+    row[#row + 1] = { text = opts.ok_text or _("Search"), is_enter_default = true, callback = function()
+        local text = dialog:getInputText()
+        UIManager:close(dialog)
+        opts.callback(text)
+    end }
+    dialog = require("ui/widget/inputdialog"):new{
+        title = opts.title, input = opts.text or "", input_hint = opts.hint, buttons = { row },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+--- 导入 on the bookshelf: the closed-source import guide (returned so callers can close it).
+function M:showAppImportGuide()
+    return require("airead.ui.app.import_guide"):new{}:show()
+end
+
+-- Open KOReader's main menu at WeRead → <label> (full existing settings UI on top of the App).
+function M:showAppMenuEntry(label)
+    local menu = self.ui and self.ui.menu
+    if not (menu and menu.onShowMenu) then return false end
+    menu:onShowMenu()
+    local container = menu.menu_container
+    local touchmenu = container and container[1]
+    if not (touchmenu and touchmenu.tab_item_table and touchmenu.onMenuSelect) then
+        if menu.onCloseFileManagerMenu then menu:onCloseFileManagerMenu() end
+        return false
+    end
+    -- Menu tabs hold sorted copies of plugin entries, so match our entry by its label.
+    local labels = { [_("AIRead")] = true, [_("AIRead [MOCK]")] = true }
+    for tab_index, items in ipairs(touchmenu.tab_item_table) do
+        for _i, item in ipairs(items) do
+            local ok, text = pcall(function() return item.text_func and item.text_func() or item.text end)
+            if ok and labels[text] then
+                touchmenu:switchMenuTab(tab_index)
+                touchmenu:onMenuSelect(item)
+                for _j, sub in ipairs(touchmenu.item_table or {}) do
+                    if sub.text == label then
+                        touchmenu:onMenuSelect(sub)
+                        return true
+                    end
+                end
+                return true
+            end
+        end
+    end
+    if menu.onCloseFileManagerMenu then menu:onCloseFileManagerMenu() end
+    return false
+end
+
+function M:showAppSettings()
+    if not self.app_shell then return end
+    self.app_shell:push(self:appSettingsPage())
+end
+
+--- 我的 → 同步阅读数据 subtitle: "待同步 N 项阅读数据 · 最近同步 11-12 16:52".
+function M:appSyncSubtitle()
+    local summary = require("airead.lib.app.sync_summary").with_reading_time(
+        self.weReadPendingSummary and self:weReadPendingSummary() or { total = 0 },
+        self.readingTimeBacklog and self:readingTimeBacklog() or 0)
+    local head = summary.total > 0 and T(_("%1 items waiting to sync"), summary.total) or _("Nothing waiting to sync")
+    if summary.last_sync then
+        return head .. " · " .. T(_("Last synced %1"), os.date("%m-%d %H:%M", summary.last_sync))
+    end
+    return head
+end
+
+function M:showAppReadingSync()
+    if not self.app_shell then return end
+    self.app_shell:push(require("airead.ui.app.sync_page"):new(self))
+end
+
+--- 立即同步 on the sync page: send every book's queued writes, refresh as they finish.
+function M:appSyncNow(view)
+    if not self:isNetworkConnected() then
+        require("airead.ui.app.widgets").toast(_("Network is not connected"))
+        return
+    end
+    local backlog = self.readingTimeBacklog and self:readingTimeBacklog() or 0
+    if (self:weReadPendingSummary().total or 0) == 0 and backlog == 0 then
+        require("airead.ui.app.widgets").toast(_("Nothing waiting to sync"))
+        return
+    end
+    require("airead.ui.app.widgets").toast(_("Syncing…"))
+    -- Offline reading time goes out a minute at a time (WeRead credits no faster).
+    if backlog > 0 and self.startReadingTimeBackfill then self:startReadingTimeBackfill() end
+    self:syncAllWeReadWrites(function()
+        if view.shell then view.shell:refresh() end
+    end)
+end
+
+function M:showAppReadingTimeSettings()
+    if not self:showAppMenuEntry(_("Reading time report")) then self:showInfo(_("Settings are not available here.")) end
+end
+
+--- 微信文章 (我的 → 微信文章): 文章收藏 / 微信浮窗文章 over the e-ink protocol, after the
+-- 墨水屏客户端授权.
+function M:showAppArticles()
+    if not self.app_shell then return self:showMPShelfPage() end
+    if not self:einkClient():authorized() then
+        return self:showAppEinkAuthorization(function() self:showAppArticles() end,
+            _("WeChat articles need the e-ink client authorization."))
+    end
+    self.app_shell:push(require("airead.ui.app.articles_page"):new(self))
+end
+
+local function article_list(eink, kind, state)
+    local show_wx = state and state.show_wx
+    if show_wx == nil then
+        show_wx = ArticlesModel.show_wx(eink:request("GET", "/config", { synckey = 0 }))
+        if show_wx == nil then error("no WeChat article setting in /config", 0) end
+    end
+    local response = eink:request("GET", "/mp/list", ArticlesModel.list_query(kind, state and state.cursor, show_wx))
+    local merged, err = ArticlesModel.merge(state, response, kind)
+    if not merged then error("article list: " .. tostring(err), 0) end
+    merged.show_wx = show_wx
+    return merged
+end
+
+--- One part of a 微信文章 list (state nil = from the start): callback(state) or
+-- callback(nil, message).
+function M:loadAppArticles(kind, state, callback)
+    local started = self:runOnlineTask(_("WeChat articles"), function()
+        local ok, result = pcall(article_list, self:einkClient(), kind, state)
+        if not ok then
+            logger.warn("wechat articles failed:", PluginUtil.log_error(result))
+            return callback(nil, T(_("Load failed: %1"), PluginUtil.display_error(result)))
+        end
+        callback(result)
+    end)
+    if started == false then callback(nil, _("Network is not connected")) end
+end
+
+-- Cached article files go to one folder per list (MP_WXS_ ids count as 公众号 in 清理缓存).
+local ARTICLE_FOLDERS = { [0] = "MP_WXS_EINK_favorites", [1] = "MP_WXS_EINK_floating" }
+
+-- Why an article cannot be opened (airead.lib.app.articles_model reasons).
+local function article_refusal(why)
+    local refusals = {
+        paid = _("Paid articles can only be read in the WeRead app."),
+        sold_out = _("This article has been removed."),
+        unsupported = _("This kind of article is not supported yet."),
+    }
+    return refusals[why] or _("Could not get the article's address.")
+end
+
+--- Open an article (`article.reviewId`) kept in `book`'s folder: its cached file, or e-ink
+-- /review/single for the WeChat page, then the 公众号 article download (the web /web/mp/content
+-- first, that page as the fallback).
+function M:openAppArticleByReview(book, article)
+    local cached = Content.mp_article_cached_path(self.settings, book, article)
+    if cached then return self:openFile(cached) end
+    self:showBusy(_("Opening the article…"))
+    local started = self:runOnlineTask(_("WeChat articles"), function()
+        local eink = self:einkClient()
+        local ok, response = pcall(eink.request, eink, "GET", "/review/single", { reviewId = article.reviewId })
+        self:closeBusy()
+        if not ok then
+            logger.warn("wechat article lookup failed:", PluginUtil.log_error(response))
+            return self:showInfo(T(_("Download failed:\n%1"), PluginUtil.display_error(response)))
+        end
+        local source, why = ArticlesModel.source(response, article.reviewId)
+        if not source then
+            logger.warn("wechat article not opened:", tostring(why))
+            return self:showInfo(article_refusal(why))
+        end
+        article.sourceUrl = source.url
+        self:downloadMPArticleAndRead(book, article)
+    end)
+    if started == false then self:closeBusy() end
+end
+
+--- Open a 微信文章 article (文章收藏 / 微信浮窗文章).
+function M:openAppArticle(row, kind)
+    local book = { bookId = ARTICLE_FOLDERS[kind] or ARTICLE_FOLDERS[0],
+        title = kind == ArticlesModel.FLOATING and _("WeChat floating articles") or _("Article collection") }
+    self:openAppArticleByReview(book, { reviewId = row.review_id, title = row.title ~= "" and row.title or row.review_id })
+end
+
+--- A 公众号 from the bookshelf: its articles (e-ink /mp/chapters; the web list needs an
+-- anti-abuse ticket), after the 墨水屏客户端授权.
+function M:showAppMpAccount(book)
+    if not self.app_shell then return self:showMPAccount(book) end
+    if not self:einkClient():authorized() then
+        return self:showAppEinkAuthorization(function() self:showAppMpAccount(book) end,
+            _("Public-account articles need the e-ink client authorization."))
+    end
+    if self.rememberMPAccount then
+        self:rememberMPAccount(book)
+        self.app_shelf_snapshot = nil -- the 公众号 folder moves up like a book just opened
+    end
+    self.app_shell:push(require("airead.ui.app.mp_account_page"):new(self, book))
+end
+
+local ACCOUNT_PAGE_SIZE = 20
+
+--- One part of a 公众号's articles (state nil = from the start): callback(state) or
+-- callback(nil, message).
+function M:loadAppAccountArticles(book, state, callback)
+    local book_id = tostring(book.bookId or book.book_id or "")
+    local started = self:runOnlineTask(_("Official account"), function()
+        local eink = self:einkClient()
+        local ok, response = pcall(eink.request, eink, "GET", "/mp/chapters",
+            ArticlesModel.account_query(book_id, state and state.offset or 0, ACCOUNT_PAGE_SIZE))
+        if not ok then
+            logger.warn("public account articles failed:", PluginUtil.log_error(response))
+            if require("airead.lib.eink_client").is_verify_error(response) then
+                return callback(nil, _("WeRead asked for a verification before showing this account's articles (-2041). Please try again later."))
+            end
+            return callback(nil, T(_("Load failed: %1"), PluginUtil.display_error(response)))
+        end
+        local merged, err = ArticlesModel.merge_account(state, response, ACCOUNT_PAGE_SIZE)
+        if not merged then
+            logger.warn("public account articles: unexpected response:", tostring(err))
+            return callback(nil, T(_("Load failed: %1"), tostring(err)))
+        end
+        callback(merged)
+    end)
+    if started == false then callback(nil, _("Network is not connected")) end
+end
+
+--- Open an article of a 公众号. Rows of accounts followed in WeChat carry no link (their mpInfo is
+-- only title, pic_url and payType): those go through /review/single; rows with a link open directly.
+function M:openAppAccountArticle(book, row)
+    local article = { reviewId = row.review_id, title = row.title ~= "" and row.title or row.review_id,
+        createTime = row.time }
+    local cached = Content.mp_article_cached_path(self.settings, book, article)
+    if cached then return self:openFile(cached) end
+    local source, why = ArticlesModel.row_source(row)
+    if source then
+        article.sourceUrl = source.url
+        return self:downloadMPArticleAndRead(book, article)
+    end
+    if why == "incomplete" then return self:openAppArticleByReview(book, article) end
+    logger.warn("public account article not opened:", tostring(why))
+    self:showInfo(article_refusal(why))
+end
+
+local SUBSCRIBED_FEED_PAGES = 3
+
+--- 订阅的公众号: the accounts followed in WeChat, from the newest SUBSCRIBED_FEED_PAGES pages of
+-- their article feed (e-ink /mp/list listType 2), kept as the shelf extra "mp_subscribed" so the
+-- 公众号 folder shows them. Raises on failure (the shelf refresh logs it and goes on).
+function M:fetchSubscribedAccounts()
+    local eink = self:einkClient()
+    local state
+    for _page = 1, SUBSCRIBED_FEED_PAGES do
+        local response = eink:request("GET", "/mp/list", ArticlesModel.feed_query(state and state.cursor, 1))
+        local merged = ArticlesModel.merge_feed_accounts(state, response)
+        if not merged then error("subscribed feed: unexpected response", 0) end
+        state = merged
+        if not state.more then break end
+    end
+    if self.library_db then
+        self.library_db:cacheShelfExtra("mp_subscribed", { fetched_at = os.time(), accounts = state.accounts })
+    end
+    logger.info("subscribed public accounts:", #state.accounts)
+    return state.accounts
+end
+
+--- 账户: the account page (书币余额, 会员卡, 本周阅读; read-only) once logged in, otherwise
+-- the QR login.
+function M:showAppAccount()
+    if self.app_shell and self.settings:is_cookie_configured() then
+        return self.app_shell:push(require("airead.ui.app.account_page"):new(self))
+    end
+    local account = self.settings:get("account", {})
+    if type(account) == "table" and account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+        self:showAccountStatus()
+    else
+        self.qr_login:start()
+    end
+end
+
+--- The coin balance and the 会员卡 (both read-only web reads; call inside an online task):
+-- { balance, card, failed }, fields nil on failure.
+function M:fetchAppAccountData()
+    local client = self.client
+    local ok_balance, balance = pcall(client.get_pay_balance, client, "android_html")
+    local ok_card, summary = pcall(client.get_member_card_summary, client)
+    if not ok_balance then logger.warn("account balance failed:", PluginUtil.log_error(balance)) end
+    if not ok_card then logger.warn("member card failed:", PluginUtil.log_error(summary)) end
+    return {
+        balance = ok_balance and AccountModel.balance_text(balance) or nil,
+        card = ok_card and AccountModel.member_card(summary, os.time()) or nil,
+        failed = not (ok_balance and ok_card) or nil,
+    }
+end
+
+--- 账户 page data: { balance, card, weekly, failed }; callback always fires.
+function M:loadAppAccount(callback)
+    local started = self:runOnlineTask(_("Account"), function()
+        local account = self:fetchAppAccountData()
+        if self.settings:is_api_configured() then
+            local ok, weekly = pcall(self.client.gateway, self.client, "/readdata/detail",
+                { mode = "weekly", baseTime = os.time() })
+            account.weekly = ok and AccountModel.weekly(weekly) or nil
+        end
+        callback(account)
+    end)
+    if started == false then callback({ failed = true }) end
+end
+
+--- "书币 18.60 | 会员卡还剩 20 天" for the 账户 row of 我的 (nil without data).
+function M:appAccountSubtitle(account)
+    if type(account) ~= "table" then return nil end
+    local parts = {}
+    if account.balance then parts[#parts + 1] = T(_("Coins %1"), account.balance) end
+    local card = account.card
+    if card and card.permanent then
+        parts[#parts + 1] = _("Permanent membership")
+    elseif card and card.expired then
+        parts[#parts + 1] = _("Membership expired")
+    elseif card then
+        parts[#parts + 1] = T(_("Membership %1 days left"), card.days)
+    end
+    return #parts > 0 and table.concat(parts, " | ") or nil
+end
+
+------------------------------------------------------------------------------
+-- 墨水屏客户端授权 and 每周阅读奖励 (e-ink app protocol, airead.lib.eink_client)
+
+function M:einkClient()
+    if not self._eink then
+        self._eink = require("airead.lib.eink_client"):new{ client = self.client, settings = self.settings }
+    end
+    return self._eink
+end
+
+function M:einkLogin()
+    if not self._eink_login then
+        self._eink_login = require("airead.ui.eink_login"):new(self, self:einkClient(), self.login_worker)
+    end
+    return self._eink_login
+end
+
+--- "已授权 · BOOX" / "未授权 · 用于每周阅读奖励" for the account page.
+function M:appEinkSubtitle()
+    if self:einkClient():authorized() then return T(_("Authorized · %1"), require("airead.lib.eink_client").DEVICE_NAME) end
+    return _("Not authorized · for rewards, removing books and WeChat articles")
+end
+
+--- Authorize this device as an e-ink client (one scan), or show the authorization with 取消授权.
+-- lead: why the authorization is asked for (the feature that needs it); generic by default.
+function M:showAppEinkAuthorization(on_done, lead)
+    local eink = self:einkClient()
+    if eink:authorized() then
+        local credentials = eink:credentials()
+        local since = tonumber(credentials.authorized_at)
+        local dialog
+        dialog = require("ui/widget/buttondialog"):new{
+            title = T(_("E-ink client authorized\nWeRead lists this device as %1."), require("airead.lib.eink_client").DEVICE_NAME)
+                .. (since and ("\n" .. T(_("Since %1"), os.date("%Y-%m-%d %H:%M", since))) or ""),
+            title_align = "center",
+            buttons = {
+                { { text = _("Revoke authorization"), callback = function()
+                    UIManager:close(dialog)
+                    eink:forget()
+                    require("airead.ui.app.widgets").toast(_("Authorization revoked"))
+                    if self.app_shell then self.app_shell:refresh("ui") end
+                end } },
+                { { text = _("Close"), callback = function() UIManager:close(dialog) end } },
+            },
+        }
+        UIManager:show(dialog)
+        return
+    end
+    UIManager:show(require("ui/widget/confirmbox"):new{
+        text = (lead or _("Authorize the e-ink client for what the web version can't do: the weekly reading rewards, removing books from the bookshelf, WeChat articles and public-account articles."))
+            .. "\n\n" .. _("Scan the QR code with the WeChat account you are logged in with. WeRead then lists this device as an e-ink reader (BOOX) under its login devices; the web login stays as it is."),
+        ok_text = _("Scan to authorize"),
+        ok_callback = function()
+            self:einkLogin():start(function()
+                require("airead.ui.app.widgets").toast(_("E-ink client authorized"))
+                if self.app_shell then self.app_shell:refresh("ui") end
+                if on_done then on_done() end
+            end)
+        end,
+    })
+end
+
+--- 本周阅读 on the account page: the weekly rewards (after the e-ink authorization).
+function M:showAppWeeklyReading()
+    local function open()
+        if self.app_shell then self.app_shell:push(require("airead.ui.app.rewards_page"):new(self)) end
+    end
+    if self:einkClient():authorized() then return open() end
+    self:showAppEinkAuthorization(open, _("The weekly reading rewards need the e-ink client authorization."))
+end
+
+--- 移出书架 for the books selected on the shelf: needs the 墨水屏客户端授权 (asked for first),
+-- then a confirmation. on_done(removed) after the shelf was read back.
+function M:appConfirmRemoveFromShelf(books, on_done)
+    if not self:einkClient():authorized() then
+        return self:showAppEinkAuthorization(function() self:appConfirmRemoveFromShelf(books, on_done) end,
+            _("Removing books from the bookshelf needs the e-ink client authorization."))
+    end
+    UIManager:show(require("ui/widget/confirmbox"):new{
+        text = T(_("Remove the %1 selected books from the bookshelf?"), #books),
+        ok_text = _("OK"),
+        ok_callback = function()
+            self:appRemoveBooksFromShelf(books, function(removed, failed)
+                local W = require("airead.ui.app.widgets")
+                if failed > 0 then
+                    W.toast(T(_("%1 removed, %2 could not be removed"), removed, failed))
+                else
+                    W.toast(T(_("Removed %1 books from the bookshelf"), removed))
+                end
+                if on_done then on_done(removed) end
+            end)
+        end,
+    })
+end
+
+--- E-ink POST /shelf/delete, one book per request (as 觅阅 does), then the shelf is read back:
+-- a book counts as removed only when it is gone from the refreshed shelf. done(removed, failed)
+function M:appRemoveBooksFromShelf(books, done)
+    local ids = {}
+    for _i, book in ipairs(books) do
+        local id = tostring(book.bookId or book.book_id or "")
+        if id ~= "" then ids[#ids + 1] = id end
+    end
+    self:showBusy(_("Removing from the bookshelf…"))
+    local started = self:runOnlineTask(_("Remove from bookshelf"), function()
+        local eink = self:einkClient()
+        for _i, id in ipairs(ids) do
+            local ok, result = pcall(eink.request, eink, "POST", "/shelf/delete", { bookIds = { id } })
+            if not (ok and type(result) == "table" and (result.succ == true or tonumber(result.succ) == 1)) then
+                logger.warn("remove from shelf not confirmed:", id, PluginUtil.log_error(result))
+            end
+        end
+        local ok_shelf, snapshot = pcall(self.fetchAndCacheShelf, self)
+        self:closeBusy()
+        local present = {}
+        if ok_shelf then
+            self.app_shelf_snapshot = nil
+            self:applyShelfSnapshot(snapshot.books, snapshot.archives)
+            for _i, book in ipairs(snapshot.books or {}) do present[tostring(book.bookId)] = true end
+        end
+        local removed = 0
+        for _i, id in ipairs(ids) do
+            if ok_shelf and not present[id] then removed = removed + 1 end
+        end
+        done(removed, #ids - removed)
+    end)
+    if started == false then
+        self:closeBusy()
+        done(0, #ids)
+    end
+end
+
+local function reward_list(eink)
+    local response = eink:request("POST", "/weekly/exchange", RewardsModel.query_body())
+    return RewardsModel.parse(response)
+end
+
+--- This week's rewards: callback(model) or callback(nil, err).
+function M:loadAppRewards(callback)
+    local started = self:runOnlineTask(_("Weekly reading rewards"), function()
+        local ok, model = pcall(reward_list, self:einkClient())
+        if not ok then
+            logger.warn("weekly rewards failed:", PluginUtil.log_error(model))
+            return callback(nil, model)
+        end
+        callback(model, model == nil and "no rewards" or nil)
+    end)
+    if started == false then callback(nil, "offline") end
+end
+
+--- Claim one choice of a tier, then read the list back: callback(state, model, err) with state
+-- "received", "unconfirmed", "changed" (no longer claimable) or "offline".
+function M:claimAppReward(tier_id, kind, callback)
+    local started = self:runOnlineTask(_("Weekly reading rewards"), function()
+        local eink = self:einkClient()
+        local ok_before, before = pcall(reward_list, eink)
+        local tier = ok_before and RewardsModel.find(before, tier_id) or nil
+        local choice_ok = false
+        for _i, choice in ipairs(tier and tier.choices or {}) do
+            if choice.kind == kind and choice.enabled then choice_ok = true end
+        end
+        if not (tier and tier.status == 1 and choice_ok) then
+            return callback("changed", ok_before and before or nil)
+        end
+        local ok_claim, claim_err = pcall(eink.request, eink, "POST", "/weekly/exchange",
+            RewardsModel.claim_body(tier_id, kind))
+        if not ok_claim then logger.warn("weekly reward claim failed:", PluginUtil.log_error(claim_err)) end
+        local ok_after, after = pcall(reward_list, eink)
+        callback(RewardsModel.claim_state(ok_after and after or nil, tier_id, kind),
+            ok_after and after or before, not ok_claim and claim_err or nil)
+    end)
+    if started == false then callback("offline") end
+end
+
+--- 充值 / 购买 on the account page: the plugin never buys; say where to do it.
+function M:showAppPhoneOnly(text)
+    require("airead.ui.app.widgets").toast(text)
+end
+
+--- "扫码登录 · 已登录" style subtitle of the login status row.
+function M:appLoginSubtitle()
+    local account = self.settings:get("account", {})
+    local name = type(account) == "table" and type(account.name) == "string" and account.name ~= "" and account.name
+    local method = type(account) == "table" and account.login_method == "qr" and _("QR login") or nil
+    if not self.settings:is_cookie_configured() then return _("Not logged in") end
+    return table.concat({ name or _("Logged in"), method }, " · ")
+end
+
+function M:showAppFeedback()
+    UIManager:show(require("ui/widget/infomessage"):new{
+        text = T(_("Please report problems on the project page with a short description and the KOReader log (crash.log).\n\n%1"),
+            "https://github.com/MadSkittles/airead.koplugin/issues"),
+    })
+end
+
+return M

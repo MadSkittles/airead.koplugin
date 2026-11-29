@@ -1,0 +1,11 @@
+local I18n = require("airead.lib.i18n")
+
+local function _(text)
+    return I18n.tr(text)
+end
+
+return {
+    fullname = _("AIRead"),
+    description = _([[Read WeRead books in KOReader, cache chapters, and sync reading progress.]]),
+    version = "1.0.0",
+}

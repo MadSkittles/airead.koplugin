@@ -1,0 +1,922 @@
+-- Unit tests for airead/lib/progress_sync.lua.
+-- Run from the repo root with:
+--   lua spec/progress_sync_spec.lua
+
+package.path = "./?.lua;" .. package.path
+local ProgressSync = require("airead.lib.progress_sync")
+
+local failures, checks = 0, 0
+local current_test
+
+local function eq(got, want, label)
+    checks = checks + 1
+    if got ~= want then
+        failures = failures + 1
+        print(string.format("FAIL [%s] %s: got %s, want %s",
+            current_test, label, tostring(got), tostring(want)))
+    end
+end
+
+local function test(name, fn)
+    current_test = name
+    fn()
+end
+
+-- Mirrors PULL_RETRY_DELAY_SECONDS in airead/lib/progress_sync.lua.
+local PULL_RETRY_DELAY_SECONDS = 15
+
+local chapters = {
+    { chapterUid = 11, chapterIdx = 1, wordCount = 100 },
+    { chapterUid = 22, chapterIdx = 2, wordCount = 300 },
+    { chapterUid = 33, chapterIdx = 3, wordCount = 600 },
+}
+
+local function fixture(remote, options)
+    options = options or {}
+    local document = {
+        file = "/cache/book/full.epub",
+        page = 25,
+        getCurrentPage = function(self) return self.page end,
+        getPageCount = function() return 100 end,
+    }
+    local book = {
+        book_id = "book",
+        title = "Book",
+        summary = "Book",
+        cached_file = document.file,
+        cached_chapters = {
+            ["11"] = document.file,
+            ["22"] = document.file,
+            ["33"] = document.file,
+        },
+        annotation_documents = {
+            [document.file] = { chapters = {
+                { chapterUid = 11 }, { chapterUid = 22 }, { chapterUid = 33 },
+            } },
+        },
+    }
+    local values = {
+        sync = {
+            pull_on_open = true,
+            upload_on_close = true,
+            ask_on_conflict = true,
+        },
+        books = { book = book },
+    }
+    local settings = {
+        get = function(_self, key, default)
+            return values[key] or default
+        end,
+        set = function(_self, key, value)
+            values[key] = value
+        end,
+        flush = function() end,
+        is_api_configured = function() return true end,
+        is_cookie_configured = function() return true end,
+    }
+    local queue = {}
+    local scheduler = {
+        scheduleIn = function(_self, delay, callback)
+            queue[#queue + 1] = { delay = delay, callback = callback }
+        end,
+    }
+    local choices = {}
+    local uploads = {}
+    local jumps = {}
+    local notifications = {}
+    local client = {
+        get_progress = function()
+            return { book = remote }
+        end,
+        get_web_progress = function()
+            return remote
+        end,
+    }
+    local sync = ProgressSync:new{
+        settings = settings,
+        client = client,
+        scheduler = scheduler,
+        get_document = function() return document end,
+        detect_book = function() return "book" end,
+        get_book = function() return book end,
+        get_chapters = options.get_chapters or function() return chapters end,
+        refresh_catalog = options.refresh_catalog,
+        get_file_context = function()
+            return nil, nil, true
+        end,
+        run_online = options.run_online or function(_kind, callback)
+            callback()
+            return true
+        end,
+        upload_position = function(_book_id, position, elapsed)
+            uploads[#uploads + 1] = position
+            eq(elapsed, 0, "progress upload has zero reading time")
+            return true, { accepted = true }
+        end,
+        goto_fraction = function(fraction)
+            jumps[#jumps + 1] = fraction
+            document.page = math.floor(fraction * 100 + 0.5)
+            return true
+        end,
+        open_chapter = function() return true end,
+        on_choice = function(context)
+            choices[#choices + 1] = context
+        end,
+        notify = function(code, data)
+            notifications[#notifications + 1] = { code = code, data = data }
+        end,
+        is_online = options.is_online,
+        now = options.now,
+        capture_anchor = options.capture_anchor,
+        get_chapter_source = options.sources and function(_book, uid)
+            return options.sources[tostring(uid)]
+        end,
+        goto_position = options.goto_position,
+        pending_store = options.pending_store or {},
+    }
+    local function step()
+        local entry = table.remove(queue, 1)
+        if not entry then return false end
+        entry.callback()
+        return true
+    end
+    local function drain()
+        local count = 0
+        while #queue > 0 do
+            count = count + 1
+            assert(count < 20, "scheduler did not quiesce")
+            step()
+        end
+    end
+    return {
+        sync = sync,
+        document = document,
+        values = values,
+        choices = choices,
+        uploads = uploads,
+        jumps = jumps,
+        notifications = notifications,
+        queue = queue,
+        step = step,
+        drain = drain,
+    }
+end
+
+test("page turns reuse word counts and document changes rebuild them", function()
+    local word_reads = 0
+    local function chapter(uid, words)
+        return setmetatable({ chapterUid = uid }, { __index = function(_, key)
+            if key == "wordCount" then
+                word_reads = word_reads + 1
+                return words
+            end
+        end })
+    end
+    local catalog = {}
+    for index = 1, 5000 do catalog[index] = chapter(index, 10) end
+    local f = fixture(nil, { get_chapters = function() return catalog end })
+    f.values.sync.pull_on_open = false
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(word_reads, 5000, "opening builds one word-count catalog")
+    for page = 26, 80 do
+        f.document.page = page
+        f.sync:on_page_update()
+    end
+    eq(word_reads, 5000, "page turns do not reread chapter word counts")
+    eq(f.sync.local_position.chapter_uid, 4001, "page turn chapter")
+    eq(f.sync.local_position.chapter_offset, 0, "page turn offset")
+
+    catalog = { chapter(44, 200), chapter(55, 800) }
+    f.document.page = 50
+    f.sync.detect_book = function() return "other" end
+    local position = assert(f.sync:capture_local())
+    eq(word_reads, 5002, "changed book rebuilds catalog even at the same path")
+    eq(position.book_id, "other", "fresh book detection is preserved")
+    eq(position.chapter_uid, 55, "new book chapter")
+    eq(position.chapter_offset, 300, "new book offset")
+
+    f.document.file = "/cache/other/chapter.epub"
+    f.sync.get_file_context = function() return 1, catalog[1], false end
+    position = assert(f.sync:capture_local())
+    eq(word_reads, 5004, "changed file rebuilds catalog")
+    eq(position.chapter_uid, 44, "single chapter file")
+    eq(position.chapter_offset, 100, "single chapter offset")
+    eq(position.percent, 10, "single chapter overall progress")
+    f.sync:on_close_document()
+    eq(f.sync.document_context, nil, "close releases the document catalog")
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(word_reads, 5006, "reopen rebuilds catalog")
+end)
+
+test("matching open progress verifies the reporting gate", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.sync:status().verified, true, "session verified")
+    eq(#f.choices, 0, "no conflict dialog")
+    local position, reason, applies = f.sync:position_for_report("book")
+    eq(applies, true, "provider applies")
+    eq(reason, nil, "no gate reason")
+    eq(position.chapter_uid, 22, "live chapter")
+    eq(position.chapter_offset, 150, "live offset")
+end)
+
+test("nearby progress within two percent is treated as aligned", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 26.9,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 169,
+        updateTime = 10,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.sync:status().verified, true, "nearby position verifies")
+    eq(#f.choices, 0, "nearby position does not prompt")
+end)
+
+test("unresolved conflict blocks reports and local choice uploads", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 50,
+        chapterUid = 33,
+        chapterIdx = 3,
+        chapterOffset = 100,
+        updateTime = 10,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 1, "conflict dialog requested")
+    local position, reason, applies = f.sync:position_for_report("book")
+    eq(position, nil, "position withheld")
+    eq(reason, "progress_unverified", "gate reason")
+    eq(applies, true, "provider applies")
+    f.choices[1].keep_local()
+    eq(f.sync:status().verified, true, "local choice verifies")
+    eq(#f.uploads, 1, "local choice uploads immediately")
+    eq(f.uploads[1].chapter_offset, 150, "uploaded immutable position")
+end)
+
+test("page change uploads once on close", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.document.page = 50
+    f.sync:on_page_update()
+    eq(f.sync:status().dirty, true, "page change marks dirty")
+    f.sync:on_close_document()
+    eq(#f.uploads, 1, "close uploads once")
+    eq(f.uploads[1].percent, 50, "close uploads current percent")
+    eq(f.uploads[1].chapter_uid, 33, "close uploads current chapter")
+    eq(f.values.books.book.pending_upload_position, nil,
+        "successful upload clears pending snapshot")
+end)
+
+test("remote choice jumps and verifies before reporting", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 50,
+        chapterUid = 33,
+        chapterIdx = 3,
+        chapterOffset = 100,
+        updateTime = 10,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].use_remote()
+    f.drain()
+    eq(#f.jumps, 1, "one jump")
+    eq(f.jumps[1], 0.5, "jump fraction")
+    eq(f.sync:status().verified, true, "remote choice verifies")
+    local position = f.sync:position_for_report("book")
+    eq(position.percent, 50, "report sees jumped position")
+end)
+
+test("busy read report is retried with the immutable snapshot", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 50,
+        chapterUid = 33,
+        chapterIdx = 3,
+        chapterOffset = 100,
+        updateTime = 10,
+    })
+    local attempts = 0
+    local uploaded
+    f.sync.upload_position = function(_book_id, position)
+        attempts = attempts + 1
+        if attempts == 1 then
+            return false, { error = "busy", error_kind = "busy" }
+        end
+        uploaded = position
+        return true, { accepted = true }
+    end
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].keep_local()
+    -- Mutating the live page must not change the already captured retry.
+    f.document.page = 75
+    f.drain()
+    eq(attempts, 2, "busy upload retried")
+    eq(uploaded.percent, 25, "retry uses immutable position")
+    eq(f.values.books.book.pending_upload_position, nil,
+        "retry success clears pending snapshot")
+end)
+
+test("suspend captures movement even without a page event", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.document.page = 40
+    f.sync:on_suspend()
+    eq(#f.uploads, 1, "suspend uploads captured movement")
+    eq(f.uploads[1].percent, 40, "suspend uses current page")
+end)
+
+test("single chapter cloud choice waits for target chapter then jumps", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    })
+    local current_chapter = chapters[1]
+    local requested_chapter
+    f.sync.get_file_context = function()
+        return 1, current_chapter, false
+    end
+    f.sync.open_chapter = function(_book, chapter)
+        requested_chapter = chapter
+        return true
+    end
+    f.document.page = 50
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 1, "chapter conflict requested")
+    f.choices[1].use_remote()
+    eq(requested_chapter.chapterUid, 22, "target chapter requested")
+    eq(f.sync:status().verified, false, "reporting remains gated")
+    eq(f.sync:status().state, "switching_chapter", "waiting for open")
+
+    -- Simulate the downloader opening the requested single-chapter EPUB.
+    current_chapter = chapters[2]
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.sync:status().verified, true, "target chapter verifies")
+    eq(f.jumps[#f.jumps], 0.5, "target chapter offset applied")
+end)
+
+test("cancelling target chapter download clears the pending jump", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    })
+    f.sync.get_file_context = function()
+        return 1, chapters[1], false
+    end
+    f.sync.open_chapter = function() return true end
+    f.document.page = 50
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].use_remote()
+    eq(f.sync:cancel_pending_jump("cancelled"), true, "pending cancelled")
+    eq(f.sync:status().state, "unverified", "returns to safe state")
+    eq(f.sync:status().verified, false, "reporting stays gated")
+end)
+
+test("automatic hooks stay disabled when flags are absent", function()
+    local f = fixture({
+        bookId = "book",
+        progress = 75,
+        chapterUid = 33,
+        chapterIdx = 3,
+        chapterOffset = 300,
+        updateTime = 10,
+    })
+    f.values.sync = {}
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.sync:status().state, "unverified", "open does not pull by default")
+    eq(#f.choices, 0, "open does not prompt by default")
+
+    f.sync.verified = true
+    f.sync.dirty = true
+    f.sync:on_close_document()
+    eq(#f.uploads, 0, "close does not upload by default")
+end)
+
+test("manual sync refreshes a missing catalog inside the online task", function()
+    local available_chapters
+    local refresh_count = 0
+    local online_count = 0
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    }, {
+        get_chapters = function() return available_chapters end,
+        refresh_catalog = function(book_id)
+            eq(book_id, "book", "refresh receives current book")
+            refresh_count = refresh_count + 1
+            available_chapters = chapters
+            return chapters
+        end,
+        run_online = function(_kind, callback)
+            online_count = online_count + 1
+            callback()
+            return true
+        end,
+    })
+    eq(f.sync:sync_now(), true, "manual sync starts")
+    eq(refresh_count, 1, "catalog refreshed once")
+    eq(online_count, 1, "catalog and progress share one online task")
+    eq(f.sync:status().verified, true, "refreshed catalog completes sync")
+    eq(#f.notifications, 1, "aligned manual sync notifies once")
+    eq(f.notifications[1].code, "already_synced", "sync result notified")
+end)
+
+test("automatic open never refreshes a missing catalog", function()
+    local refresh_count = 0
+    local f = fixture({}, {
+        get_chapters = function() return nil end,
+        refresh_catalog = function()
+            refresh_count = refresh_count + 1
+            return chapters
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(refresh_count, 0, "automatic path stays offline")
+    eq(f.sync:status().state, "unsafe", "missing catalog degrades safely")
+end)
+
+test("offline manual catalog refresh reports offline instead of raw reason", function()
+    local refresh_count = 0
+    local f = fixture({}, {
+        get_chapters = function() return nil end,
+        refresh_catalog = function()
+            refresh_count = refresh_count + 1
+            return chapters
+        end,
+        is_online = function() return false end,
+    })
+    eq(f.sync:sync_now(), false, "offline sync does not start")
+    eq(refresh_count, 0, "offline path does not refresh")
+    eq(#f.notifications, 1, "offline failure notifies once")
+    eq(f.notifications[1].code, "offline", "offline message is explicit")
+end)
+
+test("offline automatic pull schedules a delayed retry", function()
+    local f = fixture({}, {
+        is_online = function() return false end,
+    })
+    f.sync:on_reader_ready()
+    -- Wi-Fi is usually still settling when the open delay expires.
+    f.step()
+    eq(f.sync:status().state, "offline", "automatic pull records offline")
+    eq(#f.queue, 1, "offline automatic pull queues one retry")
+    eq(f.queue[1].delay, PULL_RETRY_DELAY_SECONDS, "retry waits for the link")
+    eq(#f.notifications, 0, "automatic retry stays silent")
+end)
+
+test("automatic pull retries stop at the attempt limit", function()
+    local f = fixture({}, {
+        is_online = function() return false end,
+    })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(#f.queue, 1, "first retry queued")
+    f.step()
+    eq(#f.queue, 1, "second retry queued")
+    f.step()
+    eq(#f.queue, 1, "third retry queued")
+    f.step()
+    eq(#f.queue, 0, "retries stop at the limit")
+    eq(f.sync:status().verified, false, "exhausted retries stay gated")
+end)
+
+test("offline manual sync never schedules a retry", function()
+    local f = fixture({}, {
+        is_online = function() return false end,
+    })
+    eq(f.sync:sync_now(), false, "offline manual sync does not start")
+    eq(#f.queue, 0, "manual path leaves the queue empty")
+    eq(#f.notifications, 1, "manual offline notifies once")
+    eq(f.notifications[1].code, "offline", "offline message is explicit")
+end)
+
+test("retries queued for a closed book never pull again", function()
+    local online_checks = 0
+    local f = fixture({}, {
+        is_online = function()
+            online_checks = online_checks + 1
+            return false
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(#f.queue, 1, "retry queued for the open book")
+    f.sync:on_close_document()
+    f.step()
+    eq(online_checks, 1, "stale retry never reaches the offline check")
+    eq(#f.queue, 0, "stale retry does not queue another attempt")
+end)
+
+test("a queued retry verifies once the link comes back", function()
+    local online = false
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    }, {
+        is_online = function() return online end,
+    })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(f.sync:status().verified, false, "offline open leaves the gate closed")
+    online = true
+    f.drain()
+    eq(f.sync:status().verified, true, "retry verifies the reporting gate")
+    eq(#f.choices, 0, "no conflict dialog")
+    eq(#f.notifications, 0, "automatic retry stays silent")
+    local position, reason = f.sync:position_for_report("book")
+    eq(reason, nil, "no gate reason")
+    eq(position.chapter_uid, 22, "live chapter")
+end)
+
+test("automatic pull retries when the online task cannot start", function()
+    local run_options
+    local f = fixture({}, {
+        is_online = function() return true end,
+        run_online = function(_kind, _callback, options)
+            run_options = options
+            return false
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(f.sync:status().state, "offline", "failed online task records offline")
+    eq(#f.queue, 1, "failed automatic online task queues one retry")
+    eq(f.queue[1].delay, PULL_RETRY_DELAY_SECONDS, "retry remains delayed")
+    eq(run_options.silent_offline, true, "automatic preflight stays silent")
+    eq(#f.notifications, 0, "automatic start failure does not notify")
+end)
+
+test("queued automatic retry does not duplicate a manual conflict", function()
+    local online = false
+    local f = fixture({
+        bookId = "book",
+        progress = 80,
+        chapterUid = 33,
+        chapterIdx = 3,
+        chapterOffset = 500,
+        updateTime = 10,
+    }, {
+        is_online = function() return online end,
+    })
+    f.sync:on_reader_ready()
+    f.step()
+    online = true
+    f.sync:sync_now()
+    eq(#f.choices, 1, "manual sync opens one conflict")
+    f.step()
+    eq(#f.choices, 1, "stale automatic retry does not reopen conflict")
+    eq(#f.queue, 0, "stale retry chain ends")
+end)
+
+test("a fresh automatic pull replaces an older retry chain", function()
+    local now = 0
+    local f = fixture({}, {
+        is_online = function() return false end,
+        now = function() return now end,
+    })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(#f.queue, 1, "open queues the first retry chain")
+    f.sync:on_suspend()
+    now = 5 * 60
+    f.sync:on_resume()
+    eq(#f.queue, 2, "resume queues its replacement chain")
+    f.step()
+    eq(#f.queue, 1, "stale chain does not schedule another retry")
+    f.step()
+    eq(#f.queue, 1, "replacement chain remains active")
+end)
+
+-- Precise positions: chapter 22's source as WeRead serves it (a cover page comes first in the
+-- file, so chapter 22 is DocFragment 3 of 4).
+local Source = require("airead.lib.annotation_source")
+local SP = require("airead.lib.source_position")
+local html22 = '<?xml version="1.0"?><html><head><title/></head><body><h1>第二章 归途</h1>'
+    .. '<p>窗外的风雨。他说：“走吧。”</p><p>我们出发了，天色还早。</p><p>窗外的风雨。</p></body></html>'
+local sources = { ["22"] = Source.index(html22) }
+local stream22 = SP.stream(sources["22"])
+local function offset_of(needle)
+    local byte = assert(html22:find(needle, 1, true))
+    local count = 0
+    for _char in html22:sub(1, byte - 1):gmatch("[^\128-\191]") do count = count + 1 end
+    return count
+end
+local function anchor_at(values)
+    return function()
+        local anchor = { fragment = 3, fragment_count = 4 }
+        for key, value in pairs(values) do anchor[key] = value end
+        return anchor
+    end
+end
+local ON_THE_ROAD = anchor_at{
+    forward = "我们出发了，天色还早。\n窗外", backward = "他说：“走吧。”", fragment_fraction = 0.4,
+}
+
+test("a located page uploads the source offset, the text there and the Web Reader percent", function()
+    local f = fixture(nil, { sources = sources, capture_anchor = ON_THE_ROAD })
+    local position = assert(f.sync:capture_local())
+    local index = SP.index_at(stream22, offset_of("我们出发了"))
+    eq(position.chapter_uid, 22, "chapter from the DocFragment")
+    eq(position.chapter_offset, offset_of("我们出发了"), "UTF-16 offset into the chapter source")
+    eq(position.summary, "我们出发了，天色还早。窗外的风雨。", "text from the position on")
+    eq(position.percent, math.floor(100 * (100 + math.floor(300 * SP.within(stream22, index) + 0.5)) / 1000),
+        "Web Reader percent")
+    eq(position.precise, true, "precise")
+    eq(position.book_id, "book", "book id")
+end)
+
+test("the first page of a chapter is offset 0", function()
+    local f = fixture(nil, { sources = sources, capture_anchor = anchor_at{
+        forward = "第二章 归途\n窗外的风雨。", backward = "", at_start = true, fragment_fraction = 0,
+    } })
+    local position = assert(f.sync:capture_local())
+    eq(position.chapter_uid, 22, "chapter")
+    eq(position.chapter_offset, 0, "WeRead writes 0 at the chapter start")
+    eq(position.summary:sub(1, #"第二章 归途"), "第二章 归途", "summary from the chapter start")
+    eq(position.percent, 10, "words before the chapter")
+    eq(position.precise, true, "precise")
+    -- Without the chapter source the chapter start is still exact.
+    f = fixture(nil, { capture_anchor = anchor_at{
+        fragment = 4, forward = "第三章 山间", backward = "", at_start = true, fragment_fraction = 0,
+    } })
+    position = assert(f.sync:capture_local())
+    eq(position.chapter_uid, 33, "chapter without source")
+    eq(position.chapter_offset, 0, "offset 0 without source")
+    eq(position.summary, "第三章 山间", "summary from the page")
+    eq(position.precise, true, "chapter start is precise")
+end)
+
+test("text that is not in the source gives an estimate inside the chapter", function()
+    local f = fixture(nil, { sources = sources, capture_anchor = anchor_at{
+        forward = "完全不同的内容出现在这里", backward = "源文件里也没有这一段文字", fragment_fraction = 0.5,
+    } })
+    local position = assert(f.sync:capture_local())
+    eq(position.chapter_uid, 22, "chapter still known")
+    eq(position.chapter_offset, stream22.units[math.floor(0.5 * stream22.n) + 1], "offset of the estimated character")
+    eq(position.precise, false, "estimate")
+    eq(position.percent, 25, "percent from the chapter fraction")
+    f = fixture(nil, { capture_anchor = anchor_at{
+        fragment = 4, forward = "第三章", backward = "前文", fragment_fraction = 0.5,
+    } })
+    position = assert(f.sync:capture_local())
+    eq(position.chapter_uid, 33, "no source: chapter")
+    eq(position.chapter_offset, 300, "no source: offset in words, as before")
+    eq(position.precise, false, "no source: estimate")
+end)
+
+local REMOTE_ON_THE_ROAD = {
+    bookId = "book", progress = 23, chapterUid = 22, chapterIdx = 2,
+    chapterOffset = offset_of("我们出发了"), summary = "我们出发了，天色还早。窗外的风雨。", updateTime = 10,
+}
+local AT_CHAPTER_ONE = anchor_at{ fragment = 2, forward = "第一章", backward = "", at_start = true }
+
+test("restoring a cloud position searches the text at its offset", function()
+    local targets = {}
+    local f = fixture(REMOTE_ON_THE_ROAD, {
+        sources = sources,
+        capture_anchor = AT_CHAPTER_ONE,
+        goto_position = function(target)
+            targets[#targets + 1] = target
+            return true, "text"
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 1, "different chapter asks")
+    f.choices[1].use_remote()
+    f.drain()
+    eq(#targets, 1, "one precise jump")
+    eq(#f.jumps, 0, "no percent jump")
+    local target = targets[1]
+    eq(target.chapter_uid, "22", "target chapter")
+    eq(target.text, "我们出发了，天色还早。", "search text stops at the paragraph end")
+    eq(target.at_start, false, "not the chapter start")
+    local index = SP.index_at(stream22, offset_of("我们出发了"))
+    eq(math.abs(target.within - SP.within(stream22, index)) < 1e-9, true, "chapter fraction from the source")
+    eq(target.before, "归途窗外的风雨。他说：“走吧。”", "16 characters before the position")
+    eq(table.concat(target.document_chapters, ","), "11,22,33", "spine chapters")
+    eq(f.sync:status().verified, true, "verified")
+end)
+
+test("offset 0 jumps to the chapter start; a failed jump falls back to the percent", function()
+    local remote = {}
+    for key, value in pairs(REMOTE_ON_THE_ROAD) do remote[key] = value end
+    remote.chapterOffset, remote.progress, remote.summary = 0, 10, ""
+    local targets = {}
+    local f = fixture(remote, {
+        sources = sources,
+        capture_anchor = AT_CHAPTER_ONE,
+        goto_position = function(target)
+            targets[#targets + 1] = target
+            return false, "chapter_not_in_document"
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].use_remote()
+    f.drain()
+    eq(targets[1].at_start, true, "chapter start")
+    eq(#f.jumps, 1, "percent fallback")
+    eq(f.jumps[1], 0.1, "book fraction of the chapter start")
+end)
+
+test("without the chapter source the stored summary is searched", function()
+    local targets = {}
+    local f = fixture({
+        bookId = "book", progress = 70, chapterUid = 33, chapterIdx = 3, chapterOffset = 999,
+        summary = "第三章的正文在这里", updateTime = 10,
+    }, {
+        sources = sources,
+        capture_anchor = AT_CHAPTER_ONE,
+        goto_position = function(target)
+            targets[#targets + 1] = target
+            return true, "text"
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].use_remote()
+    f.drain()
+    eq(targets[1].text, "第三章的正文在这里", "summary searched")
+    eq(math.abs(targets[1].within - 0.5) < 1e-9, true, "fraction estimated from the cloud percent")
+    -- A summary that is only the book title (older versions wrote that) is not searched.
+    targets = {}
+    f = fixture({
+        bookId = "book", progress = 70, chapterUid = 33, chapterIdx = 3, chapterOffset = 999,
+        summary = "Book", updateTime = 10,
+    }, {
+        capture_anchor = AT_CHAPTER_ONE,
+        goto_position = function(target)
+            targets[#targets + 1] = target
+            return true, "fraction"
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].use_remote()
+    f.drain()
+    eq(targets[1].text, nil, "book title not searched")
+end)
+
+test("reports repeat the cloud position until the reader moves", function()
+    local anchor = AT_CHAPTER_ONE
+    local f = fixture(REMOTE_ON_THE_ROAD, {
+        sources = sources,
+        capture_anchor = function() return anchor() end,
+        goto_position = function()
+            anchor = ON_THE_ROAD
+            return true, "text"
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.choices[1].use_remote()
+    f.drain()
+    local position = f.sync:position_for_report("book")
+    eq(position.chapter_offset, REMOTE_ON_THE_ROAD.chapterOffset, "cloud offset kept after the jump")
+    eq(position.summary, REMOTE_ON_THE_ROAD.summary, "cloud summary kept")
+    eq(position.percent, 23, "cloud percent kept")
+    anchor = anchor_at{
+        forward = "窗外的风雨。", backward = "我们出发了，天色还早。", fragment_fraction = 0.9,
+    }
+    f.sync:on_page_update()
+    position = f.sync:position_for_report("book")
+    eq(position.chapter_offset, offset_of("窗外的风雨。</p></body>"), "the reader's own position once it moved")
+    eq(position.precise, true, "precise")
+end)
+
+test("a jump into another chapter file survives the new reader and uses its fresh source", function()
+    -- KOReader opens the target chapter in a new reader (new plugin instance); the chapter's
+    -- source only exists once it is downloaded.
+    local store, sources_now, targets = {}, {}, {}
+    local first = fixture(REMOTE_ON_THE_ROAD, {
+        pending_store = store, sources = sources_now,
+        capture_anchor = anchor_at{ fragment = 1, fragment_count = 1, forward = "第一章", backward = "", at_start = true },
+    })
+    first.sync.get_file_context = function() return 1, chapters[1], false end
+    first.sync:on_reader_ready()
+    first.drain()
+    first.choices[1].use_remote()
+    eq(first.sync:status().state, "switching_chapter", "waiting for the chapter")
+    sources_now["22"] = sources["22"] -- downloaded with the chapter
+    local second = fixture(REMOTE_ON_THE_ROAD, {
+        pending_store = store, sources = sources_now,
+        capture_anchor = anchor_at{ fragment = 1, fragment_count = 1, forward = "第二章 归途", backward = "",
+            at_start = true },
+        goto_position = function(target)
+            targets[#targets + 1] = target
+            return true, "text"
+        end,
+    })
+    second.sync.get_file_context = function() return 2, chapters[2], false end
+    second.sync:on_reader_ready()
+    second.drain()
+    eq(#targets, 1, "the new reader jumps")
+    eq(targets[1] and targets[1].text, "我们出发了，天色还早。", "text from the source downloaded with the chapter")
+    eq(second.sync:status().verified, true, "verified")
+    eq(store.jump, nil, "pending jump consumed")
+end)
+
+test("the cloud percent is a high-water mark: positions are compared by chapter and offset", function()
+    local remote = {}
+    for key, value in pairs(REMOTE_ON_THE_ROAD) do remote[key] = value end
+    remote.progress = 90 -- the furthest point ever read, not this position
+    local f = fixture(remote, { sources = sources, capture_anchor = ON_THE_ROAD })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 0, "same place: no question")
+    eq(f.sync:status().verified, true, "verified")
+    eq(f.sync:status().remote_position.percent, f.sync:status().local_position.percent, "percent of the position")
+    eq(f.sync:status().remote_position.cloud_percent, 90, "stored percent kept aside")
+end)
+
+test("closing the book releases the chapter text indexes", function()
+    local f = fixture(nil, { sources = sources, capture_anchor = ON_THE_ROAD })
+    assert(f.sync:capture_local())
+    eq(f.sync.streams ~= nil, true, "index built for the open book")
+    f.sync:on_close_document()
+    eq(f.sync.streams, nil, "released on close")
+end)
+
+test("page turns compare the page position instead of reading the page text", function()
+    local captures = 0
+    local anchor = ON_THE_ROAD
+    local f = fixture(nil, {
+        sources = sources,
+        capture_anchor = function()
+            captures = captures + 1
+            local value = anchor()
+            value.xpointer = "/body/DocFragment[3]/body/p[3]/text().0"
+            return value
+        end,
+    })
+    f.values.sync.pull_on_open = false
+    f.document.xpointer = "/body/DocFragment[3]/body/p[3]/text().0"
+    f.document.getXPointer = function(self) return self.xpointer end
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(captures, 1, "open captures the page")
+    f.sync:on_page_update()
+    eq(captures, 1, "same page: nothing read")
+    eq(f.sync:status().dirty, false, "same page is not a move")
+    f.document.xpointer = "/body/DocFragment[3]/body/p[4]/text().0"
+    f.sync:on_page_update()
+    eq(captures, 1, "page turn: nothing read")
+    eq(f.sync:status().dirty, true, "page turn is a move")
+end)
+
+print(string.format(
+    "progress_sync_spec: %d checks, %d failure(s)", checks, failures))
+os.exit(failures == 0 and 0 or 1)

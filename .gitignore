@@ -1,0 +1,14 @@
+config.lua
+*.cookies
+cache/
+*.epub
+settings/airead.lua
+__pycache__/
+*.py[cod]
+.DS_Store
+/.idea/
+/dist/
+
+# Personal notes, real-account scenarios and reference images (never published)
+.local/
+settings/weread.lua

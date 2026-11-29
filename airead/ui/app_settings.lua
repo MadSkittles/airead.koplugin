@@ -1,0 +1,294 @@
+--[[--
+App 设置 and 阅读设置 pages (plugin mixin), closed-source style. Switches are backed by
+KOReader settings (封面壁纸 = cover screensaver, 默认划线样式 = highlight drawer) and the
+plugin's reader settings (左侧点击下一页, 正文首行缩进 default, 相邻章节预加载, 四角长按).
+Everything else stays reachable through 更多设置 (the full plugin menu).
+]]
+
+local UIManager = require("ui/uimanager")
+local CornerModel = require("airead.lib.app.corner_model")
+local PluginUtil = require("airead.lib.plugin_util")
+
+local _ = PluginUtil.tr
+local T = PluginUtil.T
+
+local M = {}
+
+local function chrome(self)
+    local value = self.settings:get("reader_chrome", nil)
+    return type(value) == "table" and value or {}
+end
+
+local function save_chrome(self, value)
+    self.settings:set("reader_chrome", value)
+    self.settings:flush()
+end
+
+function M:coverWallpaperOn()
+    return G_reader_settings:readSetting("screensaver_type") == "cover"
+end
+
+--- Book cover as screensaver; turning it off restores the previous screensaver.
+function M:setCoverWallpaper(on)
+    local current = G_reader_settings:readSetting("screensaver_type")
+    if on then
+        if current ~= "cover" then
+            local value = chrome(self)
+            value.previous_screensaver = current
+            save_chrome(self, value)
+        end
+        G_reader_settings:saveSetting("screensaver_type", "cover")
+    elseif current == "cover" then
+        G_reader_settings:saveSetting("screensaver_type", chrome(self).previous_screensaver or "disable")
+    end
+end
+
+function M:highlightStyleName()
+    return G_reader_settings:readSetting("highlight_drawing_style") == "underscore" and _("Solid line")
+        or _("Gray block")
+end
+
+--- 默认划线样式: 浅灰色块 (lighten) <-> 实线 (underscore); applies to books opened next.
+function M:toggleHighlightStyle()
+    local solid = G_reader_settings:readSetting("highlight_drawing_style") == "underscore"
+    G_reader_settings:saveSetting("highlight_drawing_style", solid and "lighten" or "underscore")
+end
+
+function M:leftTapNextOn()
+    return chrome(self).left_tap_next == true
+end
+
+function M:setLeftTapNext(on)
+    local value = chrome(self)
+    value.left_tap_next = on and true or false
+    save_chrome(self, value)
+end
+
+function M:defaultIndentOn()
+    local defaults = chrome(self).typeset_defaults
+    return not (type(defaults) == "table" and defaults.indent == false)
+end
+
+function M:setDefaultIndent(on)
+    local value = chrome(self)
+    value.typeset_defaults = type(value.typeset_defaults) == "table" and value.typeset_defaults or {}
+    value.typeset_defaults.indent = on and true or false
+    save_chrome(self, value)
+end
+
+function M:dualColumnOn()
+    return chrome(self).dual_column ~= false
+end
+
+function M:setDualColumn(on)
+    local value = chrome(self)
+    value.dual_column = on and true or false
+    save_chrome(self, value)
+end
+
+function M:prefetchOn()
+    local cache = self.settings:get("cache", {})
+    return type(cache) == "table" and cache.auto_prefetch_next_chapter == true
+end
+
+--- 相邻章节预加载 (the open-source switch; turning it off stops running prefetch).
+function M:setPrefetch(on)
+    local cache = self.settings:get("cache", {})
+    cache = type(cache) == "table" and cache or {}
+    cache.auto_prefetch_next_chapter = on and true or false
+    self.settings:set("cache", cache)
+    self.settings:flush()
+    if not on then
+        if self.cancelAnnotationPrefetch then pcall(self.cancelAnnotationPrefetch, self) end
+        if self.downloader and self.downloader.cancelPrefetch then
+            pcall(self.downloader.cancelPrefetch, self.downloader, "setting_disabled")
+        end
+    end
+end
+
+------------------------------------------------------------------------------
+-- 字体大小: the App interface text (小 / 标准 / 大 / 特大); reading typesetting is separate.
+
+local function font_size_label(scale)
+    if scale < 1 then return _("Small") end
+    if scale == 1 then return _("Standard") end
+    if scale < 1.2 then return _("Large") end
+    return _("Extra large")
+end
+
+function M:appFontScale()
+    local value = self.settings:get("app_ui", nil)
+    return type(value) == "table" and tonumber(value.font_scale) or 1
+end
+
+function M:setAppFontScale(scale)
+    local value = self.settings:get("app_ui", nil)
+    value = type(value) == "table" and value or {}
+    value.font_scale = scale
+    self.settings:set("app_ui", value)
+    self.settings:flush()
+    require("airead.ui.app.theme").setFontScale(scale)
+end
+
+function M:fontSizeName()
+    return font_size_label(require("airead.ui.app.theme").fontScale())
+end
+
+function M:chooseAppFontScale(shell)
+    local Theme = require("airead.ui.app.theme")
+    local current = Theme.fontScale()
+    local dialog
+    local buttons = {}
+    for _i, scale in ipairs(Theme.FONT_SCALES) do
+        buttons[#buttons + 1] = { {
+            text = (scale == current and "✓ " or "") .. font_size_label(scale),
+            callback = function()
+                UIManager:close(dialog)
+                self:setAppFontScale(scale)
+                if shell then shell:refresh() end
+            end,
+        } }
+    end
+    dialog = require("ui/widget/buttondialog"):new{ title = _("Font size"), buttons = buttons }
+    UIManager:show(dialog)
+end
+
+------------------------------------------------------------------------------
+-- 四角长按 page: one row per corner (its action as subtitle); a chooser sets the action.
+
+local function corner_label(corner)
+    if corner == "top_left" then return _("Top left") end
+    if corner == "top_right" then return _("Top right") end
+    if corner == "bottom_left" then return _("Bottom left") end
+    return _("Bottom right")
+end
+
+local function corner_action_label(action)
+    if action == "bookmark" then return _("Add/remove bookmark") end
+    if action == "refresh" then return _("Full refresh") end
+    return _("Not set")
+end
+
+function M:chooseCornerAction(corner, shell)
+    local current = self:chromeCornerActions()[corner]
+    local dialog
+    local buttons = {}
+    for _i, action in ipairs(CornerModel.ACTIONS) do
+        buttons[#buttons + 1] = { {
+            text = (action == current and "✓ " or "") .. corner_action_label(action),
+            callback = function()
+                UIManager:close(dialog)
+                self:chromeSetCornerAction(corner, action)
+                if shell then shell:refresh() end
+            end,
+        } }
+    end
+    dialog = require("ui/widget/buttondialog"):new{ title = corner_label(corner), buttons = buttons }
+    UIManager:show(dialog)
+end
+
+function M:cornerSettingsRows(shell)
+    local rows = {}
+    for _i, corner in ipairs(CornerModel.CORNERS) do
+        rows[#rows + 1] = {
+            title = corner_label(corner),
+            subtitle_func = function() return corner_action_label(self:chromeCornerActions()[corner]) end,
+            link = function() self:chooseCornerAction(corner, shell) end,
+        }
+    end
+    return rows
+end
+
+function M:readingSettingsRows(shell)
+    return {
+        { title = _("Cover as screensaver"), subtitle = _("The cover of the book you read last on the lock screen"),
+            get = function() return self:coverWallpaperOn() end,
+            set = function(value) self:setCoverWallpaper(value) end },
+        { title = _("Reading status bar"), subtitle = _("Time, battery, Wi-Fi, page numbers and title bar"),
+            link = function()
+                if shell and self.statusSettingsPage then shell:push(self:statusSettingsPage()) end
+            end },
+        { title = _("Corner long-press"), subtitle = _("Shortcut actions for a 1-second hold on a corner"),
+            link = function()
+                if not shell then return end
+                -- Tighter than the other settings pages (closed-source video): 142 px rows.
+                local Theme = require("airead.ui.app.theme")
+                shell:push(require("airead.ui.app.toggle_page"):new(_("Corner long-press"), self:cornerSettingsRows(shell), {
+                    description = _("Hold a corner of the page for 1 second, then let go. Dragging or letting go early cancels; elsewhere a long press still selects text."),
+                    header_h = Theme.ref(110),
+                    row = { height = Theme.ref(140), text_top = Theme.ref(3) },
+                }))
+            end },
+        { title = _("Default highlight style"), subtitle_func = function() return self:highlightStyleName() end,
+            link = function() self:toggleHighlightStyle() end },
+        { title = _("Left tap turns to the next page"), subtitle = _("Tap the left side of the page to go forward"),
+            get = function() return self:leftTapNextOn() end,
+            set = function(value) self:setLeftTapNext(value) end },
+        { title = _("Body first-line indent"), subtitle = _("Default for new books; books already opened keep theirs"),
+            get = function() return self:defaultIndentOn() end,
+            set = function(value) self:setDefaultIndent(value) end },
+        { title = _("Two columns in landscape"), subtitle = _("Two columns when the screen is wide, one when it is tall"),
+            get = function() return self:dualColumnOn() end,
+            set = function(value) self:setDualColumn(value) end },
+        { title = _("Preload the next chapter"), subtitle = _("Download the next chapter in the background"),
+            get = function() return self:prefetchOn() end,
+            set = function(value)
+                if not value then return self:setPrefetch(false) end
+                UIManager:show(require("ui/widget/confirmbox"):new{
+                    text = _("Automatic prefetch runs in a background process and uses extra network and storage. Enable it?"),
+                    ok_text = _("Confirm"),
+                    ok_callback = function()
+                        self:setPrefetch(true)
+                        if shell then shell:refresh() end
+                    end,
+                })
+            end },
+    }
+end
+
+--- 设置 → 版本更新: the update channel (this project's GitHub Releases). A version found
+--- by an earlier check shows on the row; tapping offers it, or checks now.
+function M:versionUpdateRow()
+    local version = tostring(self.version or "")
+    local available = self.updater and self.updater:available_version()
+    return {
+        title = _("Version update"),
+        subtitle = available and T(_("AIRead %1 · v%2 available"), version, available) or "AIRead " .. version,
+        link = function() self.updater:show_cached_update() end,
+    }
+end
+
+--- 我的 → 设置 (pushed on the App shell).
+function M:appSettingsPage()
+    local TogglePage = require("airead.ui.app.toggle_page")
+    local shell = self.app_shell
+    local account = self.settings:get("account", {})
+    local name = type(account) == "table" and account.name or nil
+    return TogglePage:new(_("Settings"), {
+        { title = _("Reading settings"), subtitle = _("Cover, status bar, gestures and reading preferences"),
+            link = function() shell:push(TogglePage:new(_("Reading settings"), self:readingSettingsRows(shell))) end },
+        { title = _("System settings"), subtitle = _("Brightness, night mode and Wi-Fi"),
+            link = function()
+                local rows = {}
+                for _i, action in ipairs(self:chromeDeviceActions()) do
+                    rows[#rows + 1] = { title = action.label, link = action.callback }
+                end
+                shell:push(TogglePage:new(_("System settings"), rows))
+            end },
+        -- Order and texts of the closed-source page (1.0.0 video); the chooser marks the
+        -- current size.
+        { title = _("Font size"), subtitle = _("Interface text; reading typesetting is set while reading"),
+            link = function() self:chooseAppFontScale(shell) end },
+        { title = _("Clear cache"), subtitle = _("Images, articles and downloaded books"),
+            link = function() shell:push(require("airead.ui.app.cache_page"):new(self)) end },
+        { title = _("Account"), subtitle = name and T(_("Current account: %1"), name) or _("Login status and account"),
+            link = function() self:showAppAccount() end },
+        self:versionUpdateRow(),
+        { title = _("More settings"), subtitle = _("All AIRead plugin settings"),
+            link = function()
+                if not self:showAppMenuEntry(_("Settings")) then self:showInfo(_("Settings are not available here.")) end
+            end },
+    })
+end
+
+return M
