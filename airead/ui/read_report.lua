@@ -15,6 +15,87 @@ local display_error = PluginUtil.display_error
 
 local M = {}
 
+--- 启用阅读时间上报. A manual target without a book asks for one first.
+function M:setReadReportEnabled(on)
+    local cur = self.settings:get("read_report")
+    cur.enabled = on and true or false
+    self.settings:set("read_report", cur)
+    self.settings:flush()
+    if not cur.enabled then return self:stopReadReport() end
+    if cur.mode ~= "auto" and cur.book_id == "" then
+        self:showTransientInfo(_("Please select a target book"), 2)
+        return self:showReadReportBookPicker()
+    end
+    self:maybeStartReadReport()
+end
+
+--- 仅在阅读时上报 (off: a manually chosen book is also reported while it is closed).
+function M:setReadReportOnlyWhileReading(on)
+    local cur = self.settings:get("read_report")
+    cur.report_on_open = on and true or false
+    self.settings:set("read_report", cur)
+    self.settings:flush()
+    self:stopReadReport("trigger_mode_changed")
+    if cur.enabled then self:maybeStartReadReport() end
+end
+
+--- 上报间隔: handed to the running session instead of restarting it, so a report already in
+--- flight can finish and write back its result.
+function M:setReadReportInterval(seconds)
+    local cur = self.settings:get("read_report")
+    if (tonumber(cur.interval_seconds) or 30) == seconds then return end
+    cur.interval_seconds = seconds
+    self.settings:set("read_report", cur)
+    self.settings:flush()
+    if self.read_report then self.read_report:reschedule("interval_changed") end
+end
+
+--- Report the book being read (自动关联).
+function M:setReadReportAuto()
+    local cur = self.settings:get("read_report")
+    cur.mode = "auto"
+    cur.book_id = ""
+    cur.book_title = ""
+    self.settings:set("read_report", cur)
+    self.settings:flush()
+    self:stopReadReport("target_changed")
+    if cur.enabled then self:maybeStartReadReport() end
+end
+
+--- Report `book` (a manual target).
+function M:setReadReportBook(book)
+    local book_id = type(book) == "table" and (book.book_id or book.bookId) or nil
+    if not book_id then return end
+    local rr = self.settings:get("read_report")
+    rr.mode = "manual"
+    rr.book_id = book_id
+    rr.book_title = book.title or book_id
+    self.settings:set("read_report", rr)
+    self.settings:flush()
+    self:stopReadReport("target_changed")
+    self:showTransientInfo(T(_("Target book set: %1"), rr.book_title))
+    self:maybeStartReadReport()
+end
+
+--- Short text for the App page: which book gets the reading time.
+function M:readReportTargetText()
+    local cur = self.settings:get("read_report")
+    if cur.mode == "auto" then
+        local title = self.read_report and self.read_report:status().target_book_title
+        return title and T(_("Auto: %1"), title) or _("Auto-associate with the book you are reading")
+    end
+    return cur.book_title ~= "" and T(_("Manual: %1"), cur.book_title) or _("Not configured")
+end
+
+--- Short status for the App page: running or not, reports so far and the last one.
+function M:readReportStatusText()
+    local status = self.read_report and self.read_report:status() or {}
+    local parts = { status.running and _("Running") or _("Stopped") }
+    if (tonumber(status.count) or 0) > 0 then parts[#parts + 1] = T(_("Reported %1 times"), status.count) end
+    if status.last_time then parts[#parts + 1] = T(_("last %1"), os.date("%H:%M", status.last_time)) end
+    return table.concat(parts, " · ")
+end
+
 function M:getReadReportMenuItems()
     local rr = self.settings:get("read_report")
     return {
@@ -26,25 +107,11 @@ function M:getReadReportMenuItems()
                 return self.settings:get("read_report").enabled
             end,
             callback = self:safeCallback(_("Enable reading time report"), function(touchmenu_instance)
-                local cur = self.settings:get("read_report")
-                cur.enabled = not cur.enabled
-                self.settings:set("read_report", cur)
-                self.settings:flush()
+                local enable = not self.settings:get("read_report").enabled
                 if touchmenu_instance then
                     touchmenu_instance:updateItems()
                 end
-                if cur.enabled then
-                    if cur.mode == "auto" then
-                        self:maybeStartReadReport()
-                    elseif cur.book_id == "" then
-                        self:showTransientInfo(_("Please select a target book"), 2)
-                        self:showReadReportBookPicker()
-                    else
-                        self:maybeStartReadReport()
-                    end
-                else
-                    self:stopReadReport()
-                end
+                self:setReadReportEnabled(enable)
             end),
         },
         {
@@ -55,16 +122,9 @@ function M:getReadReportMenuItems()
                 return self.settings:get("read_report").report_on_open ~= false
             end,
             callback = self:safeCallback(_("Only report when reading"), function(touchmenu_instance)
-                local cur = self.settings:get("read_report")
-                cur.report_on_open = cur.report_on_open == false
-                self.settings:set("read_report", cur)
-                self.settings:flush()
+                self:setReadReportOnlyWhileReading(self.settings:get("read_report").report_on_open == false)
                 if touchmenu_instance then
                     touchmenu_instance:updateItems()
-                end
-                self:stopReadReport("trigger_mode_changed")
-                if cur.enabled then
-                    self:maybeStartReadReport()
                 end
             end),
         },
@@ -116,19 +176,7 @@ function M:getReportIntervalMenuItems()
                 return current == seconds
             end,
             callback = self:safeCallback(label, function(touchmenu_instance)
-                local cur = self.settings:get("read_report")
-                if (tonumber(cur.interval_seconds) or 30) == seconds then
-                    return
-                end
-                cur.interval_seconds = seconds
-                self.settings:set("read_report", cur)
-                self.settings:flush()
-                -- Hand the new interval to the running session instead of
-                -- restarting it: a report already in flight is allowed to
-                -- finish and write back its result.
-                if self.read_report then
-                    self.read_report:reschedule("interval_changed")
-                end
+                self:setReadReportInterval(seconds)
                 if touchmenu_instance then
                     touchmenu_instance:updateItems()
                 end
@@ -173,18 +221,9 @@ function M:getReportTargetMenuItems()
                 return self.settings:get("read_report").mode == "auto"
             end,
             callback = self:safeCallback(_("Auto-associate with WeRead book"), function(touchmenu_instance)
-                local cur = self.settings:get("read_report")
-                cur.mode = "auto"
-                cur.book_id = ""
-                cur.book_title = ""
-                self.settings:set("read_report", cur)
-                self.settings:flush()
+                self:setReadReportAuto()
                 if touchmenu_instance then
                     touchmenu_instance:updateItems()
-                end
-                self:stopReadReport("target_changed")
-                if cur.enabled then
-                    self:maybeStartReadReport()
                 end
             end),
         },
@@ -221,19 +260,10 @@ function M:showReadReportBookPicker()
         title = _("Select a book to report reading time"),
         on_select = function(book, selected_mode, view)
             if selected_mode ~= "books" then return end
-            local book_id = book.book_id or book.bookId
-            if not book_id then return end
-            local rr = self.settings:get("read_report")
-            rr.mode = "manual"
-            rr.book_id = book_id
-            rr.book_title = book.title or book_id
-            self.settings:set("read_report", rr)
-            self.settings:flush()
-            self:stopReadReport("target_changed")
+            if not (book.book_id or book.bookId) then return end
             UIManager:close(view)
             if self.shelf_view == view then self.shelf_view = nil end
-            self:showTransientInfo(T(_("Target book set: %1"), rr.book_title))
-            self:maybeStartReadReport()
+            self:setReadReportBook(book)
         end,
     })
 end

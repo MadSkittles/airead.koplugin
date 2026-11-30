@@ -544,7 +544,12 @@ function M:appSyncNow(view)
     end)
 end
 
+--- 同步阅读数据 → 阅读时间上报: an App settings page (the KOReader menu outside the App).
 function M:showAppReadingTimeSettings()
+    if self.app_shell then
+        local TogglePage = require("airead.ui.app.toggle_page")
+        return self.app_shell:push(TogglePage:new(_("Reading time report"), self:readingTimeRows(self.app_shell)))
+    end
     if not self:showAppMenuEntry(_("Reading time report")) then self:showInfo(_("Settings are not available here.")) end
 end
 

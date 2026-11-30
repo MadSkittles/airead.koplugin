@@ -286,6 +286,97 @@ function M:versionUpdateRow()
     }
 end
 
+------------------------------------------------------------------------------
+-- 同步阅读数据 → 阅读时间上报 as an App page (the original menu's switches, interval, target
+-- book and status).
+
+--- Rows of the 阅读时间上报 page.
+function M:readingTimeRows(shell)
+    local function rr() return self.settings:get("read_report") end
+    return {
+        { title = _("Enable reading time report"), subtitle = _("Report reading time to WeRead while you read"),
+            get = function() return rr().enabled == true end,
+            set = function(value)
+                self:setReadReportEnabled(value)
+                if shell then shell:refresh() end
+            end },
+        { title = _("Only report when reading"),
+            subtitle = _("When off, a book you chose is also reported while it is closed"),
+            get = function() return rr().report_on_open ~= false end,
+            set = function(value) self:setReadReportOnlyWhileReading(value) end },
+        { title = _("Report interval"),
+            subtitle_func = function() return T(_("%1 seconds"), tonumber(rr().interval_seconds) or 30) end,
+            link = function() self:chooseReadReportInterval(shell) end },
+        { title = _("Report target"), subtitle_func = function() return self:readReportTargetText() end,
+            link = function() self:chooseReadReportTarget(shell) end },
+        { title = _("Report status"), subtitle_func = function() return self:readReportStatusText() end,
+            link = function() self:onShowAIReadReportStatus() end },
+    }
+end
+
+function M:chooseReadReportInterval(shell)
+    local current = tonumber(self.settings:get("read_report").interval_seconds) or 30
+    local dialog
+    local buttons = {}
+    for _i, seconds in ipairs({ 30, 60 }) do
+        buttons[#buttons + 1] = { {
+            text = (seconds == current and "✓ " or "") .. T(_("%1 seconds"), seconds),
+            callback = function()
+                UIManager:close(dialog)
+                self:setReadReportInterval(seconds)
+                if shell then shell:refresh() end
+            end,
+        } }
+    end
+    dialog = require("ui/widget/buttondialog"):new{ title = _("Report interval"), buttons = buttons }
+    UIManager:show(dialog)
+end
+
+--- Report target: the book being read, or a book picked from the App shelf.
+function M:chooseReadReportTarget(shell)
+    local dialog
+    dialog = require("ui/widget/buttondialog"):new{
+        title = _("Report target"),
+        buttons = {
+            { {
+                text = _("Auto-associate with the book you are reading"),
+                callback = function()
+                    UIManager:close(dialog)
+                    self:setReadReportAuto()
+                    if shell then shell:refresh() end
+                end,
+            } },
+            { {
+                text = _("Choose a book…"),
+                callback = function()
+                    UIManager:close(dialog)
+                    if shell then shell:push(self:readReportBookPage(shell)) end
+                end,
+            } },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+--- Books on the App shelf to report reading time for (公众号 are not books).
+function M:readReportBookPage(shell)
+    local TogglePage = require("airead.ui.app.toggle_page")
+    local rows = {}
+    local snapshot = self:getAppShelfSnapshot() or {}
+    for _i, book in ipairs(snapshot.books or {}) do
+        local id = tostring(book.bookId or book.book_id or "")
+        if id ~= "" and id:sub(1, 7) ~= "MP_WXS_" then
+            rows[#rows + 1] = { title = book.title or id, subtitle = book.author or "",
+                link = function()
+                    self:setReadReportBook(book)
+                    shell:pop()
+                    shell:refresh()
+                end }
+        end
+    end
+    return TogglePage:new(_("Select a book to report reading time"), rows)
+end
+
 --- 我的 → 设置 (pushed on the App shell).
 function M:appSettingsPage()
     local TogglePage = require("airead.ui.app.toggle_page")
