@@ -659,7 +659,8 @@ function M:loadAppArticles(kind, state, callback)
         local ok, result = pcall(article_list, self:einkClient(), kind, state)
         if not ok then
             logger.warn("wechat articles failed:", PluginUtil.log_error(result))
-            return callback(nil, T(_("Load failed: %1"), PluginUtil.display_error(result)))
+            return callback(nil, self:appEinkExpiredAfter(result, function() self:loadAppArticles(kind, state, callback) end)
+                or T(_("Load failed: %1"), PluginUtil.display_error(result)))
         end
         callback(result)
     end)
@@ -692,6 +693,7 @@ function M:openAppArticleByReview(book, article)
         self:closeBusy()
         if not ok then
             logger.warn("wechat article lookup failed:", PluginUtil.log_error(response))
+            if self:appEinkExpiredAfter(response, function() self:openAppArticleByReview(book, article) end) then return end
             return self:showInfo(T(_("Download failed:\n%1"), PluginUtil.display_error(response)))
         end
         local source, why = ArticlesModel.source(response, article.reviewId)
@@ -787,7 +789,9 @@ function M:loadAppAccountArticles(book, state, callback)
                 self.mp_chapters_blocked_until = os.time() + MP_VERIFY_BACKOFF_SECONDS
                 return stand_in()
             end
-            return callback(nil, T(_("Load failed: %1"), PluginUtil.display_error(response)))
+            return callback(nil, self:appEinkExpiredAfter(response,
+                    function() self:loadAppAccountArticles(book, state, callback) end)
+                or T(_("Load failed: %1"), PluginUtil.display_error(response)))
         end
         local merged, err = ArticlesModel.merge_account(state, response, ACCOUNT_PAGE_SIZE)
         if not merged then
@@ -872,7 +876,8 @@ function M:fetchAppAccountData()
     }
 end
 
---- 账户 page data: { balance, card, weekly, failed }; callback always fires.
+--- 账户 page data: { balance, card, weekly, failed }; callback always fires. The 墨水屏客户端授权
+-- is checked with the service on the way (its row shows when it was refused).
 function M:loadAppAccount(callback)
     local started = self:runOnlineTask(_("Account"), function()
         local account = self:fetchAppAccountData()
@@ -880,6 +885,11 @@ function M:loadAppAccount(callback)
             local ok, weekly = pcall(self.client.gateway, self.client, "/readdata/detail",
                 { mode = "weekly", baseTime = os.time() })
             account.weekly = ok and AccountModel.weekly(weekly) or nil
+        end
+        local eink = self:einkClient()
+        if eink:authorized() then
+            local valid, err = eink:check()
+            logger.info("e-ink authorization check:", tostring(valid), err and PluginUtil.log_error(err) or "")
         end
         callback(account)
     end)
@@ -919,16 +929,41 @@ function M:einkLogin()
     return self._eink_login
 end
 
---- "已授权 · BOOX" / "未授权 · 用于每周阅读奖励" for the account page.
+--- "已授权 · BOOX" / "已失效 · 请重新扫码授权" / "未授权 · 用于…" for the account page.
 function M:appEinkSubtitle()
-    if self:einkClient():authorized() then return T(_("Authorized · %1"), require("airead.lib.eink_client").DEVICE_NAME) end
+    local eink = self:einkClient()
+    if eink:authorized() then return T(_("Authorized · %1"), require("airead.lib.eink_client").DEVICE_NAME) end
+    if eink:expired() then return _("Expired · scan again to authorize") end
     return _("Not authorized · for rewards, removing books and WeChat articles")
 end
 
+--- Whether an e-ink request failed because the service refused the authorization (the client
+-- marked it expired).
+function M:appEinkRefused(err)
+    return require("airead.lib.eink_client").is_auth_error(err) and self:einkClient():expired()
+end
+
+--- A failed e-ink request: when the authorization was refused, ask for a new scan with `retry`
+-- after it, and return a message for the page; nil for other failures (the caller shows its own).
+function M:appEinkExpiredAfter(err, retry)
+    if not self:appEinkRefused(err) then return nil end
+    self:showAppEinkAuthorization(retry)
+    return _("The e-ink client authorization has expired.")
+end
+
 --- Authorize this device as an e-ink client (one scan), or show the authorization with 取消授权.
--- lead: why the authorization is asked for (the feature that needs it); generic by default.
+-- lead: why the authorization is asked for (the feature that needs it); generic by default. An
+-- authorization the service refused asks for the new scan instead (which keeps this device).
 function M:showAppEinkAuthorization(on_done, lead)
     local eink = self:einkClient()
+    local text
+    if eink:expired() then
+        text = _("The e-ink client authorization has expired. Scan the QR code again to renew it.")
+            .. "\n\n" .. _("Please scan with the same WeChat account as the current login.")
+    else
+        text = (lead or _("Authorize the e-ink client for what the web version can't do: the weekly reading rewards, removing books from the bookshelf, WeChat articles and public-account articles."))
+            .. "\n\n" .. _("Scan the QR code with the WeChat account you are logged in with. WeRead then lists this device as an e-ink reader (BOOX) under its login devices; the web login stays as it is.")
+    end
     if eink:authorized() then
         local credentials = eink:credentials()
         local since = tonumber(credentials.authorized_at)
@@ -951,8 +986,7 @@ function M:showAppEinkAuthorization(on_done, lead)
         return
     end
     UIManager:show(require("ui/widget/confirmbox"):new{
-        text = (lead or _("Authorize the e-ink client for what the web version can't do: the weekly reading rewards, removing books from the bookshelf, WeChat articles and public-account articles."))
-            .. "\n\n" .. _("Scan the QR code with the WeChat account you are logged in with. WeRead then lists this device as an e-ink reader (BOOX) under its login devices; the web login stays as it is."),
+        text = text,
         ok_text = _("Scan to authorize"),
         ok_callback = function()
             self:einkLogin():start(function()
@@ -1012,6 +1046,12 @@ function M:appRemoveBooksFromShelf(books, done)
             local ok, result = pcall(eink.request, eink, "POST", "/shelf/delete", { bookIds = { id } })
             if not (ok and type(result) == "table" and (result.succ == true or tonumber(result.succ) == 1)) then
                 logger.warn("remove from shelf not confirmed:", id, PluginUtil.log_error(result))
+                -- The authorization was refused: the rest would fail too. The selection stays
+                -- for the new scan, which removes them all.
+                if not ok and self:appEinkRefused(result) then
+                    self:closeBusy()
+                    return self:showAppEinkAuthorization(function() self:appRemoveBooksFromShelf(books, done) end)
+                end
             end
         end
         local ok_shelf, snapshot = pcall(self.fetchAndCacheShelf, self)
@@ -1045,6 +1085,7 @@ function M:loadAppRewards(callback)
         local ok, model = pcall(reward_list, self:einkClient())
         if not ok then
             logger.warn("weekly rewards failed:", PluginUtil.log_error(model))
+            self:appEinkExpiredAfter(model, function() self:loadAppRewards(callback) end)
             return callback(nil, model)
         end
         callback(model, model == nil and "no rewards" or nil)

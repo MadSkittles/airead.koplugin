@@ -17,6 +17,11 @@ scripts/verify_eink_protocol.py.
                   in the settings key "eink"
   request(...)    authenticated call (vid + accessToken headers); an expired token is renewed
                   once (POST /login with the refreshToken) and the call is retried once
+  check()         whether the authorization still works (a light GET /config)
+
+A renewal the service refuses (HTTP 401, errcode -2013 鉴权失败: the authorization was revoked
+or ran out; scripts/verify_eink_protocol.py auth-check) marks the kept credentials expired
+(expired_at): nothing is sent with them any more, and a new scan keeps this device's ids.
 ]]
 
 local Crypto = require("airead.lib.crypto")
@@ -42,6 +47,8 @@ local HEADERS = {
 local AUTH_ERRORS = { [-2011] = true, [-2012] = true }
 local RATE_ERRORS = { [-10102] = true, [-2014] = true }
 local POLL_TIMEOUT = { 40, 45 }
+-- The status check runs while a page waits for it.
+local CHECK_TIMEOUT = { 5, 8 }
 
 local function default_random_bytes(count)
     local source = io.open("/dev/urandom", "rb")
@@ -82,7 +89,7 @@ end
 
 local function nonempty(value) return type(value) == "string" and value ~= "" end
 
---- The kept credentials, or nil when this device is not authorized.
+--- The kept credentials (expired ones too), or nil when this device was never authorized.
 function EinkClient:credentials()
     local value = self.settings:get(SETTINGS_KEY, nil)
     if type(value) ~= "table" then return nil end
@@ -93,8 +100,24 @@ function EinkClient:credentials()
     return nil
 end
 
+--- Authorized and not refused by the service.
 function EinkClient:authorized()
-    return self:credentials() ~= nil
+    local credentials = self:credentials()
+    return credentials ~= nil and credentials.expired_at == nil
+end
+
+--- The service refused the authorization (a new scan is needed).
+function EinkClient:expired()
+    local credentials = self:credentials()
+    return credentials ~= nil and credentials.expired_at ~= nil
+end
+
+function EinkClient:_mark_expired(current)
+    local marked = {}
+    for key, value in pairs(current) do marked[key] = value end
+    marked.expired_at = math.floor(self.now())
+    self.settings:set(SETTINGS_KEY, marked)
+    self.settings:flush()
 end
 
 --- Forget the authorization on this device (取消授权).
@@ -243,10 +266,12 @@ function EinkClient:_save(data, device_id, install_id, previous)
     return credentials
 end
 
---- Step 4: exchange WeChat's code for e-ink credentials (same account as the web login).
+--- Step 4: exchange WeChat's code for e-ink credentials (same account as the web login). A new
+-- scan after an expiry keeps this device's ids, as 觅阅 does: WeRead lists the same device.
 function EinkClient:login(code)
-    local device_id = "eink334691225" .. self:_digits(19)
-    local install_id = "eink31" .. self:_digits(26)
+    local kept = self:credentials()
+    local device_id = kept and kept.deviceId or ("eink334691225" .. self:_digits(19))
+    local install_id = kept and nonempty(kept.installId) and kept.installId or ("eink31" .. self:_digits(26))
     local body = self:_login_body(device_id)
     body.code = code
     body.appFirstInstall = 1
@@ -266,13 +291,18 @@ end
 function EinkClient:refresh()
     local current = self:credentials()
     if not current then fail("auth", "not authorized") end
+    if current.expired_at then fail("auth", "refused by the service, scan again") end
     local body = self:_login_body(current.deviceId)
     body.refreshToken = current.refreshToken
     body.inBackground = 0
     body.kickType = 1
     body.refCgi = ""
     local data, kind, message = self:_call("POST", EinkClient.BASE .. "/login", body)
-    if not data then fail(kind, message) end
+    if not data then
+        -- Refused (not offline or rate limited): the authorization is gone until a new scan.
+        if kind == "auth" then self:_mark_expired(current) end
+        fail(kind, message)
+    end
     if data.vid ~= nil and tostring(data.vid) ~= current.vid then fail("error", "renewal returned another account") end
     return self:_save(data, current.deviceId, current.installId, current)
 end
@@ -289,23 +319,36 @@ end
 
 --- An authenticated call to the e-ink API: GET with `params` as the query, POST with a JSON body.
 -- opts.no_refresh: on an expired authorization fail (EinkClient.is_auth_error) instead of renewing;
--- for background workers, which must not write the settings.
+-- for background workers, which must not write the settings. opts.timeout: { connect, total }.
 function EinkClient:request(method, path, params, opts)
     local credentials = self:credentials()
     if not credentials then fail("auth", "not authorized") end
+    if credentials.expired_at then fail("auth", "refused by the service, scan again") end
     local url, body = EinkClient.BASE .. path, nil
     if method == "GET" then
         if params and next(params) then url = url .. "?" .. query_string(params) end
     else
         body = params or {}
     end
-    local data, kind, message = self:_call(method, url, body, credentials)
+    local timeout = opts and opts.timeout
+    local data, kind, message = self:_call(method, url, body, credentials, timeout)
     if not data and kind == "auth" and not (opts and opts.no_refresh) then
         credentials = self:refresh()
-        data, kind, message = self:_call(method, url, body, credentials)
+        data, kind, message = self:_call(method, url, body, credentials, timeout)
     end
     if not data then fail(kind, message) end
     return data
+end
+
+--- Whether the authorization still works, asked with a light read (GET /config; an expired token
+-- is renewed once): true; false when the service refused it (now marked expired); nil and the
+-- error when that could not be told (offline, rate limited, ...).
+function EinkClient:check()
+    if not self:authorized() then return false end
+    local ok, err = pcall(self.request, self, "GET", "/config", { synckey = 0 }, { timeout = CHECK_TIMEOUT })
+    if ok then return true end
+    if self:expired() then return false end
+    return nil, err
 end
 
 return EinkClient

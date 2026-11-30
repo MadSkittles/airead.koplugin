@@ -656,6 +656,10 @@ local zh = {
     ["Please scan with the same WeChat account as the current login."] = "请用当前登录的微信账号扫码。",
     ["Authorized · %1"] = "已授权 · %1",
     ["Not authorized · for rewards, removing books and WeChat articles"] = "未授权 · 用于阅读奖励、移出书架和微信文章",
+    ["Expired · scan again to authorize"] = "已失效 · 请重新扫码授权",
+    ["The e-ink client authorization has expired. Scan the QR code again to renew it."] =
+        "墨水屏客户端授权已失效，请重新扫码授权。",
+    ["The e-ink client authorization has expired."] = "墨水屏客户端授权已失效",
     ["E-ink client authorized\nWeRead lists this device as %1."] = "墨水屏客户端已授权\n微信读书的登录设备里显示为 %1。",
     ["Since %1"] = "授权时间：%1",
     ["Revoke authorization"] = "取消授权",

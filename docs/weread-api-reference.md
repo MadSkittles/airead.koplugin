@@ -1321,6 +1321,15 @@ Headers on every request: `baseapi: 30`, `appver`/`basever: 2.1.2.10245900`, `os
 3. `GET long.open.weixin.qq.com/connect/l/qrconnect?f=json&uuid=&last=` → `wx_errcode` 408 (waiting), 404 (scanned), 405 with `wx_code` (confirmed), 402 (expired)
 4. `POST /login {deviceId, deviceName, deviceType 3, timestamp, random, signature = sha256(timestamp + deviceId + random), code, …}` → `{vid, accessToken, refreshToken}`; the same body with `refreshToken` instead of `code` renews the token (errors -2011 / -2012 or HTTP 401)
 
+Authorization states (`scripts/verify_eink_protocol.py auth-check`, read-only; checked 2026-11-30):
+
+- An expired or unknown access token: HTTP 401 `{errcode: -2012, errmsg: "登录超时"}` on any request (e.g. `GET /config?synckey=0`); a renewal fixes it.
+- A refused renewal (revoked or expired authorization; probed with an unknown refresh token on a new device id): HTTP 401 `{errcode: -2013, errmsg: "鉴权失败", errlog}`. Only a new scan helps.
+
+The plugin checks the authorization with `GET /config?synckey=0` when the account page opens
+(renewing once). A refused renewal marks the kept credentials expired: no more requests with
+them, the account page asks for a new scan, and that scan reuses the device ids (as 觅阅 does).
+
 ### 7.2 Weekly Reading Rewards
 
 `POST /weekly/exchange {awardLevelId, awardChoiceType, isExchangeAward, pf}`: `isExchangeAward: 0`

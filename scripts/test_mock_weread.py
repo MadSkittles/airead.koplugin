@@ -48,7 +48,8 @@ class MockTests(unittest.TestCase):
     def setUp(self):
         self.request("/__control", dict(delay=0, match="", status=503, times=0,
                                         empty_shelf=False, empty_annotations=False, captcha=False,
-                                        mp_shelf=False, eink_expire=0, eink_decline=False, mp_verify=False))
+                                        mp_shelf=False, eink_expire=0, eink_decline=False, mp_verify=False,
+                                        eink_revoked=False))
 
     def test_public_account_entries_only_with_mp_shelf(self):
         ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]
@@ -147,6 +148,45 @@ class MockTests(unittest.TestCase):
         _, renewed = self.proxy("https://i.weread.qq.com/login", renew)
         self.assertTrue(renewed["accessToken"] and renewed["accessToken"] != tokens["accessToken"])
         self.assertIn("readtimeAwards", self.proxy(exchange, dict(isExchangeAward=0))[1])
+
+    def scan_code(self):
+        """A WeChat code from the QR flow (ticket, connect, three polls)."""
+        _, ticket = self.proxy("https://i.weread.qq.com/wxticket?nonceStr=weread")
+        _, connect = self.proxy("https://open.weixin.qq.com/connect/sdk/qrconnect?appid=wxab9b71ad2b90ff34"
+                                "&noncestr=weread&timestamp=1&scope=x&signature=" + ticket["signature"])
+        poll = "https://long.open.weixin.qq.com/connect/l/qrconnect?f=json&uuid=" + connect["uuid"]
+        return [self.proxy(poll)[1] for _ in range(3)][2]["wx_code"]
+
+    def test_eink_revoked_authorization(self):
+        # A revoked authorization answers like the real service (scripts/verify_eink_protocol.py
+        # auth-check): authenticated calls HTTP 401 errcode -2012 登录超时, the renewal HTTP 401
+        # errcode -2013 鉴权失败; an unknown refresh token is refused the same way. A new scan works.
+        self.request("/__eink", dict(reset=True))
+        renew = dict(refreshToken="mock-eink-refresh-1", deviceId="eink3346912251234", timestamp=1795832793000, random=8)
+        renew["signature"] = hashlib.sha256(b"1795832793000eink33469122512348").hexdigest()
+        status, unknown = self.proxy("https://i.weread.qq.com/login", renew)
+        self.assertEqual((status, unknown["errcode"], unknown["errmsg"]), (401, -2013, "鉴权失败"))
+        login = dict(code=self.scan_code(), deviceId="eink3346912251234", timestamp=1795832792000, random=7)
+        login["signature"] = hashlib.sha256(b"1795832792000eink33469122512347").hexdigest()
+        tokens = self.proxy("https://i.weread.qq.com/login", login)[1]
+        self.request("/__control", dict(eink_revoked=True))
+        status, config = self.proxy("https://i.weread.qq.com/config?synckey=0")
+        self.assertEqual((status, config["errcode"]), (401, -2012))
+        status, week = self.proxy("https://i.weread.qq.com/weekly/exchange", dict(isExchangeAward=0))
+        self.assertEqual((status, week["errcode"]), (401, -2012))
+        status, refused = self.proxy("https://i.weread.qq.com/login", dict(renew, refreshToken=tokens["refreshToken"]))
+        self.assertEqual((status, refused["errcode"]), (401, -2013))
+        # The official gateway (same host, API key) is another authorization: it keeps working.
+        status, shelf = self.proxy("https://i.weread.qq.com/api/agent/gateway", dict(api_name="/shelf/sync"))
+        self.assertEqual(status, 200)
+        self.assertTrue(shelf["books"])
+        # A new scan authorizes again.
+        login = dict(login, code=self.scan_code())
+        status, again = self.proxy("https://i.weread.qq.com/login", login)
+        self.assertEqual(status, 200)
+        self.assertTrue(again["accessToken"] and again["refreshToken"])
+        status, config = self.proxy("https://i.weread.qq.com/config?synckey=0")
+        self.assertEqual((status, config["accountsets"]["mpBookGranted"]), (200, True))
 
     def test_remove_from_shelf(self):
         # 移出书架 over the e-ink protocol: POST /shelf/delete {bookIds}; the shelf no longer lists

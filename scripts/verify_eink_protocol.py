@@ -26,6 +26,9 @@ Subcommands:
            and 微信浮窗文章 (1); field names and sizes only.
   mp-feed  the followed accounts' feed (GET /mp/list listType 2, paged with maxIdx): how many
            recent articles of one account it holds, for when /mp/chapters asks for verification.
+  auth-check  how the authorization states are answered: the saved credentials on GET /config,
+           an unknown access token (expired), and a renewal with an unknown refresh token on a new
+           device id (revoked); the saved credentials are never renewed.
   mp-account  one public account's articles (GET /mp/chapters) and how the first one opens:
            GET /review/single -> mpInfo.doc_url -> the mp.weixin.qq.com page (#js_content), and
            the web /web/mp/content with and without the login cookie.
@@ -368,10 +371,71 @@ def mp_feed(path, book_id, pages):
     print(f"total items={total}, accounts={len(accounts)}, this account={mine}")
 
 
+def probe(url, body=None, credentials=None):
+    """HTTP status, errCode and errMsg of one call, refusals included (no tokens printed)."""
+    headers = dict(HEADERS)
+    if credentials:
+        headers["vid"] = str(credentials["vid"])
+        headers["accessToken"] = credentials["accessToken"]
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json; charset=UTF-8"
+        data = json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            status, text = response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as err:
+        status, text = err.code, err.read().decode("utf-8", "replace")
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = {}
+    value = value if isinstance(value, dict) else {}
+    code = value.get("errCode", value.get("errcode"))
+    message = value.get("errMsg", value.get("errmsg"))
+    return status, code, message, sorted(value)
+
+
+def auth_check(path):
+    """How the service answers the authorization states the plugin tells apart (read-only):
+      1. the saved credentials on GET /config (the light read the plugin's check uses);
+      2. the same vid with an unknown access token (what an expired access token looks like);
+      3. a renewal (POST /login) with an unknown refresh token on a new device id (what a revoked
+         or expired authorization looks like; no account is involved).
+    The saved credentials are never renewed or changed. Prints status and error codes only."""
+    import hashlib
+    import random
+    import time
+    credentials = settings_credentials(path)
+    status, code, message, fields = probe(f"{BASE}/config?synckey=0", credentials=credentials)
+    print(f"1. saved credentials, GET /config: HTTP {status}, errCode={code!r}, errMsg={message!r},"
+          f" field count={len(fields)}")
+    unknown = dict(credentials)
+    unknown["accessToken"] = "".join(random.choice("0123456789abcdef") for _i in range(len(credentials["accessToken"])))
+    status, code, message, _fields = probe(f"{BASE}/config?synckey=0", credentials=unknown)
+    print(f"2. unknown access token, GET /config: HTTP {status}, errCode={code!r}, errMsg={message!r}")
+    device_id = "eink334691225" + "".join(random.choice("0123456789") for _i in range(19))
+    timestamp = int(time.time()) * 1000
+    nonce = random.randint(1, 999)
+    body = {
+        "deviceId": device_id, "deviceName": "BOOX", "deviceType": 3, "timestamp": timestamp,
+        "random": nonce, "trackId": "",
+        "signature": hashlib.sha256(f"{timestamp}{device_id}{nonce}".encode()).hexdigest(),
+        "refreshToken": "".join(random.choice("0123456789abcdef") for _i in range(32)),
+        "inBackground": 0, "kickType": 1, "refCgi": "",
+    }
+    status, code, message, fields = probe(f"{BASE}/login", body)
+    print(f"3. unknown refresh token, POST /login: HTTP {status}, errCode={code!r}, errMsg={message!r},"
+          f" fields={fields}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check the WeRead e-ink app protocol (read-only)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("ticket", help="create a login QR and poll once (no scan, no account)")
+    check = sub.add_parser("auth-check", help="how valid, expired and revoked authorizations are answered")
+    check.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
     read = sub.add_parser("rewards", help="read this week's rewards with the plugin's e-ink credentials")
     read.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
     mp = sub.add_parser("articles", help="read the 文章收藏 / 浮窗 lists and open one article (read-only)")
@@ -392,6 +456,8 @@ def main():
     args = parser.parse_args()
     if args.command == "ticket":
         ticket()
+    elif args.command == "auth-check":
+        auth_check(args.settings)
     elif args.command == "articles":
         articles(args.settings)
     elif args.command == "mp-account":

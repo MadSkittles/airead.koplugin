@@ -126,10 +126,14 @@ expect(refresh.signature == Crypto.sha256_hex(string.format("%d", refresh.timest
     .. tostring(refresh.random)), "renewal signature")
 expect(value.readingTime == 120 and header(requests[before + 3], "accessToken") == "token-2", "retried with the new token")
 expect(store.eink.accessToken == "token-2" and store.eink.refreshToken == "refresh-1", "renewed token kept")
+-- A renewal that fails for another reason (rate limit, network) is not retried and changes nothing.
 before = #requests
-responses = { { 200, json({ errCode = -2012 }) }, { 200, json({ errCode = -2012 }) } }
+responses = { { 401, json({ errcode = -2012, errmsg = "登录超时" }) }, { 200, json({ errCode = -10102 }) } }
 expect(not pcall(eink.request, eink, "POST", "/weekly/exchange", {}) and #requests == before + 2,
     "a failed renewal is not retried again")
+responses = { { 401, json({ errcode = -2012 }) }, {} }
+expect(not pcall(eink.request, eink, "POST", "/weekly/exchange", {}), "renewal offline")
+expect(eink:authorized() and not eink:expired() and store.eink.expired_at == nil, "still authorized")
 responses = { { 200, json({ errCode = -10102, errMsg = "请求频率超限" }) } }
 before = #requests
 local ok_limited, limited = pcall(eink.request, eink, "POST", "/weekly/exchange", {})
@@ -154,6 +158,46 @@ responses = { { 500, "oops" } }
 local ok_500, err_500 = pcall(eink.request, eink, "GET", "/mp/chapters", {})
 expect(not ok_500 and tostring(err_500):find("HTTP 500", 1, true) and not EinkClient.is_verify_error(err_500),
     "other HTTP errors stay plain errors")
+
+-- check(): a light read (GET /config, short timeouts) says whether the authorization still works,
+-- renewing an expired token once; nil when it cannot tell (offline, rate limited).
+before = #requests
+responses = { { 200, json({ synckey = 1 }) } }
+expect(eink:check() == true and #requests == before + 1, "valid")
+local checked = requests[#requests]
+expect(checked.url == "https://i.weread.qq.com/config?synckey=0" and checked.method == "GET"
+    and header(checked, "accessToken") == "token-2", "the check reads /config: " .. tostring(checked.url))
+expect(type(checked.timeout) == "table" and checked.timeout[1] <= 5 and checked.timeout[2] <= 10, "short timeouts")
+responses = { { 401, json({ errcode = -2012, errmsg = "登录超时" }) }, { 200, json({ vid = 12345, accessToken = "token-3" }) },
+    { 200, json({ synckey = 1 }) } }
+expect(eink:check() == true and store.eink.accessToken == "token-3", "valid after renewing the token")
+responses = { {} }
+local unknown, why = eink:check()
+expect(unknown == nil and why ~= nil and eink:authorized(), "offline: unknown, still authorized")
+
+-- A refused renewal (the service answers HTTP 401 with errcode -2013 鉴权失败 for a revoked or
+-- expired authorization; scripts/verify_eink_protocol.py auth-check) marks the authorization
+-- expired. The credentials stay (a new scan keeps this device's ids) but nothing is sent with
+-- them any more.
+before = #requests
+responses = { { 401, json({ errcode = -2012, errmsg = "登录超时" }) },
+    { 401, json({ errcode = -2013, errmsg = "鉴权失败", errlog = "x" }) } }
+local ok_refused, refused = pcall(eink.request, eink, "POST", "/weekly/exchange", {})
+expect(not ok_refused and EinkClient.is_auth_error(refused) and #requests == before + 2, "refused renewal")
+expect(eink:expired() and not eink:authorized() and store.eink.expired_at == 1795832792, "marked expired")
+expect(eink:credentials() and eink:credentials().deviceId == body.deviceId, "the credentials stay")
+before = #requests
+local ok_after, after_err = pcall(eink.request, eink, "GET", "/config", {})
+expect(not ok_after and EinkClient.is_auth_error(after_err) and #requests == before, "nothing sent once expired")
+expect(eink:check() == false and #requests == before, "the check knows without asking")
+
+-- A new scan keeps this device's ids (WeRead lists the same BOOX) and clears the mark.
+responses = { { 200, json({ vid = 12345, accessToken = "token-4", refreshToken = "refresh-4" }) } }
+eink:login("code-4")
+local again = last_body()
+expect(again.deviceId == body.deviceId and again.installId == body.installId, "same device ids")
+expect(eink:authorized() and not eink:expired() and store.eink.expired_at == nil
+    and store.eink.accessToken == "token-4", "authorized again")
 
 -- Revoking forgets the credentials on this device.
 eink:forget()

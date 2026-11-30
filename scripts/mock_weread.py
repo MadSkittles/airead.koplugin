@@ -361,7 +361,7 @@ class MockServer(ThreadingHTTPServer):
         self.last_reading_report = None
         self.control = dict(delay=0, match="", status=503, times=0,
                             empty_shelf=False, empty_annotations=False, captcha=False, mp_shelf=False,
-                            eink_expire=0, eink_decline=False, mp_verify=False)
+                            eink_expire=0, eink_decline=False, mp_verify=False, eink_revoked=False)
         self.bookmarks = {}
         self.reviews = {}
         self.finished = set()
@@ -403,20 +403,23 @@ class MockServer(ThreadingHTTPServer):
 
     def eink_login(self, data):
         """POST /login: the signature is sha256(timestamp + deviceId + random); a WeChat code or a
-        refresh token issued here gives new tokens for the mock account (vid 900000)."""
+        refresh token issued here gives new tokens for the mock account (vid 900000). An unknown
+        refresh token, or any while the authorization is revoked (control eink_revoked), is refused
+        as the real service does: HTTP 401 errcode -2013 鉴权失败. A new scan ends the revocation."""
         signed = ("%s%s%s" % (data.get("timestamp"), data.get("deviceId"), data.get("random"))).encode()
         if data.get("signature") != hashlib.sha256(signed).hexdigest():
-            return dict(errCode=-1, errMsg="signature mismatch")
+            return 200, dict(errCode=-1, errMsg="signature mismatch")
         with self.lock:
             if data.get("code") in self.eink["codes"]:
                 self.eink["codes"].discard(data["code"])
-            elif data.get("refreshToken") not in self.eink["refresh"]:
-                return dict(errCode=-2012, errMsg="登录超时")
+                self.control["eink_revoked"] = False
+            elif self.control["eink_revoked"] or data.get("refreshToken") not in self.eink["refresh"]:
+                return 401, dict(errcode=-2013, errlog="mock", errmsg="鉴权失败")
             self.eink["seq"] += 1
             token = "mock-eink-token-%d" % self.eink["seq"]
             refresh = data.get("refreshToken") or "mock-eink-refresh-%d" % self.eink["seq"]
             self.eink["refresh"].add(refresh)
-        return dict(vid=900000, accessToken=token, refreshToken=refresh, user=dict(name="合成测试账号"))
+        return 200, dict(vid=900000, accessToken=token, refreshToken=refresh, user=dict(name="合成测试账号"))
 
     def weekly_exchange(self, data):
         """POST /weekly/exchange: isExchangeAward 0 reads the week's tiers, 1 claims one choice."""
@@ -519,6 +522,10 @@ class MockServer(ThreadingHTTPServer):
             return self.wechat(url.hostname, path, query, control)
         if url.hostname == ARTICLE_HOST and method == "GET" and path.startswith("/s/"):
             return 200, article_page(ARTICLES_BY_ID[path[3:]])
+        # A revoked e-ink authorization; the official gateway (/api/, API key) is not affected.
+        if (url.hostname == "i.weread.qq.com" and path not in ("/wxticket", "/login") and not path.startswith("/api/")
+                and control["eink_revoked"]):
+            return 401, dict(errcode=-2012, errlog="mock", errmsg="登录超时")
         if url.hostname == "i.weread.qq.com" and method == "GET" and path == "/config" and "token" in query:
             return 200, dict(token=EINK_CONFIG_TOKEN, timestamp=int(time.time()))
         if url.hostname == "i.weread.qq.com" and method == "GET" and path == "/feature":
@@ -544,7 +551,7 @@ class MockServer(ThreadingHTTPServer):
         if url.hostname == "i.weread.qq.com" and path == "/wxticket" and method == "GET":
             return 200, dict(signature="mock-ticket-signature", timeStamp=str(int(time.time())), expires_in=7200)
         if url.hostname == "i.weread.qq.com" and path == "/login" and method == "POST":
-            return 200, self.eink_login(data)
+            return self.eink_login(data)
         if url.hostname == "i.weread.qq.com" and path == "/weekly/exchange" and method == "POST":
             return 200, self.weekly_exchange(data)
         if url.hostname == "i.weread.qq.com" and path == "/shelf/delete" and method == "POST":
@@ -906,7 +913,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("status must be 400..599")
             if not isinstance(candidate["match"], str):
                 raise ValueError("match must be a string")
-            for key in ("empty_shelf", "empty_annotations", "captcha", "mp_shelf", "eink_decline", "mp_verify"):
+            for key in ("empty_shelf", "empty_annotations", "captcha", "mp_shelf", "eink_decline", "mp_verify",
+                        "eink_revoked"):
                 if type(candidate[key]) is not bool:
                     raise ValueError(key + " must be boolean")
             if type(candidate["eink_expire"]) is not int or candidate["eink_expire"] < 0:
