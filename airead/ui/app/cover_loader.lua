@@ -2,17 +2,23 @@
 Background cover thumbnails for App views.
 
 request(books, on_update) fetches the covers of `books` that are not cached yet,
-one at a time in a BackgroundWorker subprocess (download + thumbnail), and calls
-on_update() every few finished covers and at the end of the batch. A newer
-request() supersedes the previous batch; a job already running is allowed to
-finish (it still fills the cache).
+BATCH at a time in one BackgroundWorker subprocess (download + thumbnail), and calls
+on_update() after each batch that stored a cover. Each subprocess forks the whole
+KOReader process after a full GC on the UI thread, so a first shelf of 70 books no
+longer starts 70 of them. A newer request() supersedes the previous one; a batch
+already running is allowed to finish (it still fills the cache).
 ]]
 
 local BackgroundWorker = require("airead.lib.background_worker")
 local CoverCache = require("airead.lib.cover_cache")
 local logger = require("airead.lib.logger")
 
-local UPDATE_EVERY = 6
+-- Covers per subprocess; the view repaints after each batch.
+local BATCH = 6
+-- Seconds one cover may take (the download allows 8 + 12).
+local COVER_SECONDS = 15
+-- A cover that failed (gone, broken) waits this long before it is fetched again.
+local RETRY_AFTER_SECONDS = 30 * 60
 
 local CoverLoader = {}
 CoverLoader.__index = CoverLoader
@@ -24,6 +30,8 @@ function CoverLoader:new(opts)
         client = opts.client,
         worker = opts.worker or BackgroundWorker:new{ temp_dir = opts.temp_dir },
         is_online = opts.is_online or function() return false end,
+        now = opts.now or os.time,
+        failed_until = {},
         generation = 0,
     }, self)
 end
@@ -44,9 +52,11 @@ end
 
 function CoverLoader:request(books, on_update)
     local online = self.is_online()
+    local now = self.now()
     local missing = {}
     for _i, book in ipairs(books or {}) do
-        if CoverLoader.coverUrl(book) and not self.cache:pathFor(book)
+        local url = CoverLoader.coverUrl(book)
+        if url and not self.cache:pathFor(book) and (self.failed_until[url] or 0) <= now
             and (online or self.cache:sourcePathFor(book)) then
             missing[#missing + 1] = book
         end
@@ -54,58 +64,67 @@ function CoverLoader:request(books, on_update)
     if #missing == 0 then return 0 end
     self.generation = self.generation + 1
     local generation = self.generation
-    local index, finished_since_update, changed = 0, 0, false
+    local index = 0
 
-    local function notify()
-        if changed and on_update and generation == self.generation then
-            changed = false
-            finished_since_update = 0
-            on_update()
+    -- One cover in the child: the cached source made into a thumbnail, else downloaded.
+    local function fetch(book)
+        local ok, path = pcall(self.cache.thumbnailFromCached, self.cache, book)
+        if not (ok and path) and online then
+            local data = self.client:get_binary(CoverLoader.coverUrl(book), {
+                skip_cookie = true, persist_response_cookies = false, timeout = { 8, 12 },
+            })
+            path = self.cache:store(book, data)
         end
+        return path ~= nil
     end
 
-    local next_one
-    next_one = function()
+    local next_batch
+    next_batch = function()
         if generation ~= self.generation then return end
-        index = index + 1
-        local book = missing[index]
-        if not book then
-            notify()
-            return
+        local batch = {}
+        while #batch < BATCH and index < #missing do
+            index = index + 1
+            batch[#batch + 1] = missing[index]
         end
-        local url = CoverLoader.coverUrl(book)
+        if #batch == 0 then return end
         local started = self.worker:start{
             kind = "app_cover",
             queue = true,
-            timeout = 30,
+            timeout = COVER_SECONDS * #batch,
             task = function()
-                local ok, path = pcall(self.cache.thumbnailFromCached, self.cache, book)
-                if not (ok and path) and online then
-                    local data = self.client:get_binary(url, {
-                        skip_cookie = true, persist_response_cookies = false, timeout = { 8, 12 },
-                    })
-                    path = self.cache:store(book, data)
+                local stored, failures = 0, {}
+                for _i, book in ipairs(batch) do
+                    local ok, got = pcall(fetch, book)
+                    if ok and got then
+                        stored = stored + 1
+                    elseif not ok then
+                        failures[#failures + 1] = { url = CoverLoader.coverUrl(book), error = tostring(got) }
+                    end
                 end
-                return { stored = path ~= nil }
+                return { stored = stored, failures = failures }
             end,
             on_done = function(result)
-                if type(result) == "table" and result.ok and type(result.value) == "table"
-                    and result.value.stored then
-                    changed = true
-                    finished_since_update = finished_since_update + 1
+                local value = type(result) == "table" and result.ok and type(result.value) == "table"
+                    and result.value or nil
+                if value then
+                    for _i, failure in ipairs(type(value.failures) == "table" and value.failures or {}) do
+                        if type(failure) == "table" and failure.url then
+                            self.failed_until[failure.url] = self.now() + RETRY_AFTER_SECONDS
+                            logger.warn("app cover fetch failed:", tostring(failure.error))
+                        end
+                    end
                 elseif type(result) == "table" and not result.cancelled then
                     logger.warn("app cover fetch failed:", tostring(result.error))
                 end
-                if finished_since_update >= UPDATE_EVERY then notify() end
-                next_one()
+                if value and (tonumber(value.stored) or 0) > 0 and on_update and generation == self.generation then
+                    on_update()
+                end
+                next_batch()
             end,
         }
-        if not started then
-            logger.warn("app cover worker unavailable")
-            notify()
-        end
+        if not started then logger.warn("app cover worker unavailable") end
     end
-    next_one()
+    next_batch()
     return #missing
 end
 
