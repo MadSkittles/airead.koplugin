@@ -1,8 +1,9 @@
 --[[--
 App-style reader chrome for WeRead books (plugin mixin): a tap in the middle of the
-page opens the closed-source style toolbar (airead.ui.app.reader_toolbar) with the
-progress, typesetting and device panels, chapter navigation and auto page turn.
-Taps on highlights and links keep their own behaviour; left/right taps still turn pages.
+page, or where KOReader would open its menus (top and bottom), opens the closed-source
+style toolbar (airead.ui.app.reader_toolbar) with the progress, typesetting and device
+panels, chapter navigation and auto page turn. Taps on highlights and links keep their own
+behaviour; left/right taps still turn pages; swipes still open KOReader's menus.
 ]]
 
 local Event = require("ui/event")
@@ -97,6 +98,7 @@ function M:setupWeReadReaderChrome(book_id, opts)
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
     })
+    self:installWeReadMenuTaps()
     self:installWeReadFooter()
     if not self._chrome_local then self:installWeReadBookmarkSync() end
     self:applyWeReadTopBar()
@@ -248,6 +250,7 @@ function M:teardownWeReadReaderChrome()
     self._chrome_toolbar = nil
     self._chrome_book_id = nil
     self._chrome_local = nil
+    self:uninstallWeReadMenuTaps()
     self:uninstallWeReadFooter()
     self:uninstallWeReadBookmarkSync()
     self:stopWeReadMinuteRefresh()
@@ -685,6 +688,46 @@ function M:onAIReadChromeTap(ges)
     if self.ui.link and self.ui.link:onTap(nil, ges) then return true end
     self:showWeReadReaderToolbar()
     return true
+end
+
+-- The KOReader modules whose tap zones open KOReader's own interface, and the methods those
+-- zones call: the top menu, the bottom menu, and the footer (hidden under the App footer,
+-- where a tap would only cycle its invisible display mode). menu = KOReader menu activation
+-- applies ("swipe" only: taps do nothing).
+local MENU_TAPS = {
+    { find = function(self) return self.ui and self.ui.menu end, method = "onTapShowMenu", menu = true },
+    { find = function(self) return self.ui and self.ui.config end, method = "onTapShowConfigMenu", menu = true },
+    { find = function(self) return self.view and self.view.footer end, method = "TapFooter" },
+}
+
+--- Taps at the top and bottom of the page, where KOReader opens its own menus, open the App
+--- toolbar instead. Only the tap methods of this book's KOReader module instances are
+--- replaced, so every zone keeps its place and precedence (highlights, links, corners, the
+--- top bar's "(<)", 返回原进度); swipes still open KOReader's menus.
+function M:installWeReadMenuTaps()
+    if self._chrome_menu_taps then return end
+    local saved = {}
+    for _i, tap in ipairs(MENU_TAPS) do
+        local module = tap.find(self)
+        if type(module) == "table" then
+            saved[#saved + 1] = { module = module, method = tap.method, value = rawget(module, tap.method) }
+            module[tap.method] = function(target)
+                -- Menus set to open on swipes only ignore taps, as KOReader does.
+                if tap.menu and target.activation_menu == "swipe" then return end
+                self:showWeReadReaderToolbar()
+                return true
+            end
+        end
+    end
+    self._chrome_menu_taps = saved
+end
+
+--- Give KOReader its taps back (the book is closing).
+function M:uninstallWeReadMenuTaps()
+    for _i, entry in ipairs(self._chrome_menu_taps or {}) do
+        entry.module[entry.method] = entry.value
+    end
+    self._chrome_menu_taps = nil
 end
 
 function M:showWeReadReaderToolbar(panel)
