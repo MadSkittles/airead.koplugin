@@ -3,8 +3,16 @@ local Fs = require("airead.lib.fs")
 local ReaderState = require("airead.lib.reader_state")
 local WeRead = require("airead.lib.protocol")
 local logger = require("airead.lib.logger")
+local RateLimit = require("airead.lib.rate_limit")
 
-local Content = {}
+local Content = {
+    -- How long the Web Reader session (psvts) opened for one chapter serves the next ones. The
+    -- server accepts it for about 300 s (scripts/verify_download_speed.py: still fine after
+    -- 241 s, every content part answers "{}" after 301 s), so a download opens the reader page
+    -- once per this time instead of once per chapter.
+    PSVTS_REUSE_SECONDS = 200,
+    now = os.time,
+}
 local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 -- Forward declarations used by the resumable-download checkpoint helpers.
 local xml_escape
@@ -1486,6 +1494,7 @@ function Content.ensure_reader_state(client, book)
     -- These values belong to one Web Reader session. Never retain a cached
     -- value when the freshly opened reader omits it (notably pclts).
     book.psvts = state.psvts
+    book.psvts_at = state.psvts and Content.now() or nil
     book.pclts = state.pclts
     book.token = state.token
     book.version = state.version or book.version
@@ -1499,9 +1508,9 @@ function Content.ensure_reader_state(client, book)
     return state
 end
 
---- Refresh psvts before downloading a chapter (matches per-chapter reader page fetch).
+--- Open the chapter's Web Reader page for a new session (psvts).
 function Content.refresh_reader_state(client, book, chapter)
-    book.psvts = nil
+    book.psvts, book.psvts_at = nil, nil
     local book_id = book.book_id or book.bookId
     if chapter and chapter.chapterUid then
         book.reader_url = WeRead.reader_url(book_id, chapter.chapterUid)
@@ -1579,9 +1588,7 @@ function Content.fetch_txt_as_xhtml(client, settings, book, chapter)
     return Content.txt_to_xhtml(plain)
 end
 
-function Content.fetch_chapter_xhtml(client, settings, book, chapter)
-    Content.refresh_reader_state(client, book, chapter)
-
+local function fetch_chapter_text(client, settings, book, chapter)
     if book._content_format == "txt" then
         return Content.fetch_txt_as_xhtml(client, settings, book, chapter)
     end
@@ -1594,7 +1601,7 @@ function Content.fetch_chapter_xhtml(client, settings, book, chapter)
     end
 
     if not ok then
-        error(e0)
+        error(e0, 0)
     end
 
     book._content_format = "epub"
@@ -1603,6 +1610,30 @@ function Content.fetch_chapter_xhtml(client, settings, book, chapter)
         Content.fetch_chapter_shard(client, settings, book, chapter, "/web/book/chapter/e_1"),
         Content.fetch_chapter_shard(client, settings, book, chapter, "/web/book/chapter/e_3")
     )
+end
+
+--- Whether the book's reader session is recent enough to fetch another chapter with.
+local function reader_session_fresh(book)
+    local opened_at = tonumber(book.psvts_at)
+    if not book.psvts or not opened_at then return false end
+    local age = Content.now() - opened_at
+    return age >= 0 and age < Content.PSVTS_REUSE_SECONDS
+end
+
+--- A chapter's text. The reader session of an earlier chapter is used again while it is
+--- recent; if the server no longer takes it, the chapter's reader page is opened and the
+--- chapter fetched once more. A rate limit is never retried here.
+function Content.fetch_chapter_xhtml(client, settings, book, chapter)
+    if reader_session_fresh(book) then
+        local ok, result = pcall(fetch_chapter_text, client, settings, book, chapter)
+        if ok then return result end
+        if RateLimit.is_error(result) then error(result, 0) end
+        logger.info("chapter with the earlier reader session failed; opening its reader page:",
+            "chapter_uid=", tostring(chapter and chapter.chapterUid),
+            "error=", tostring(result):gsub("[%c]+", " "):sub(1, 200))
+    end
+    Content.refresh_reader_state(client, book, chapter)
+    return fetch_chapter_text(client, settings, book, chapter)
 end
 
 -- True when the text following the literal "0" of a font-size declaration

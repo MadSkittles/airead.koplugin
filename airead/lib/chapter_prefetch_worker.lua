@@ -9,10 +9,18 @@ local function empty_footnote_stats()
         backlinks = 0, removed_note_blocks = 0, unresolved = 0, fallback = 0 }
 end
 
+--- fn() with this worker's WeRead requests over one connection, closed when fn is done.
+local function over_one_connection(client, fn)
+    if type(client) == "table" and type(client.with_keepalive) == "function" then
+        return client:with_keepalive(fn)
+    end
+    return fn()
+end
+
 function M.run(settings, client, book, chapter, context)
     local auth_result = WorkerSettings.capture(settings)
     local workspace
-    local ok, result = xpcall(function()
+    local ok, result = xpcall(over_one_connection, debug.traceback, client, function()
         context.emit { stage = "reader" }
         Content.ensure_reader_state(client, book)
         context.checkCancelled()
@@ -82,7 +90,7 @@ function M.run(settings, client, book, chapter, context)
             footnote_stats = stats,
             auth = auth_result(),
         }
-    end, debug.traceback)
+    end)
     if workspace then Content.cleanup_download_workspace(workspace) end
     if not ok then error(result, 0) end
     return result

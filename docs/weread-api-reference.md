@@ -648,6 +648,15 @@ Use:
 Important:
 
 - Fetching chapter content immediately with `pc == ps` can return `{}`. Use a current/future `ct` whose `_e(ct)` differs from `psvts`.
+- A `psvts` is not tied to the chapter whose reader page issued it: one `psvts` decodes the
+  following chapters too. It is accepted for about 300 s: still fine after 241 s; after
+  ~301 s every content part (`e_0`, `e_1`, `e_3`) answers `{}` (HTTP 200). Verified with
+  `scripts/verify_download_speed.py` (`--age-test`). The plugin reuses one for at most
+  200 s (`Content.PSVTS_REUSE_SECONDS`) and opens the chapter's reader page again when a
+  reused one fails.
+- `weread.qq.com` keeps HTTPS connections open (`Connection: keep-alive`) across the reader
+  page and content requests. Six chapters over one kept-alive connection with one `psvts`:
+  0.71 s per chapter, against 1.69 s with a reader page and a new connection per request.
 
 ### 3.2 Cookie Renewal
 
@@ -1037,8 +1046,8 @@ GET /web/reader/{_e(bookId)}
    - If response starts with `{` and contains `"bookId"`: book is TXT format, use `t_0`/`t_1` for all chapters.
    - Otherwise: book is EPUB format, continue with `e_0`/`e_1`/`e_3`.
 8. For each chapter with `wordCount > 0`:
-   - Fetch chapter reader HTML with `bookHash + "k" + chapterHash`.
-   - Parse fresh `psvts`.
+   - When the current `psvts` is older than ~200 s (or was refused with `{}`): fetch the
+     chapter reader HTML with `bookHash + "k" + chapterHash` and parse a fresh `psvts`.
    - **EPUB**: Fetch `e_0`, `e_1`, `e_3` (`sc=1`, `st=0`). Fetch `e_2` (`sc=1`, `st=1`). Decode XHTML and CSS. Download `tar` if present. Rewrite images.
    - **TXT**: Fetch `t_0`, `t_1` (`sc=1`, `st=0`). Decode plain text. Convert to XHTML paragraphs. No CSS shard, no images.
    - Store chapter XHTML and assets.

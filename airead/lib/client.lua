@@ -6,6 +6,7 @@ local Cookie = require("airead.lib.cookie")
 local WeRead = require("airead.lib.protocol")
 local SafetyGuard = require("airead.lib.safety_guard")
 local RateLimit = require("airead.lib.rate_limit")
+local Keepalive = require("airead.lib.keepalive")
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then
@@ -143,6 +144,15 @@ local function is_weread_url(url)
     end
     local host = authority:lower():gsub(":%d+$", "")
     return host == "weread.qq.com" or host:sub(-#".weread.qq.com") == ".weread.qq.com"
+end
+
+--- scheme, lower-case host and port of a URL (the port defaults by scheme).
+local function url_endpoint(url)
+    local scheme, authority = tostring(url or ""):match("^(https?)://([^/?#]+)")
+    if not scheme then return nil end
+    local host, port = authority:match("^(.-):(%d+)$")
+    host = (host or authority):lower()
+    return scheme, host, tonumber(port) or (scheme == "https" and 443 or 80)
 end
 
 local function absolute_url(base_url, location)
@@ -306,7 +316,24 @@ function Client:request(opts)
         is_handle_cookie = false
     end
 
+    -- Inside with_keepalive (the book download worker), WeRead requests share one open HTTPS
+    -- connection. Not through a proxy: socket.http would hand the proxy connection to it.
+    local pool, session = self.keepalive_pool, nil
+    if pool and to_weread and not self.settings.mock_endpoint and not opts.sink
+        and not req_opts.proxy and not http.PROXY then
+        local scheme, host, port = url_endpoint(opts.url)
+        if scheme == "https" then
+            session = pool:session(scheme, host, port)
+            req_opts.create = function() return session end
+            req_opts.headers = req_opts.headers or {}
+            req_opts.headers["Connection"] = "keep-alive"
+        end
+    end
+
     local results = { pcall(http.request, req_opts) }
+    if session then
+        pool:finish(session, results[1] == true and results[2] == 1, tonumber(results[3]), results[4])
+    end
     socketutil:reset_timeout()
     if not results[1] then
         logger.err(
@@ -361,6 +388,23 @@ function Client:request(opts)
     end
 
     return response, code, resp_headers or {}, status
+end
+
+--- Runs fn(pool) with WeRead requests sharing one open HTTPS connection (airead.lib.keepalive,
+--- whose pool.stats count the connections opened and reused). For the book download worker: a
+--- forked process, so the connection never outlives it or reaches another process. The
+--- connection is closed when fn ends, also when it fails; fn's results or error come through.
+function Client:with_keepalive(fn)
+    local pool = Keepalive.new()
+    local previous = self.keepalive_pool
+    self.keepalive_pool = pool
+    local results = { n = 0 }
+    local function collect(...) results = { n = select("#", ...), ... } end
+    collect(pcall(fn, pool))
+    self.keepalive_pool = previous
+    pool:close()
+    if not results[1] then error(results[2], 0) end
+    return unpack(results, 2, results.n)
 end
 
 function Client:test_mock_connection(config)

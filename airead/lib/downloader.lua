@@ -56,7 +56,8 @@ local function display_error(err)
 end
 
 local READER_BOOK_FIELDS = {
-    "book_id", "title", "author", "psvts", "pclts", "token", "reader_url",
+    -- psvts_at: when the reader session was opened (Content reuses a recent one).
+    "book_id", "title", "author", "psvts", "psvts_at", "pclts", "token", "reader_url",
     "chapter_uid", "chapter_idx", "chapter_offset", "progress", "summary",
     "_content_format", "cache_dir",
 }
@@ -78,6 +79,25 @@ local RESUME_SKIP_BATCH_SIZE = 25
 -- Footnote pass: chapters per step, and how long one step may run.
 local FOOTNOTE_BATCH_SIZE = 25
 local FOOTNOTE_STEP_SECONDS = 0.25
+
+-- Seconds from the start of one chapter's download to the start of the next, by how many
+-- chapters this download has fetched so far: 觅阅's cadence (0.45 / 0.6 / 0.8 / 1.0 s per
+-- request, three requests a chapter). Deep into a long book that is about the rate at which
+-- WeRead accepted a 777-chapter download without asking to slow down (3.45 s and four
+-- requests per chapter), while short books and the first chapters go quickly.
+local CHAPTER_PACE = {
+    { upto = 8, seconds = 1.35 },
+    { upto = 40, seconds = 1.8 },
+    { upto = 120, seconds = 2.4 },
+    { seconds = 3.0 },
+}
+
+function Downloader.chapter_interval(fetched)
+    fetched = tonumber(fetched) or 1
+    for _i, lane in ipairs(CHAPTER_PACE) do
+        if not lane.upto or fetched <= lane.upto then return lane.seconds end
+    end
+end
 
 -- o = {
 --   client, settings,                       -- injected dependencies
@@ -321,6 +341,13 @@ function Downloader:_ensureProgressDialog(dl)
                     end
                     -- Trapper resumes the suspended download and kills its child.
                     if dismiss then dismiss() end
+                    -- Waiting for the next chapter's turn: stop now, not when it comes.
+                    local paced = dl.paced_step
+                    if paced and dl.cancelled then
+                        dl.paced_step = nil
+                        if UIManager.unschedule then UIManager:unschedule(paced) end
+                        paced()
+                    end
                 end,
             },
         }},
@@ -487,8 +514,9 @@ end
 
 -- Schedule any download step behind xpcall so an uncaught error always releases
 -- the standby guard, closes the progress dialog, and reports the failure.
+-- Returns the scheduled function (for UIManager:unschedule).
 function Downloader:_scheduleGuarded(dl, step_fn, delay)
-    UIManager:scheduleIn(delay or 0.1, function()
+    local scheduled = function()
         local function run()
             local ok, err = xpcall(step_fn, debug.traceback)
             if not ok and dl.standby_guard then
@@ -511,7 +539,32 @@ function Downloader:_scheduleGuarded(dl, step_fn, delay)
             end
         end
         if dl.trapper then dl.trapper:wrap(run) else run() end
-    end)
+    end
+    UIManager:scheduleIn(delay or 0.1, scheduled)
+    return scheduled
+end
+
+local function seconds_since(started)
+    if not started then return math.huge end
+    local elapsed = time.now() - started
+    if time.to_s then return tonumber(time.to_s(elapsed)) end
+    return tonumber(elapsed) / 1e6
+end
+
+--- The next chapter once its time has come (Downloader.chapter_interval after the previous one
+--- started), or after the usual short step when nothing more is to be fetched. A cancel during
+--- the wait runs it at once (see the progress dialog's cancel button).
+function Downloader:_scheduleNextChapter(dl, min_delay)
+    local delay = min_delay or 0.1
+    if dl.fetch_started_at and dl.index <= dl.total then
+        delay = math.max(delay, Downloader.chapter_interval(dl.fetched or 1) - seconds_since(dl.fetch_started_at))
+    end
+    local step
+    step = self:_scheduleGuarded(dl, function()
+        if dl.paced_step == step then dl.paced_step = nil end
+        self:_step(dl)
+    end, delay)
+    dl.paced_step = step
 end
 
 -- Public entry: start downloading the given chapters as one EPUB.
@@ -767,7 +820,7 @@ function Downloader:_failChapter(dl, err)
     if dl.progress_dialog then
         dl.progress_dialog:reportProgress(dl.index - 1)
     end
-    self:_scheduleGuarded(dl, function() self:_step(dl) end)
+    self:_scheduleNextChapter(dl)
 end
 
 function Downloader:_skipCompletedChapterBatch(dl)
@@ -823,7 +876,7 @@ function Downloader:_retryChapterSource(dl, err)
         T(_("Retrying chapter %1/%2 · attempt %3"),
             tostring(dl.index), tostring(dl.total), tostring(attempt)),
         dl.index - 1)
-    self:_scheduleGuarded(dl, function() self:_step(dl) end, 0.8 * attempt)
+    self:_scheduleNextChapter(dl, 0.8 * attempt)
     return true
 end
 
@@ -1050,7 +1103,7 @@ function Downloader:_finishChapter(dl)
     if dl.progress_dialog then
         dl.progress_dialog:reportProgress(dl.index - 1)
     end
-    self:_scheduleGuarded(dl, function() self:_step(dl) end)
+    self:_scheduleNextChapter(dl)
 end
 
 function Downloader:_step(dl)
@@ -1359,15 +1412,30 @@ function Downloader:_step(dl)
             chapter.title or tostring(chapter.chapterUid)),
         dl.index - 1)
     local started = time.now()
+    dl.fetched = (dl.fetched or 0) + 1
+    dl.fetch_started_at = started
+    local session_before = dl.book.psvts_at
     local ok, result = pcall(function()
         return self:_runInterruptible(dl, function()
-            local xhtml = Content.fetch_single_chapter_source(
-                self.client, self.settings, dl.book, chapter, dl.state)
-            return { xhtml = xhtml, state = dl.state, book = reader_book(dl.book) }
+            -- The chapter's requests share one connection, closed when the worker is done.
+            local function fetch(pool)
+                local xhtml = Content.fetch_single_chapter_source(
+                    self.client, self.settings, dl.book, chapter, dl.state)
+                return { xhtml = xhtml, state = dl.state, book = reader_book(dl.book),
+                    connections = pool and pool.stats.opened, reused = pool and pool.stats.reused }
+            end
+            if type(self.client.with_keepalive) == "function" then
+                return self.client:with_keepalive(fetch)
+            end
+            return fetch(nil)
         end)
     end)
     if dl.cancelled then self:_step(dl); return end
-    self:_perf(dl, "chapter_source", started, "ok=", tostring(ok))
+    self:_perf(dl, "chapter_source", started, "ok=", tostring(ok),
+        "reader_page=", tostring(ok and type(result) == "table" and type(result.book) == "table"
+            and result.book.psvts_at ~= session_before),
+        "connections=", tostring(ok and type(result) == "table" and result.connections or "?"),
+        "reused=", tostring(ok and type(result) == "table" and result.reused or "?"))
     if not ok then
         self:_retryChapterSource(dl, result)
         return

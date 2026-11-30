@@ -1,10 +1,13 @@
 package.path = "./?.lua;" .. package.path
 
 local calls = {}
+-- Whether each WeRead step ran with the shared connection (Client:with_keepalive).
+local shared, in_keepalive = {}, false
 package.preload["airead.lib.content"] = function()
     return {
         ensure_reader_state = function(_client, book)
             calls[#calls + 1] = "reader"
+            shared[#shared + 1] = in_keepalive
             book.reader_url = "https://reader/book"
         end,
         create_download_workspace = function()
@@ -14,6 +17,7 @@ package.preload["airead.lib.content"] = function()
         end,
         fetch_single_chapter_source = function(_client, settings)
             calls[#calls + 1] = "source"
+            shared[#shared + 1] = in_keepalive
             settings:update_auth({ wr_ticket = "renewed" })
             return "<p>body</p>"
         end,
@@ -85,5 +89,25 @@ assert(table.concat(calls, ",")
     == "reader,workspace,source,images,epub,cleanup")
 assert(table.concat(progress, ",")
     == "reader,source,images,footnotes,epub")
+
+-- With the plugin's client, the reader page and the chapter's parts go over one connection
+-- that is closed when the worker is done (Client:with_keepalive); the result is unchanged.
+calls, progress, shared = {}, {}, {}
+local blocks = 0
+local keepalive_client = {
+    with_keepalive = function(_self, fn)
+        blocks = blocks + 1
+        in_keepalive = true
+        local ok, value = pcall(fn, { stats = { opened = 1, reused = 3 } })
+        in_keepalive = false
+        if not ok then error(value, 0) end
+        return value
+    end,
+}
+local shared_result = Worker.run(settings, keepalive_client, { book_id = "book" },
+    { chapterUid = "2", title = "Two" }, context)
+assert(blocks == 1, "one shared connection for the worker")
+assert(shared[1] == true and shared[2] == true, "reader page and chapter over the shared connection")
+assert(shared_result.path == "/tmp/book-chapter.epub" and shared_result.auth, "same result")
 
 print("chapter_prefetch_worker_spec: isolated settings and complete pipeline passed")
