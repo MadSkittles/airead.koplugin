@@ -274,6 +274,8 @@ end
 
 function Settings:set(key, value)
     if key == "books" and type(value) == "table" then
+        -- Answers worked out from the records (detectWeReadBook) are asked again.
+        self.books_generation = (self.books_generation or 0) + 1
         local indexes = {}
         for book_id, book in pairs(value) do
             local ok, index_or_err = BookStore.save(self, book_id, book)

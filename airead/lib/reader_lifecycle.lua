@@ -383,6 +383,8 @@ function M:onResume()
     self.read_report:on_resume()
 end
 
+--- The open file's WeRead book id (nil for other files). Many callers ask at every open, report
+-- tick and top-bar repaint, so the answer is kept per file until the book records change.
 function M:detectWeReadBook()
     if not self.ui.document then
         return nil
@@ -391,6 +393,17 @@ function M:detectWeReadBook()
     if not file then
         return nil
     end
+    local generation = self.settings.books_generation or 0
+    local known = self._detected_book
+    if known and known.file == file and known.generation == generation then
+        return known.book_id
+    end
+    local book_id = self:_detectWeReadBook(file)
+    self._detected_book = { file = file, generation = generation, book_id = book_id }
+    return book_id
+end
+
+function M:_detectWeReadBook(file)
     local books = self.settings:get("books", {})
     for book_id, book in pairs(books) do
         if type(book) == "table" then
