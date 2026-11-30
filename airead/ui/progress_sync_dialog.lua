@@ -40,6 +40,11 @@ function ProgressSyncDialog.show_choice(context)
         cancel_text = _("Keep KOReader progress"),
         ok_callback = context.use_remote,
         cancel_callback = context.keep_local,
+        -- Only the buttons decide: KOReader runs cancel_callback on a tap outside or Back, and
+        -- keeping the KOReader position uploads it over the phone's. Taps made while the
+        -- cloud progress was fetched (page turns) are dropped instead of landing here.
+        dismissable = false,
+        flush_events_on_show = true,
     })
 end
 
