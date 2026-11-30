@@ -111,4 +111,14 @@ host:onCloudNoteReaderReady()
 for _i, fn in ipairs(scheduled) do fn() end
 expect(events[#events] == "GotoXPointer" and #events > before and found_for[#found_for].text == "手机上划的线",
     "then the passage in it")
+-- A queued write whose answer was lost: is it on WeRead already? (airead.lib.write_queue asks.)
+local copy = host:weReadCloudCopy("900001", { type = "add_bookmark",
+    payload = { bookId = "900001", chapterUid = 5, range = "30-36" } })
+expect(copy and copy.bookmarkId == "b1", "the underline is there")
+expect(host:weReadCloudCopy("900001", { type = "add_bookmark",
+    payload = { bookId = "900001", chapterUid = 5, range = "40-46" } }) == nil, "another range is not")
+copy = host:weReadCloudCopy("900001", { type = "add_review",
+    payload = { bookId = "900001", chapterUid = 4, range = "5-11", content = "手机上的想法" } })
+expect(copy and copy.reviewId == "r1", "the thought is there")
+expect(host:weReadCloudCopy("900001", { type = "like_review", payload = {} }) == nil, "other writes cannot be told")
 print(("cloud_notes_spec: %d checks"):format(checks))

@@ -62,12 +62,32 @@ function WriteQueue:update(book_id, id, mutate)
     end
 end
 
+local never_left = require("airead.lib.net_errors").never_left
+
 --- Send pending ops in order. Returns { done = { { op, response } }, failed = { op }, stopped }.
-function WriteQueue:flush(book_id, send)
+-- verify(op), optional: for an op that may already be on WeRead (its answer was lost), the
+-- cloud's copy as a response table, nil when it is not there; it may raise (network).
+function WriteQueue:flush(book_id, send, verify)
     local report = { done = {}, failed = {} }
     for _i, op in ipairs(self:pending(book_id)) do
-        local ok, response = pcall(send, op)
-        local verdict = "network"
+        local ok, response, verdict
+        if op.uncertain and verify then
+            local asked, found = pcall(verify, op)
+            if not asked then
+                report.stopped = "network"
+                return report
+            end
+            if found then ok, response = true, found end
+        end
+        if not ok then
+            ok, response = pcall(send, op)
+            if not ok and not never_left(response) then
+                -- The answer may have been lost after sending: ask the cloud before trying again.
+                op.uncertain = true
+                self.store:put(tostring(book_id), KIND, op.id, op)
+            end
+        end
+        verdict = "network"
         if ok then verdict = WriteModel.classify(response) end -- nil = success
         if not verdict then
             self:remove(book_id, op.id)

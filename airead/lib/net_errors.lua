@@ -1,0 +1,21 @@
+--[[--
+Whether a failed request could have reached WeRead. Errors raised before anything was sent (no
+connection, the name not resolved, our own refusal during a rate-limit cooldown or by the
+safety guard) certainly left nothing there; others (a timeout, a closed connection) may have
+been answered by a server whose answer got lost, so a write is checked before it is sent again.
+]]
+
+local NetErrors = {}
+
+local NEVER_LEFT = { "refused", "not known", "unreachable", "no route", "name resolution", "host not found",
+    "rate limited", "safety guard" }
+
+function NetErrors.never_left(err)
+    local text = tostring(err or ""):lower()
+    for _i, pattern in ipairs(NEVER_LEFT) do
+        if text:find(pattern, 1, true) then return true end
+    end
+    return false
+end
+
+return NetErrors

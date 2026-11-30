@@ -3,6 +3,7 @@ local logger = require("airead.lib.logger")
 local EinkClient = require("airead.lib.eink_client")
 local EinkReadtime = require("airead.lib.eink_readtime")
 local Ledger = require("airead.lib.reading_time_ledger")
+local NetErrors = require("airead.lib.net_errors")
 local ReadStats = require("airead.lib.read_stats")
 local ReadStatsView = require("airead.ui.read_stats_view")
 local UIManager = require("ui/uimanager")
@@ -375,9 +376,20 @@ function M:backfillReadingTimeEink(book_id, done)
     local started = self.backfill_worker:start{
         kind = "reading_time_backfill",
         task = function()
+            -- The book's reading time before, to tell an upload whose answer got lost.
+            local before = self.settings:is_api_configured() and select(2, pcall(reading_time, self.client, book_id))
+            before = tonumber(before)
             local ok, sent = pcall(EinkReadtime.upload, eink, book_id, entries, os.time(), { no_refresh = true })
             if ok then return { credited = sent } end
-            return { error = tostring(sent), auth = EinkClient.is_auth_error(sent) }
+            local auth = EinkClient.is_auth_error(sent)
+            -- A lost answer may hide counted time: most of what was sent showing up counts as
+            -- credited (sending it again would count it twice).
+            if before and not auth and not NetErrors.never_left(sent) then
+                local ok_after, after = pcall(reading_time, self.client, book_id)
+                local rise = ok_after and tonumber(after) and tonumber(after) - before or 0
+                if rise >= 0.8 * Ledger.total(entries) and rise > 0 then return { credited = rise } end
+            end
+            return { error = tostring(sent), auth = auth }
         end,
         on_done = function(result)
             if not launched then return end

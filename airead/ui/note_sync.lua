@@ -118,6 +118,32 @@ function M:syncAllWeReadWrites(on_report)
     end
 end
 
+--- A queued write whose answer was lost (airead.lib.write_queue): the cloud's copy of it as a
+--- response ({ bookmarkId } / { reviewId }), nil when it is not there or cannot be told. Raises
+--- on network errors (the queue then waits).
+function M:weReadCloudCopy(book_id, op)
+    if not self.settings:is_api_configured() then return nil end
+    local payload = type(op) == "table" and op.payload or {}
+    if op.type == "add_bookmark" then
+        local marks = self.client:gateway("/book/bookmarklist", { bookId = tostring(book_id) })
+        for _i, mark in ipairs(type(marks) == "table" and marks.updated or {}) do
+            if tostring(mark.chapterUid) == tostring(payload.chapterUid) and mark.range == payload.range then
+                return { bookmarkId = mark.bookmarkId }
+            end
+        end
+    elseif op.type == "add_review" then
+        local mine = self.client:gateway("/review/list/mine", { bookid = tostring(book_id), count = 100 })
+        for _i, entry in ipairs(type(mine) == "table" and mine.reviews or {}) do
+            local review = type(entry) == "table" and (entry.review or entry) or {}
+            if tostring(review.chapterUid) == tostring(payload.chapterUid) and review.range == payload.range
+                and (review.content or "") == (payload.content or "") then
+                return { reviewId = review.reviewId }
+            end
+        end
+    end
+    return nil
+end
+
 --- Send queued writes of the book (when online, logged in and not paused).
 function M:flushWeReadWrites(book_id, on_report)
     book_id = book_id and tostring(book_id) or (self._chrome_book_id and tostring(self._chrome_book_id))
@@ -128,6 +154,9 @@ function M:flushWeReadWrites(book_id, on_report)
         local store = self:weReadAnnotationStore()
         local report = self:weReadWriteQueue():flush(book_id, function(op)
             return self.client:web_write(WriteModel.path(op.type), op.payload)
+        end, function(op)
+            -- The answer was lost last time: not sent twice when WeRead already has it.
+            return self:weReadCloudCopy(book_id, op)
         end)
         for _i, done in ipairs(report.done) do
             local op, response = done.op, done.response or {}
