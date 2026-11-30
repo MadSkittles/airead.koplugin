@@ -266,7 +266,9 @@ function ShelfTab:buildTile(tile, g)
             mp = tostring(book.bookId or ""):sub(1, 7) == "MP_WXS_",
             private = book.secret == 1 or book.secret == true,
             finished = book.finishReading == 1 or book.finishReading == true,
-            callback = on_select or function() host:appOpenBook(book) end,
+            -- Tap: read (closed-source App); long press: the details page.
+            callback = on_select or function() host:appReadBook(book) end,
+            hold_callback = not on_select and function() host:appOpenBook(book) end or nil,
         }
     elseif tile.kind == "local_book" then
         local book = tile.book

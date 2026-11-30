@@ -23,4 +23,20 @@ expect(#tab:data().tiles == 1, "initial tiles")
 expect(tab:data() == tab:data(), "model kept while the snapshot is unchanged")
 snapshot = { books = { { bookId = "1", title = "A" }, { bookId = "2", title = "B" } }, archives = {} }
 expect(#tab:data().tiles == 2, "a refreshed snapshot rebuilds the tiles")
+
+-- A tap on a book opens it for reading (closed-source App); a long press shows its details.
+require("airead.ui.app.book_widgets").coverTile = function(opts) return opts end
+local calls = {}
+local reading = ShelfTab:new({
+    getAppShelfSnapshot = function() return snapshot end,
+    appCoverPath = function() return nil end,
+    appReadBook = function(_self, book) calls[#calls + 1] = "read " .. book.bookId end,
+    appOpenBook = function(_self, book) calls[#calls + 1] = "details " .. book.bookId end,
+})
+local tile = reading:data().tiles[1]
+local widget = reading:buildTile(tile, { tile_w = 100, cover_h = 144, title_w = 85 })
+widget.callback()
+widget.hold_callback()
+expect(table.concat(calls, ",") == "read " .. tile.book.bookId .. ",details " .. tile.book.bookId,
+    table.concat(calls, ","))
 print(("app_shelf_tab_spec: %d checks"):format(checks))

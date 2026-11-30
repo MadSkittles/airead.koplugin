@@ -141,7 +141,9 @@ function StoreTab:renderHome(width, height)
         for index, book in ipairs(recent) do
             if index > 1 then row[#row + 1] = HorizontalSpan:new{ width = gap } end
             local cover = B.framedCover(host:appCoverPath(book), cw, ch, book.title)
-            row[#row + 1] = W.tappable(cover, function() host:appOpenBook(book) end)
+            -- Books being read open for reading; a long press shows the details page.
+            row[#row + 1] = W.tappable(cover, function() host:appReadBook(book) end,
+                function() host:appOpenBook(book) end)
             covers_wanted[#covers_wanted + 1] = book
         end
         body[#body + 1] = row
