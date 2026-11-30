@@ -1,4 +1,9 @@
-local ConfirmBox = require("ui/widget/confirmbox")
+--[[--
+Progress sync messages. Nothing is asked (airead.lib.progress_sync settles a difference by
+觅阅's rules); after the reader followed the cloud position a toast says where to, and a tap on
+it goes back to the page left (撤回).
+]]
+
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local T = require("ffi/util").template
@@ -15,41 +20,16 @@ local function percent(position)
     return string.format("%.0f", tonumber(position and position.percent) or 0)
 end
 
-function ProgressSyncDialog.show_choice(context)
-    local message
-    if context.source_conflict then
-        message = T(_(
-            "WeRead's two progress sources disagree for \"%1\".\n\n"
-            .. "KOReader: %2%\nSelected cloud position: %3%\n\n"
-            .. "Choose which position to keep."
-        ), context.book_title, percent(context.local_position),
-            percent(context.remote_position))
-    else
-        message = T(_(
-            "Reading progress differs for \"%1\".\n\n"
-            .. "KOReader: %2%\nWeRead: %3%\n\n"
-            .. "Choose which position to keep."
-        ), context.book_title, percent(context.local_position),
-            percent(context.remote_position))
-    end
-
-    UIManager:show(ConfirmBox:new{
-        title = _("Reading progress sync"),
-        text = message,
-        ok_text = _("Use WeRead progress"),
-        cancel_text = _("Keep KOReader progress"),
-        ok_callback = context.use_remote,
-        cancel_callback = context.keep_local,
-        -- Only the buttons decide: KOReader runs cancel_callback on a tap outside or Back, and
-        -- keeping the KOReader position uploads it over the phone's. Taps made while the
-        -- cloud progress was fetched (page turns) are dropped instead of landing here.
-        dismissable = false,
-        flush_events_on_show = true,
-    })
-end
-
 function ProgressSyncDialog.notify(code, data)
     data = data or {}
+    if code == "remote_applied_undo" then
+        local where = data.title or (percent(data.position) .. "%")
+        require("airead.ui.undo_toast"):new{
+            text = T(_("Synced to: %1 · Tap to undo"), where),
+            on_undo = data.undo,
+        }:show()
+        return
+    end
     local text
     if code == "upload_success" then
         text = T(_("Progress uploaded to WeRead: %1%"),

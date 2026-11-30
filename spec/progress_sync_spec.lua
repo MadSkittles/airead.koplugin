@@ -55,11 +55,11 @@ local function fixture(remote, options)
             } },
         },
     }
+    for key, value in pairs(options.book or {}) do book[key] = value end
     local values = {
         sync = {
             pull_on_open = true,
             upload_on_close = true,
-            ask_on_conflict = true,
         },
         books = { book = book },
     }
@@ -83,6 +83,7 @@ local function fixture(remote, options)
     local choices = {}
     local uploads = {}
     local jumps = {}
+    local opened = {}
     local notifications = {}
     local client = {
         get_progress = function()
@@ -119,6 +120,7 @@ local function fixture(remote, options)
             return true
         end,
         open_chapter = function() return true end,
+        open_file = function(path) opened[#opened + 1] = path end,
         on_choice = function(context)
             choices[#choices + 1] = context
         end,
@@ -151,10 +153,12 @@ local function fixture(remote, options)
     return {
         sync = sync,
         document = document,
+        book = book,
         values = values,
         choices = choices,
         uploads = uploads,
         jumps = jumps,
+        opened = opened,
         notifications = notifications,
         queue = queue,
         step = step,
@@ -245,7 +249,16 @@ test("nearby progress within two percent is treated as aligned", function()
     eq(#f.choices, 0, "nearby position does not prompt")
 end)
 
-test("unresolved conflict blocks reports and local choice uploads", function()
+local function last_note(f, code)
+    for index = #f.notifications, 1, -1 do
+        if f.notifications[index].code == code then return f.notifications[index] end
+    end
+end
+
+-- Silent sync (觅阅's rules, nothing is asked): each side is compared with the last position
+-- both agreed on. Only one moved: that one wins; both moved: the later one; never agreed: the
+-- cloud. A jump to the cloud offers an undo, which goes back and uploads the page left.
+test("progress never agreed on goes to the cloud, with an undo", function()
     local f = fixture({
         bookId = "book",
         progress = 50,
@@ -256,15 +269,84 @@ test("unresolved conflict blocks reports and local choice uploads", function()
     })
     f.sync:on_reader_ready()
     f.drain()
-    eq(#f.choices, 1, "conflict dialog requested")
-    local position, reason, applies = f.sync:position_for_report("book")
-    eq(position, nil, "position withheld")
-    eq(reason, "progress_unverified", "gate reason")
-    eq(applies, true, "provider applies")
-    f.choices[1].keep_local()
-    eq(f.sync:status().verified, true, "local choice verifies")
-    eq(#f.uploads, 1, "local choice uploads immediately")
-    eq(f.uploads[1].chapter_offset, 150, "uploaded immutable position")
+    eq(#f.choices, 0, "nothing asked")
+    eq(#f.jumps, 1, "went to the cloud position")
+    eq(f.jumps[1], 0.5, "jump fraction")
+    eq(f.sync:status().verified, true, "verified")
+    eq(f.book.agreed_position and f.book.agreed_position.chapter_uid, 33, "the cloud position is agreed now")
+    eq(#f.uploads, 0, "nothing uploaded")
+    local note = last_note(f, "remote_applied_undo")
+    eq(note ~= nil and type(note.data.undo) == "function", true, "an undo is offered")
+    -- Undo: back to the page left, which then goes up.
+    note.data.undo()
+    f.drain()
+    eq(f.jumps[#f.jumps], 0.25, "back to the page left")
+    eq(#f.uploads, 1, "this device's position goes up")
+    eq(f.uploads[1].chapter_offset, 150, "the position from before the jump")
+    eq(f.book.agreed_position.chapter_offset, 150, "and is the agreed one")
+end)
+
+test("only this device moved since they agreed: its position goes up without a word", function()
+    local f = fixture({
+        bookId = "book", progress = 50, chapterUid = 33, chapterIdx = 3, chapterOffset = 100, updateTime = 10,
+    }, { book = { agreed_position = { percent = 50, chapter_uid = 33, chapter_offset = 100 } } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 0, "nothing asked")
+    eq(#f.jumps, 0, "stays on its page")
+    eq(#f.uploads, 1, "uploaded")
+    eq(f.uploads[1].chapter_offset, 150, "this device's position")
+    eq(last_note(f, "upload_success"), nil, "silently")
+    eq(f.sync:status().verified, true, "verified")
+    eq(f.book.agreed_position.chapter_offset, 150, "agreed after the upload")
+end)
+
+test("both moved since they agreed: the later one wins", function()
+    local book = { agreed_position = { percent = 10, chapter_uid = 11, chapter_offset = 10 }, local_changed_at = 200 }
+    local f = fixture({
+        bookId = "book", progress = 50, chapterUid = 33, chapterIdx = 3, chapterOffset = 100, updateTime = 100,
+    }, { book = book })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "read here later: stays")
+    eq(#f.uploads, 1, "and goes up")
+    local g = fixture({
+        bookId = "book", progress = 50, chapterUid = 33, chapterIdx = 3, chapterOffset = 100, updateTime = 300,
+    }, { book = { agreed_position = book.agreed_position, local_changed_at = 200 } })
+    g.sync:on_reader_ready()
+    g.drain()
+    eq(#g.jumps, 1, "read on the phone later: goes there")
+    eq(#g.uploads, 0, "nothing uploaded")
+end)
+
+test("pages turned before the cloud answered: no jump in the middle of reading", function()
+    local online = false
+    local f = fixture({
+        bookId = "book", progress = 50, chapterUid = 33, chapterIdx = 3, chapterOffset = 100, updateTime = 10,
+    }, { is_online = function() return online end })
+    f.sync:on_reader_ready()
+    f.step()
+    f.document.page = 30
+    f.sync:on_page_update()
+    online = true
+    f.drain()
+    eq(#f.jumps, 0, "the reader stays")
+    eq(#f.uploads, 0, "nothing sent yet")
+    f.sync:on_close_document()
+    eq(#f.uploads, 1, "it goes up on close")
+end)
+
+test("closing records when this device last moved", function()
+    local f = fixture({
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 10,
+    }, { now = function() return 500 end })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.book.local_changed_at, nil, "not moved yet")
+    f.document.page = 50
+    f.sync:on_page_update()
+    f.sync:on_close_document()
+    eq(f.book.local_changed_at, 500, "the time of the last session that moved")
 end)
 
 test("page change uploads once on close", function()
@@ -289,7 +371,7 @@ test("page change uploads once on close", function()
         "successful upload clears pending snapshot")
 end)
 
-test("remote choice jumps and verifies before reporting", function()
+test("only the cloud moved since they agreed: the reader follows it before reporting", function()
     local f = fixture({
         bookId = "book",
         progress = 50,
@@ -297,11 +379,10 @@ test("remote choice jumps and verifies before reporting", function()
         chapterIdx = 3,
         chapterOffset = 100,
         updateTime = 10,
-    })
+    }, { book = { agreed_position = { percent = 25, chapter_uid = 22, chapter_offset = 150 } } })
     f.sync:on_reader_ready()
     f.drain()
-    f.choices[1].use_remote()
-    f.drain()
+    eq(#f.choices, 0, "nothing asked")
     eq(#f.jumps, 1, "one jump")
     eq(f.jumps[1], 0.5, "jump fraction")
     eq(f.sync:status().verified, true, "remote choice verifies")
@@ -310,6 +391,7 @@ test("remote choice jumps and verifies before reporting", function()
 end)
 
 test("busy read report is retried with the immutable snapshot", function()
+    -- Only this device moved since they agreed: its position goes up at once.
     local f = fixture({
         bookId = "book",
         progress = 50,
@@ -317,7 +399,7 @@ test("busy read report is retried with the immutable snapshot", function()
         chapterIdx = 3,
         chapterOffset = 100,
         updateTime = 10,
-    })
+    }, { book = { agreed_position = { percent = 50, chapter_uid = 33, chapter_offset = 100 } } })
     local attempts = 0
     local uploaded
     f.sync.upload_position = function(_book_id, position)
@@ -329,8 +411,7 @@ test("busy read report is retried with the immutable snapshot", function()
         return true, { accepted = true }
     end
     f.sync:on_reader_ready()
-    f.drain()
-    f.choices[1].keep_local()
+    f.step()
     -- Mutating the live page must not change the already captured retry.
     f.document.page = 75
     f.drain()
@@ -378,18 +459,24 @@ test("single chapter cloud choice waits for target chapter then jumps", function
     f.document.page = 50
     f.sync:on_reader_ready()
     f.drain()
-    eq(#f.choices, 1, "chapter conflict requested")
-    f.choices[1].use_remote()
+    eq(#f.choices, 0, "nothing asked")
     eq(requested_chapter.chapterUid, 22, "target chapter requested")
     eq(f.sync:status().verified, false, "reporting remains gated")
     eq(f.sync:status().state, "switching_chapter", "waiting for open")
 
     -- Simulate the downloader opening the requested single-chapter EPUB.
     current_chapter = chapters[2]
+    f.document.file = "/cache/book/chapter-22.epub"
     f.sync:on_reader_ready()
     f.drain()
     eq(f.sync:status().verified, true, "target chapter verifies")
     eq(f.jumps[#f.jumps], 0.5, "target chapter offset applied")
+    -- The undo offered in the new chapter goes back to the chapter file left (KOReader keeps
+    -- its page).
+    local note = last_note(f, "remote_applied_undo")
+    eq(note ~= nil and type(note.data.undo) == "function", true, "an undo is offered after the switch")
+    note.data.undo()
+    eq(f.opened[1], "/cache/book/full.epub", "the chapter left is opened again")
 end)
 
 test("cancelling target chapter download clears the pending jump", function()
@@ -408,7 +495,6 @@ test("cancelling target chapter download clears the pending jump", function()
     f.document.page = 50
     f.sync:on_reader_ready()
     f.drain()
-    f.choices[1].use_remote()
     eq(f.sync:cancel_pending_jump("cancelled"), true, "pending cancelled")
     eq(f.sync:status().state, "unverified", "returns to safe state")
     eq(f.sync:status().verified, false, "reporting stays gated")
@@ -598,7 +684,7 @@ test("automatic pull retries when the online task cannot start", function()
     eq(#f.notifications, 0, "automatic start failure does not notify")
 end)
 
-test("queued automatic retry does not duplicate a manual conflict", function()
+test("a queued automatic retry does not resolve again after a manual sync", function()
     local online = false
     local f = fixture({
         bookId = "book",
@@ -614,10 +700,10 @@ test("queued automatic retry does not duplicate a manual conflict", function()
     f.step()
     online = true
     f.sync:sync_now()
-    eq(#f.choices, 1, "manual sync opens one conflict")
+    eq(#f.jumps, 1, "manual sync goes to the cloud once")
     f.step()
-    eq(#f.choices, 1, "stale automatic retry does not reopen conflict")
-    eq(#f.queue, 0, "stale retry chain ends")
+    eq(#f.jumps, 1, "stale automatic retry does not jump again")
+    eq(#f.choices, 0, "nothing asked")
 end)
 
 test("a fresh automatic pull replaces an older retry chain", function()
@@ -734,8 +820,7 @@ test("restoring a cloud position searches the text at its offset", function()
     })
     f.sync:on_reader_ready()
     f.drain()
-    eq(#f.choices, 1, "different chapter asks")
-    f.choices[1].use_remote()
+    eq(#f.choices, 0, "nothing asked")
     f.drain()
     eq(#targets, 1, "one precise jump")
     eq(#f.jumps, 0, "no percent jump")
@@ -765,7 +850,6 @@ test("offset 0 jumps to the chapter start; a failed jump falls back to the perce
     })
     f.sync:on_reader_ready()
     f.drain()
-    f.choices[1].use_remote()
     f.drain()
     eq(targets[1].at_start, true, "chapter start")
     eq(#f.jumps, 1, "percent fallback")
@@ -787,7 +871,6 @@ test("without the chapter source the stored summary is searched", function()
     })
     f.sync:on_reader_ready()
     f.drain()
-    f.choices[1].use_remote()
     f.drain()
     eq(targets[1].text, "第三章的正文在这里", "summary searched")
     eq(math.abs(targets[1].within - 0.5) < 1e-9, true, "fraction estimated from the cloud percent")
@@ -805,7 +888,6 @@ test("without the chapter source the stored summary is searched", function()
     })
     f.sync:on_reader_ready()
     f.drain()
-    f.choices[1].use_remote()
     f.drain()
     eq(targets[1].text, nil, "book title not searched")
 end)
@@ -822,7 +904,6 @@ test("reports repeat the cloud position until the reader moves", function()
     })
     f.sync:on_reader_ready()
     f.drain()
-    f.choices[1].use_remote()
     f.drain()
     local position = f.sync:position_for_report("book")
     eq(position.chapter_offset, REMOTE_ON_THE_ROAD.chapterOffset, "cloud offset kept after the jump")
@@ -848,7 +929,6 @@ test("a jump into another chapter file survives the new reader and uses its fres
     first.sync.get_file_context = function() return 1, chapters[1], false end
     first.sync:on_reader_ready()
     first.drain()
-    first.choices[1].use_remote()
     eq(first.sync:status().state, "switching_chapter", "waiting for the chapter")
     sources_now["22"] = sources["22"] -- downloaded with the chapter
     local second = fixture(REMOTE_ON_THE_ROAD, {

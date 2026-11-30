@@ -28,7 +28,7 @@ end
 
 local function fixture(options)
     options = options or {}
-    local values = { sync = { pull_on_open = true, upload_on_close = true, ask_on_conflict = true },
+    local values = { sync = { pull_on_open = true, upload_on_close = true },
         books = options.books or {} }
     local remotes = options.remotes or {}
     local uploads, choices = {}, {}
@@ -165,13 +165,15 @@ expect(#f.uploads == 1 and f.uploads[1].book_id == "a", "the local position is s
 expect(f.values.books.a.pending_upload_position == nil, "and no longer waits")
 
 -- The cloud was written after the failed upload (another device): the old pending position is
--- dropped and the usual comparison decides (here it asks, as configured).
+-- dropped and the usual rules decide (never agreed on: the cloud position, with an undo).
 open_books.a.pending_upload_position = position("a", 22, 150, 30, 1000)
 f = fixture({ books = open_books, open_book = "a", document = document,
     remotes = { a = remote("a", 33, 500, 90, 2000) } })
 f.sync:on_reader_ready()
 expect(f.values.books.a.pending_upload_position == nil, "a newer cloud write replaces the pending position")
-expect(#f.choices == 1 and #f.uploads == 0, "the usual conflict question, nothing sent")
+expect(#f.choices == 0 and #f.uploads == 0, "nothing asked, nothing sent")
+expect(f.values.books.a.agreed_position and f.values.books.a.agreed_position.chapter_uid == 33,
+    "the cloud position is followed")
 -- Closing a book keeps where it was left, for the progress shown on the shelf.
 f = fixture({ books = open_books, open_book = "a", document = document,
     remotes = { a = remote("a", 11, 10, 5, 900) } })

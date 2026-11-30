@@ -1,7 +1,5 @@
--- The progress conflict dialog: only its two buttons decide. KOReader's ConfirmBox runs the
--- cancel callback on a tap outside or Back, and ours keeps the KOReader position and uploads
--- it, so a stray tap (even a page-turn tap queued while the cloud progress was fetched) would
--- overwrite a newer position from the phone.
+-- Progress sync messages. Nothing is asked any more (silent sync): after the reader followed the
+-- cloud position a toast says where to, and a tap on it goes back (撤回).
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local checks = 0
 local function expect(condition, message)
@@ -11,35 +9,44 @@ end
 
 local shown = {}
 package.preload["ui/widget/confirmbox"] = function()
-    return { new = function(_self, args) return args end }
+    return { new = function(_self, args) args.kind = "confirm" return args end }
 end
 package.preload["ui/widget/infomessage"] = function()
-    return { new = function(_self, args) return args end }
+    return { new = function(_self, args) args.kind = "info" return args end }
 end
 package.preload["ui/uimanager"] = function()
     return { show = function(_self, widget) shown[#shown + 1] = widget end }
 end
 package.preload["ffi/util"] = function()
-    return { template = function(text) return text end }
+    return { template = function(text, ...)
+        local values = { ... }
+        return (text:gsub("%%(%d)", function(n) return tostring(values[tonumber(n)]) end))
+    end }
 end
 package.preload["airead.lib.i18n"] = function()
     return { tr = function(text) return text end }
 end
+local toasts = {}
+package.preload["airead.ui.undo_toast"] = function()
+    return { new = function(_self, args)
+        args.show = function(toast) toasts[#toasts + 1] = toast return toast end
+        return args
+    end }
+end
 
 local Dialog = require("airead.ui.progress_sync_dialog")
-local chosen
-local context = {
-    book_title = "某本书",
-    local_position = { percent = 10 },
-    remote_position = { percent = 40 },
-    use_remote = function() chosen = "remote" end,
-    keep_local = function() chosen = "local" end,
-}
-Dialog.show_choice(context)
-local box = shown[#shown]
-expect(box and box.ok_callback == context.use_remote and box.cancel_callback == context.keep_local,
-    "the two buttons keep their meaning")
-expect(box.dismissable == false, "a tap outside or Back does not choose")
-expect(box.flush_events_on_show == true, "taps queued while the progress was fetched are dropped")
-expect(chosen == nil, "nothing chosen yet")
+expect(Dialog.show_choice == nil, "no conflict dialog")
+
+local undone = 0
+Dialog.notify("remote_applied_undo", { title = "第三章 山间来信", position = { percent = 50 },
+    undo = function() undone = undone + 1 end })
+local toast = toasts[1]
+expect(toast and toast.text == "Synced to: 第三章 山间来信 · Tap to undo", tostring(toast and toast.text))
+toast.on_undo()
+expect(undone == 1, "the toast undoes")
+expect(#shown == 0, "no dialog or message box")
+
+-- Without a chapter title the percent says where.
+Dialog.notify("remote_applied_undo", { position = { percent = 42.4 }, undo = function() end })
+expect(toasts[2].text == "Synced to: 42% · Tap to undo", toasts[2].text)
 print(("progress_sync_dialog_spec: %d checks"):format(checks))

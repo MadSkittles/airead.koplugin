@@ -247,8 +247,14 @@ function WeReadPlugin:init()
         is_online = function()
             return self:isNetworkConnected()
         end,
-        on_choice = function(context)
-            ProgressSyncDialog.show_choice(context)
+        -- 撤回 after following the cloud position: the chapter file left, or the page in this one.
+        open_file = function(path)
+            self:openFile(path)
+        end,
+        goto_xpointer = function(xpointer)
+            if not (self.ui and self.ui.document) then return false end
+            self.ui:handleEvent(Event:new("GotoXPointer", xpointer))
+            return true
         end,
         notify = function(code, data)
             ProgressSyncDialog.notify(code, data)

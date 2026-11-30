@@ -73,6 +73,16 @@ local function uid_of(chapter)
     return type(chapter) == "table" and (chapter.chapterUid or chapter.chapterId) or nil
 end
 
+-- The title shown with a jump to the cloud position: the chapter's (nil when it has none).
+local function chapter_title(chapters, uid)
+    for _i, chapter in ipairs(chapters or {}) do
+        if tostring(uid_of(chapter)) == tostring(uid) then
+            return type(chapter.title) == "string" and chapter.title ~= "" and chapter.title or nil
+        end
+    end
+    return nil
+end
+
 -- WeRead chapter uids of a file in spine order: as recorded when the file was written, else
 -- the single chapter, else (older combined files) the whole catalog.
 local function document_chapter_uids(book, path, chapters, current_chapter, is_full_book)
@@ -138,9 +148,10 @@ function ProgressSync:new(options)
         goto_position = options.goto_position,
         pending_store = options.pending_store or SHARED_PENDING,
         is_online = options.is_online or function() return true end,
-        on_choice = options.on_choice or function(context)
-            context.keep_local()
-        end,
+        -- For 撤回 after a jump to the cloud position: open_file(path) reopens the chapter file
+        -- left (KOReader restores its page), goto_xpointer(xp) goes back within the file.
+        open_file = options.open_file,
+        goto_xpointer = options.goto_xpointer,
         notify = options.notify or function() end,
         now = options.now or os.time,
         state = "idle",
@@ -532,6 +543,7 @@ function ProgressSync:_apply_remote(remote, context, options)
             jump = jump,
             remote = copy(remote),
             notify = options.manual == true,
+            undo = options.undo,
             created_at = self.now(),
         }
         self.state = "switching_chapter"
@@ -547,6 +559,7 @@ function ProgressSync:_apply_remote(remote, context, options)
     end
     local ok, err = self:_goto(jump, context)
     if not ok then return false, err or "jump_failed" end
+    self:_note_own_position()
     self.dirty = false
     self:_mark_verified(
         context.book_id,
@@ -554,7 +567,14 @@ function ProgressSync:_apply_remote(remote, context, options)
         self.local_position,
         remote
     )
-    if options.manual then
+    self:_agree(context.book_id, remote)
+    if options.undo then
+        self.notify("remote_applied_undo", {
+            position = remote,
+            title = chapter_title(context.chapters, remote.chapter_uid),
+            undo = function() self:undo_jump(options.undo) end,
+        })
+    elseif options.manual then
         self.notify("remote_applied", { position = remote })
     end
     self.scheduler:scheduleIn(0.15, function()
@@ -609,6 +629,8 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
             self:_persist(book_id, {
                 last_local_position = position,
                 last_uploaded_position = position,
+                -- The cloud has what this device shows: the two agree on it now.
+                agreed_position = position,
                 last_upload_at = self.now(),
                 pending_upload_position = false,
                 pending_upload_reason = false,
@@ -654,10 +676,72 @@ function ProgressSync:_keep_local(local_position, remote, options)
         remote
     )
     if options.upload_now then
-        self:_upload_snapshot(local_position, options.reason, true)
+        self:_upload_snapshot(local_position, options.reason, options.manual == true)
     elseif options.manual then
         self.notify("local_kept", { position = local_position })
     end
+end
+
+--- The position both sides last agreed on (the cloud had it while this device showed it).
+function ProgressSync:_agree(book_id, position)
+    if type(position) ~= "table" then return end
+    self:_persist(book_id, { agreed_position = position })
+end
+
+--- Which side wins when the two differ, as 觅阅 decides (nothing is asked): "local" or
+-- "remote", and why. Each side is compared with the position they last agreed on: only one
+-- moved, that one; both moved, the later one; never agreed, the cloud (with an undo).
+function ProgressSync:_winner(local_position, remote, book_id)
+    -- Pages turned since the book opened (the cloud answered late): reading here is newest.
+    if self.moved_at then return "local", "reading_here" end
+    local book = self.get_book(book_id)
+    book = type(book) == "table" and book or {}
+    local baseline = book.agreed_position or book.last_uploaded_position
+    if type(baseline) ~= "table" then return "remote", "never_agreed" end
+    local local_moved = PositionMapper.compare(local_position, baseline, SAME_THRESHOLD_PERCENT) ~= "same"
+    local remote_moved = PositionMapper.compare(remote, baseline, SAME_THRESHOLD_PERCENT) ~= "same"
+    if local_moved and not remote_moved then return "local", "only_local_moved" end
+    if remote_moved and not local_moved then return "remote", "only_remote_moved" end
+    local local_at = tonumber(book.local_changed_at)
+    local remote_at = tonumber(remote.updated_at)
+    if local_at and remote_at and local_at > remote_at then return "local", "local_later" end
+    return "remote", "remote_later"
+end
+
+--- Where the reader is now, to come back to after a jump: this file's own position (KOReader
+-- restores it when the file is opened again), else the page fraction.
+function ProgressSync:_return_point(local_position)
+    local document = self.get_document()
+    local point = { path = document_path(document), position = copy(local_position) }
+    if document and type(document.getXPointer) == "function" then
+        local ok, xpointer = pcall(document.getXPointer, document)
+        if ok and type(xpointer) == "string" then point.xpointer = xpointer end
+    end
+    if not point.xpointer then point.fraction = self:_local_fraction() end
+    return point
+end
+
+--- 撤回 a jump to the cloud position: back to the page left, which then goes up (the reader
+-- chose it). Another chapter file left is opened again; the sync of that open uploads it.
+function ProgressSync:undo_jump(point)
+    if type(point) ~= "table" then return false end
+    local path = document_path(self.get_document())
+    if point.path and path and point.path ~= path then
+        if self.open_file then self.open_file(point.path) end
+        return true
+    end
+    if point.xpointer and self.goto_xpointer then
+        self.goto_xpointer(point.xpointer)
+    elseif point.fraction then
+        self.goto_fraction(point.fraction)
+    end
+    self:_note_own_position()
+    self.dirty = false
+    if point.position then
+        self.local_position = copy(point.position)
+        self:_upload_snapshot(point.position, "undo_cloud_jump", false)
+    end
+    return true
 end
 
 function ProgressSync:_resolve(local_position, remote, context, options)
@@ -670,7 +754,7 @@ function ProgressSync:_resolve(local_position, remote, context, options)
         SAME_THRESHOLD_PERCENT
     )
 
-    if comparison == "same" and not remote.conflict then
+    if comparison == "same" then
         self.dirty = false
         self:_mark_verified(
             context.book_id,
@@ -678,58 +762,31 @@ function ProgressSync:_resolve(local_position, remote, context, options)
             local_position,
             remote
         )
+        self:_agree(context.book_id, remote)
         if options.manual then
             self.notify("already_synced", { position = local_position })
         end
         return
     end
 
-    local ask = self:_config().ask_on_conflict ~= false
-    if remote.conflict or ask then
-        self.state = "awaiting_choice"
-        local choice_generation = self.generation
-        local function choice_is_current()
-            return choice_generation == self.generation
-                and tostring(self.detect_book() or "") == context.book_id
-        end
-        self.on_choice({
-            book_title = context.book.title or context.book_id,
-            local_position = copy(local_position),
-            remote_position = copy(remote),
-            source_conflict = remote.conflict == true,
-            use_remote = function()
-                if not choice_is_current() then return end
-                local ok, reason = self:_apply_remote(
-                    remote, context, { manual = options.manual })
-                if not ok then
-                    self.state = "error"
-                    self.notify("jump_failed", { error = reason })
-                end
-            end,
-            keep_local = function()
-                if not choice_is_current() then return end
-                self:_keep_local(local_position, remote, {
-                    manual = options.manual,
-                    upload_now = true,
-                    reason = "explicit_local_choice",
-                })
-            end,
+    local winner, why = self:_winner(local_position, remote, context.book_id)
+    log("info", "progress differs:", "book=", context.book_id, "winner=", winner, "why=", why,
+        "local=", tostring(local_position.percent), "remote=", tostring(remote.percent))
+    if winner == "remote" then
+        local ok, reason = self:_apply_remote(remote, context, {
+            manual = options.manual,
+            undo = self:_return_point(local_position),
         })
-        return
-    end
-
-    if comparison == "remote_ahead" then
-        local ok, reason = self:_apply_remote(
-            remote, context, { manual = options.manual })
         if not ok then
             self.state = "error"
             self.notify("jump_failed", { error = reason })
         end
     else
+        -- Read here in this session: the close uploads it; otherwise it goes up now.
         self:_keep_local(local_position, remote, {
             manual = options.manual,
-            upload_now = options.manual == true,
-            reason = "manual_sync",
+            upload_now = why ~= "reading_here",
+            reason = "local_" .. why,
         })
     end
 end
@@ -746,7 +803,6 @@ function ProgressSync:_schedule_pull_retry(options, retry_token)
         if generation ~= self.generation then return end
         if retry_token ~= self.pull_retry_token then return end
         if self.verified or self.pulling then return end
-        if self.state == "awaiting_choice" then return end
         self:_pull({
             manual = false,
             retry = attempt,
@@ -1027,6 +1083,7 @@ function ProgressSync:_apply_pending_jump(book_id)
         self.notify("jump_failed", { error = err })
         return true
     end
+    self:_note_own_position()
     self.dirty = false
     self:_mark_verified(
         book_id,
@@ -1034,7 +1091,14 @@ function ProgressSync:_apply_pending_jump(book_id)
         local_position,
         pending.remote
     )
-    if pending.notify then
+    self:_agree(book_id, pending.remote)
+    if pending.undo then
+        self.notify("remote_applied_undo", {
+            position = pending.remote,
+            title = chapter_title(context.chapters, pending.chapter_uid),
+            undo = function() self:undo_jump(pending.undo) end,
+        })
+    elseif pending.notify then
         self.notify("remote_applied", { position = pending.remote })
     end
     self.scheduler:scheduleIn(0.15, function()
@@ -1065,6 +1129,8 @@ function ProgressSync:on_reader_ready()
     self.document_context = nil
     self.verified = false
     self.dirty = false
+    self.moved_at = nil
+    self.own_xpointer, self.own_fraction = nil, nil
     self.state = "waiting"
 
     self.scheduler:scheduleIn(OPEN_DELAY_SECONDS, function()
@@ -1094,6 +1160,23 @@ function ProgressSync:on_reader_ready()
     end)
 end
 
+--- After a jump of ours the reader is where we put it: that page is not the reader moving.
+function ProgressSync:_note_own_position()
+    self.own_xpointer, self.own_fraction = nil, nil
+    local document = self.get_document()
+    if document and type(document.getXPointer) == "function" then
+        local ok, xpointer = pcall(document.getXPointer, document)
+        if ok and type(xpointer) == "string" then self.own_xpointer = xpointer end
+    end
+    if not self.own_xpointer then self.own_fraction = self:_local_fraction() end
+end
+
+function ProgressSync:_is_own_position(xpointer)
+    if xpointer and self.own_xpointer then return xpointer == self.own_xpointer end
+    local fraction = self.own_fraction and self:_local_fraction()
+    return fraction ~= nil and math.abs(fraction - self.own_fraction) < 1e-6
+end
+
 function ProgressSync:on_page_update()
     if not self.current_book_id then return end
     -- A page turn only has to be noticed: compare the page position; the page text is read
@@ -1103,7 +1186,10 @@ function ProgressSync:on_page_update()
     if document and type(document.getXPointer) == "function" then
         local ok, xpointer = pcall(document.getXPointer, document)
         if ok and type(xpointer) == "string" then
-            if xpointer ~= known then self.dirty = true end
+            if xpointer ~= known then
+                self.dirty = true
+                if not self:_is_own_position(xpointer) then self.moved_at = self.now() end
+            end
             return
         end
     end
@@ -1112,15 +1198,20 @@ function ProgressSync:on_page_update()
     if self.local_position
         and not PositionMapper.same_position(position, self.local_position) then
         self.dirty = true
+        if not self:_is_own_position(nil) then self.moved_at = self.now() end
     end
     self.local_position = position
 end
 
 function ProgressSync:on_close_document()
     local position = self:capture_local() or self.local_position
-    -- Where the book was left (the shelf shows it as the reading progress).
+    -- Where the book was left (the shelf shows it as the reading progress), and when this
+    -- device last moved in it (which side read later when both moved).
     if type(position) == "table" and (position.book_id or self.current_book_id) then
-        self:_persist(position.book_id or self.current_book_id, { last_local_position = position })
+        self:_persist(position.book_id or self.current_book_id, {
+            last_local_position = position,
+            local_changed_at = self.moved_at or nil,
+        })
     end
     if position and self.verified
         and self:_config().upload_on_close == true then
@@ -1143,6 +1234,9 @@ end
 
 function ProgressSync:on_suspend()
     self.suspended_at = self.now()
+    if self.moved_at and self.current_book_id then
+        self:_persist(self.current_book_id, { local_changed_at = self.moved_at })
+    end
     local position = self:capture_local() or self.local_position
     if position and self.local_position
         and not PositionMapper.same_position(position, self.local_position) then

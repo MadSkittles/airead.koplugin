@@ -8,6 +8,8 @@ local Fs = require("airead.lib.fs")
 local BookStore = {}
 
 local reading_fields = {
+    agreed_position = true,
+    local_changed_at = true,
     app_id = true,
     chapter_idx = true,
     chapter_offset = true,

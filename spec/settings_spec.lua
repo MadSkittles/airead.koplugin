@@ -99,7 +99,7 @@ expect(settings:get("update").prefer_proxy == true,
 -- which is also what lets reading time be reported (a report carries the position).
 expect(settings:get("sync").pull_on_open == true and settings:get("sync").upload_on_close == true,
     "progress sync should be on by default")
-expect(settings:get("sync").ask_on_conflict == true, "a progress conflict should ask by default")
+expect(settings:get("sync").ask_on_conflict == nil, "a progress difference is settled without asking")
 expect(settings:get("shelf").paginated == true,
     "bookshelf pagination should be enabled by default")
 local thought_popup = settings:get("thought_popup")

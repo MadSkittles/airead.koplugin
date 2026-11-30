@@ -224,11 +224,7 @@ local zh = {
     ["Open books where you left off on other devices; reading time is reported after this check"] =
         "打开书时跳到其他设备读到的位置；确认进度后才会上报阅读时长",
     ["Send where you stopped to WeRead when the book closes"] = "合上书时把读到的位置同步到微信读书",
-    ["Reading progress sync"] = "阅读进度同步",
-    ["Use WeRead progress"] = "使用微信读书进度",
-    ["Keep KOReader progress"] = "保留 KOReader 进度",
-    ["WeRead's two progress sources disagree for \"%1\".\n\nKOReader: %2%\nSelected cloud position: %3%\n\nChoose which position to keep."] = "《%1》的两个微信读书进度来源不一致。\n\nKOReader：%2%\n选中的云端位置：%3%\n\n请选择要保留的位置。",
-    ["Reading progress differs for \"%1\".\n\nKOReader: %2%\nWeRead: %3%\n\nChoose which position to keep."] = "《%1》的阅读进度不一致。\n\nKOReader：%2%\n微信读书：%3%\n\n请选择要保留的位置。",
+    ["Synced to: %1 · Tap to undo"] = "已同步到：%1 · 点此撤回",
     ["Progress uploaded to WeRead: %1%"] = "进度已上传到微信读书：%1%",
     ["Progress upload failed:\n%1"] = "进度上传失败：\n%1",
     ["KOReader and WeRead are already at the same position."] = "KOReader 与微信读书已经处于同一位置。",

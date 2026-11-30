@@ -28,7 +28,6 @@ local defaults = {
     sync = {
         pull_on_open = true,
         upload_on_close = true,
-        ask_on_conflict = true,
         upload_interval_minutes = 0,
     },
     cache = {
