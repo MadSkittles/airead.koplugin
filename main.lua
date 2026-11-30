@@ -12,6 +12,8 @@ local Integrations = require("airead.integrations.init")
 local LibraryDB = require("airead.lib.library_db")
 local Mixin = require("airead.lib.mixin")
 local Migrations = require("airead.lib.migrations")
+-- Startup work done in this KOReader process (see init).
+local process_started = false
 local PluginUtil = require("airead.lib.plugin_util")
 local ProgressSync = require("airead.lib.progress_sync")
 local ProgressSyncDialog = require("airead.ui.progress_sync_dialog")
@@ -92,10 +94,16 @@ function WeReadPlugin:init()
             return self:isNetworkConnected()
         end,
     }
-    Migrations.run(self.settings, self.client)
-    self.external_annotations_db:migrateLegacySettings()
-    if self.downloader.recover then
-        self.downloader:recover()
+    -- Once per KOReader process, not per plugin instance (each FileManager and ReaderUI makes
+    -- one): the recovery removes download leftovers, which would include a download still
+    -- running in the previous instance (a chapter prefetched while reading, a book meanwhile).
+    if not process_started then
+        process_started = true
+        Migrations.run(self.settings, self.client)
+        self.external_annotations_db:migrateLegacySettings()
+        if self.downloader.recover then
+            self.downloader:recover()
+        end
     end
     -- Dedicated worker so QR long polls (~55 s each) neither block the UI nor queue
     -- behind prefetch jobs. Shares the prefetch temp dir (created above).

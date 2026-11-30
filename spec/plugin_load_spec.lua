@@ -66,6 +66,7 @@ local fake_settings = {
 }
 
 local migrations_ran = false
+local migration_runs, recoveries = 0, 0
 local dispatcher_registered = false
 local menu_registered = false
 local bookshelf_opened = false
@@ -78,7 +79,12 @@ package.preload["airead.lib.background_worker"] = function()
     return { new = function(_self, options) return { options = options } end }
 end
 package.preload["airead.lib.downloader"] = function()
-    return { new = function(_self, options) return options end }
+    return {
+        new = function(_self, options)
+            options.recover = function() recoveries = recoveries + 1 end
+            return options
+        end,
+    }
 end
 package.preload["airead.lib.settings"] = function()
     return { new = function() return fake_settings end }
@@ -105,6 +111,7 @@ end
 package.preload["airead.lib.migrations"] = function()
     return {
         run = function(settings, client)
+            migration_runs = migration_runs + 1
             migrations_ran = settings == fake_settings
                 and client.settings == fake_settings
         end,
@@ -236,5 +243,14 @@ for _, module_name in ipairs({
     expect(package.loaded[module_name] == old_namespace_sentinel,
         "main.lua touched legacy module key " .. module_name)
 end
+
+-- Another instance (each FileManager and ReaderUI makes one) does not redo the startup work:
+-- the download recovery would remove a download still running in the first one.
+local second = setmetatable({
+    ui = { menu = { registerToMainMenu = function() end } },
+}, { __index = Plugin })
+second:init()
+expect(migration_runs == 1 and recoveries == 1,
+    "startup work once per process: " .. migration_runs .. " migrations, " .. recoveries .. " recoveries")
 
 print(("plugin_load_spec: %d checks"):format(checks))
