@@ -263,6 +263,15 @@ function Settings:get(key, default)
     return books
 end
 
+--- Each book's folder from the index alone, without reading the record files: { [book_id] = dir }.
+function Settings:book_dirs()
+    local dirs = {}
+    for book_id, index in pairs(self.store:readSetting("books", {}) or {}) do
+        dirs[tostring(book_id)] = BookStore.cache_dir(self, book_id, index)
+    end
+    return dirs
+end
+
 function Settings:set(key, value)
     if key == "books" and type(value) == "table" then
         local indexes = {}

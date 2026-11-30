@@ -1516,12 +1516,48 @@ function M:showChapterDownloadSelection(book, chapters, on_downloaded)
         _("No chapters."), { items_per_page = perpage })
 end
 
+-- Reader modules that write typography into the document settings when asked to save.
+local TYPOGRAPHY_MODULES = { "config", "font", "styletweak", "typeset", "typography" }
+
+--- Before a WeRead book's file opens, give it the book's typography (airead.lib.typography_carry):
+-- the open file's live values when it is the same book, else those of the book's file read last.
+-- KOReader keeps typography per file, and App books are read one chapter file at a time.
+function M:carryTypographyTo(path)
+    local ok, err = pcall(function()
+        local Carry = require("airead.lib.typography_carry")
+        local dir = Carry.book_dir(path, self.settings:book_dirs())
+        if not dir then return end
+        local DocSettings = require("docsettings")
+        local ui = self.ui
+        local current = ui and ui.document and ui.document.file
+        local values
+        if current == path then return end
+        if current and Carry.book_dir(current, { dir }) and ui.doc_settings then
+            for _i, name in ipairs(TYPOGRAPHY_MODULES) do
+                local module = ui[name]
+                if type(module) == "table" and module.onSaveSettings then module:onSaveSettings() end
+            end
+            values = Carry.capture(ui.doc_settings.data)
+        else
+            local ok_history, ReadHistory = pcall(require, "readhistory")
+            local source = Carry.latest_in_dir(dir, ok_history and type(ReadHistory) == "table" and ReadHistory.hist or nil)
+            if not source or source == path then return end
+            values = Carry.capture(DocSettings:open(source).data)
+        end
+        if next(values) == nil then return end
+        local target = DocSettings:open(path)
+        if Carry.apply(target, values) then target:flush() end
+    end)
+    if not ok then logger.warn("typography carry failed:", log_error(err)) end
+end
+
 function M:openFile(path)
     if not path or path == "" then
         self:showInfo(_("No cached file."))
         return
     end
     self:closeWeReadUI()
+    self:carryTypographyTo(path)
     if self.ui.document then
         self.ui:switchDocument(path)
     else

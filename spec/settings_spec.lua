@@ -82,6 +82,9 @@ package.preload["airead.lib.book_store"] = function()
             minimal_index_checked = books == values.books
             return false
         end,
+        cache_dir = function(_settings, book_id, index)
+            return index and index.cache_dir or ("/default/" .. book_id)
+        end,
     }
 end
 
@@ -144,6 +147,10 @@ expect(saved_books["7"].title == "Seven",
     "book was not persisted through BookStore")
 expect(values.books["7"].cache_dir == "/saved/7",
     "settings did not store the minimal book index")
+-- Book folders come from the index alone (no record files are read).
+saved_books = {}
+local dirs = settings:book_dirs()
+expect(dirs["7"] == "/saved/7" and next(saved_books) == nil, "book folders from the index")
 values.large_runtime_data = { "temporary" }
 settings:delete("large_runtime_data")
 expect(values.large_runtime_data == nil,
