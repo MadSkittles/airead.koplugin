@@ -38,6 +38,20 @@ local function close_statement(stmt)
     if stmt then pcall(function() stmt:close() end) end
 end
 
+-- Catalogs already in the database this session (database path + book id -> signature).
+-- ensureChaptersLoaded heals the database at book open, on every toolbar refresh and on every
+-- reading-time tick; an unchanged catalog then costs one encode pass instead of a rewrite.
+local written_catalogs = {}
+
+-- FNV-1a over the chapter payloads, one separator between them.
+local function catalog_signature(payloads)
+    local h
+    for _i, payload in ipairs(payloads) do
+        h = Crypto.fnv1a32(payload .. "\n", h)
+    end
+    return #payloads .. ":" .. tostring(h)
+end
+
 function LibraryDB:new(settings)
     local data_dir = settings.data_dir or settings.cache_dir or "."
     return setmetatable({
@@ -318,6 +332,18 @@ end
 
 function LibraryDB:putChapters(book_id, chapters)
     if not book_id or type(chapters) ~= "table" then return false end
+    local payloads = {}
+    for position, chapter in ipairs(chapters) do
+        local payload, encode_err = encode(chapter)
+        if not payload then
+            logger.warn("library_db catalog write failed:", encode_err)
+            return false
+        end
+        payloads[position] = payload
+    end
+    local key = self:databasePath() .. "\0" .. tostring(book_id)
+    local signature = catalog_signature(payloads)
+    if written_catalogs[key] == signature then return true end
     local db = self:open()
     if not db then return false end
     local transaction_open = false
@@ -335,12 +361,7 @@ function LibraryDB:putChapters(book_id, chapters)
         local now = os.time()
         for position, chapter in ipairs(chapters) do
             local uid = chapter.chapterUid or chapter.chapterId or position
-            local payload, encode_err = encode(chapter)
-            if payload then
-                stmt:reset():bind(tostring(book_id), tostring(uid), position, payload, now):step()
-            else
-                error(encode_err)
-            end
+            stmt:reset():bind(tostring(book_id), tostring(uid), position, payloads[position], now):step()
         end
         close_statement(stmt)
         stmt = nil
@@ -351,6 +372,7 @@ function LibraryDB:putChapters(book_id, chapters)
     if not ok and transaction_open then pcall(function() db:exec("ROLLBACK") end) end
     pcall(function() db:close() end)
     if not ok then logger.warn("library_db catalog write failed:", err) end
+    if ok then written_catalogs[key] = signature end
     return ok
 end
 
