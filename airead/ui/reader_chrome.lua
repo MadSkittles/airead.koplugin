@@ -730,6 +730,15 @@ function M:uninstallWeReadMenuTaps()
     self._chrome_menu_taps = nil
 end
 
+--- 排版 → KOReader 排版设置: KOReader's own bottom menu (fonts, margins, page layout...), where
+--- a long press on an option makes it the default for new books.
+function M:chromeShowKOReaderConfig()
+    if self._chrome_toolbar then self._chrome_toolbar:close() end
+    UIManager:nextTick(function()
+        if self.ui then self.ui:handleEvent(Event:new("ShowConfigMenu")) end
+    end)
+end
+
 function M:showWeReadReaderToolbar(panel)
     if self._chrome_toolbar and not self._chrome_toolbar.closed then return end
     local ReaderToolbar = require("airead.ui.app.reader_toolbar")

@@ -12,7 +12,8 @@ package.preload["ui/event"] = function()
     return { new = function(_self, name, arg) return { name = name, arg = arg } end }
 end
 package.preload["ui/uimanager"] = function()
-    return { scheduleIn = function() end, setDirty = function() end, show = function() end, close = function() end }
+    return { scheduleIn = function() end, setDirty = function() end, show = function() end, close = function() end,
+        nextTick = function(_self, callback) callback() end }
 end
 package.preload["airead.lib.plugin_util"] = function()
     return { tr = function(text) return text end, T = function(text) return text end }
@@ -80,4 +81,14 @@ bare:installWeReadMenuTaps()
 bare:uninstallWeReadMenuTaps()
 expect(true)
 
+-- 排版 → KOReader 排版设置: the App toolbar closes and KOReader's own bottom menu opens, where a
+-- long press on an option makes it the default.
+local events, closed = {}, 0
+local reader = setmetatable({
+    ui = { handleEvent = function(_self, event) events[#events + 1] = event.name end },
+    _chrome_toolbar = { close = function() closed = closed + 1 end },
+}, { __index = Chrome })
+reader:chromeShowKOReaderConfig()
+expect(closed == 1 and events[1] == "ShowConfigMenu" and #events == 1,
+    "the App toolbar closes and KOReader's bottom menu opens")
 print(("reader_menu_taps_spec: %d checks"):format(checks))

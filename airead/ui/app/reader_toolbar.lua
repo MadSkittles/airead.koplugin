@@ -11,6 +11,7 @@ The host (plugin) provides state and actions:
   host:chromeSeek(fraction), chromeToggleAutoTurn(), chromeAdjustInterval(direction),
   host:chromeTypesetRows() -> { { key, label, value_text, fraction }, ... }, chromeAdjustTypeset(key, dir),
   host:chromeIndentOn(), chromeToggleIndent(), chromeFontName(), chromeShowFonts(), chromeShowStatusSettings(),
+  host:chromeShowKOReaderConfig(),
   host:chromeDeviceActions() -> { { label, callback }, ... }
 ]]
 
@@ -295,13 +296,18 @@ function ReaderToolbar:typesetPanel(width)
     for _i, row in ipairs(self.host:chromeTypesetRows()) do
         group[#group + 1] = self:sliderRow(width, row, adjust)
     end
-    -- "Noto Serif ›" (fonts) and "阅读状态栏 ›".
+    -- "Noto Serif ›" (fonts) and "阅读状态栏 ›" as in the closed-source App, then KOReader's own
+    -- bottom menu, for its settings and defaults.
     group[#group + 1] = W.vspace(Theme.ref(12))
     group[#group + 1] = W.pillButton(self.host:chromeFontName() .. "  ›", function() self.host:chromeShowFonts() end,
         { width = width, height = Theme.ref(84), size = Theme.font_body })
     group[#group + 1] = W.vspace(Theme.ref(10))
     group[#group + 1] = W.pillButton(_("Reading status bar") .. "  ›", function()
         self.host:chromeShowStatusSettings()
+    end, { width = width, height = Theme.ref(84), size = Theme.font_body })
+    group[#group + 1] = W.vspace(Theme.ref(10))
+    group[#group + 1] = W.pillButton(_("KOReader typesetting") .. "  ›", function()
+        self.host:chromeShowKOReaderConfig()
     end, { width = width, height = Theme.ref(84), size = Theme.font_body })
     return group
 end
