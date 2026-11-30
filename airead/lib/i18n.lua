@@ -661,7 +661,9 @@ local zh = {
     ["Removing books from the bookshelf needs the e-ink client authorization."] = "移出书架需要先授权墨水屏客户端。",
     ["WeChat articles need the e-ink client authorization."] = "微信文章需要先授权墨水屏客户端。",
     ["Public-account articles need the e-ink client authorization."] = "公众号文章需要先授权墨水屏客户端。",
-    ["WeRead asked for a verification before showing this account's articles (-2041). Please try again later."] = "微信读书要求先验证才能查看这个公众号的文章（-2041），请稍后再试。",
+    ["WeRead is limiting public-account article lists for now. Please try again later."] =
+        "微信读书暂时限制了公众号文章列表，请稍后再试。",
+    ["Only recent articles can be shown for now"] = "暂时只能显示最近的文章",
     ["Scan the QR code with the WeChat account you are logged in with. WeRead then lists this device as an e-ink reader (BOOX) under its login devices; the web login stays as it is."] = "请用当前登录的微信账号扫码。授权后，微信读书的登录设备里会多一台墨水屏设备（BOOX）；网页登录不受影响。",
     ["WeChat favorites | WeChat floating articles"] = "微信文章收藏 | 微信浮窗文章",
     ["Article collection"] = "文章收藏",

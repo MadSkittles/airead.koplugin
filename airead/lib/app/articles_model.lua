@@ -233,4 +233,63 @@ function ArticlesModel.row_source(row)
     return info_source(type(row) == "table" and row.info or nil)
 end
 
+
+------------------------------------------------------------------------------
+-- When /mp/chapters asks for verification (-2041), an account's page is filled from the rows
+-- loaded earlier and its recent articles in the followed feed (checked on the real service with
+-- scripts/verify_eink_protocol.py mp-feed).
+
+-- Newest first; rows with the same time keep their order (the service lists newest first).
+local function sort_newest_first(rows)
+    for index, row in ipairs(rows) do row._order = index end
+    table.sort(rows, function(a, b)
+        local ta, tb = a.time or 0, b.time or 0
+        if ta ~= tb then return ta > tb end
+        return a._order < b._order
+    end)
+    for _i, row in ipairs(rows) do row._order = nil end
+end
+
+--- One account's rows from followed-feed pages, newest first, shaped like merge_account rows; the
+--- feed item's url is the article link (info.doc_url), so it opens without /review/single.
+function ArticlesModel.account_rows_from_feed(book_id, responses)
+    local rows, seen = {}, {}
+    for _i, response in ipairs(type(responses) == "table" and responses or {}) do
+        local list = type(response) == "table" and response.lists
+        for _j, item in ipairs(type(list) == "table" and list or {}) do
+            local id = type(item) == "table" and scalar(item.reviewId) or ""
+            if id ~= "" and not seen[id] and scalar(item.bookId) == tostring(book_id) then
+                seen[id] = true
+                rows[#rows + 1] = {
+                    review_id = id, title = scalar(item.title), account = scalar(item.account),
+                    time = tonumber(item.updateTime),
+                    info = { doc_url = type(item.url) == "string" and item.url or nil,
+                        title = scalar(item.title), mp_name = scalar(item.account) },
+                }
+            end
+        end
+    end
+    sort_newest_first(rows)
+    return rows
+end
+
+--- Two row lists as one: each article once (the second list's row replaces the first's, so a feed
+--- row with its link wins), newest first, at most LIMIT.
+function ArticlesModel.merge_rows(first, second)
+    local by_id, order = {}, {}
+    for _i, list in ipairs({ first or {}, second or {} }) do
+        for _j, row in ipairs(list) do
+            if type(row) == "table" and row.review_id then
+                if not by_id[row.review_id] then order[#order + 1] = row.review_id end
+                by_id[row.review_id] = row
+            end
+        end
+    end
+    local rows = {}
+    for _i, id in ipairs(order) do rows[#rows + 1] = by_id[id] end
+    sort_newest_first(rows)
+    while #rows > ArticlesModel.LIMIT do rows[#rows] = nil end
+    return rows
+end
+
 return ArticlesModel

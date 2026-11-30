@@ -686,18 +686,63 @@ end
 
 local ACCOUNT_PAGE_SIZE = 20
 
+-- After /mp/chapters asked for a verification (-2041), the followed feed stands in this long:
+-- asking again only prolongs the check. The feed is read this many pages deep (20 items each).
+local MP_VERIFY_BACKOFF_SECONDS = 3600
+local MP_FEED_FALLBACK_PAGES = 5
+-- Rows of an account's first page kept for that case.
+local MP_KEPT_ROWS = 50
+
+local function mp_rows_key(book_id) return "mp_articles:" .. book_id end
+
+--- The account's articles while /mp/chapters asks for verification: the rows loaded earlier and
+-- its recent articles in the followed feed (e-ink /mp/list listType 2). nil and a message when
+-- there are none.
+function M:appAccountFallback(book_id)
+    local eink = self:einkClient()
+    local pages, cursor = {}, nil
+    for _page = 1, MP_FEED_FALLBACK_PAGES do
+        local ok, response = pcall(eink.request, eink, "GET", "/mp/list", ArticlesModel.feed_query(cursor, 1))
+        if not ok then
+            logger.warn("followed feed failed:", PluginUtil.log_error(response))
+            break
+        end
+        pages[#pages + 1] = response
+        local merged = ArticlesModel.merge_feed_accounts(nil, response)
+        if not (merged and merged.more) then break end
+        cursor = merged.cursor
+    end
+    local kept = self.library_db and self.library_db:getShelfExtra(mp_rows_key(book_id))
+    local rows = ArticlesModel.merge_rows(type(kept) == "table" and kept.rows or {},
+        ArticlesModel.account_rows_from_feed(book_id, pages))
+    if #rows == 0 then
+        return nil, _("WeRead is limiting public-account article lists for now. Please try again later.")
+    end
+    return { rows = rows, more = false, note = _("Only recent articles can be shown for now") }
+end
+
 --- One part of a 公众号's articles (state nil = from the start): callback(state) or
 -- callback(nil, message).
 function M:loadAppAccountArticles(book, state, callback)
     local book_id = tostring(book.bookId or book.book_id or "")
+    local function stand_in()
+        if not state then return callback(self:appAccountFallback(book_id)) end
+        -- A next part meanwhile: the shown list stays, without more pages.
+        local shown = {}
+        for key, value in pairs(state) do shown[key] = value end
+        shown.more = false
+        callback(shown)
+    end
     local started = self:runOnlineTask(_("Official account"), function()
+        if (self.mp_chapters_blocked_until or 0) > os.time() then return stand_in() end
         local eink = self:einkClient()
         local ok, response = pcall(eink.request, eink, "GET", "/mp/chapters",
             ArticlesModel.account_query(book_id, state and state.offset or 0, ACCOUNT_PAGE_SIZE))
         if not ok then
             logger.warn("public account articles failed:", PluginUtil.log_error(response))
             if require("airead.lib.eink_client").is_verify_error(response) then
-                return callback(nil, _("WeRead asked for a verification before showing this account's articles (-2041). Please try again later."))
+                self.mp_chapters_blocked_until = os.time() + MP_VERIFY_BACKOFF_SECONDS
+                return stand_in()
             end
             return callback(nil, T(_("Load failed: %1"), PluginUtil.display_error(response)))
         end
@@ -705,6 +750,11 @@ function M:loadAppAccountArticles(book, state, callback)
         if not merged then
             logger.warn("public account articles: unexpected response:", tostring(err))
             return callback(nil, T(_("Load failed: %1"), tostring(err)))
+        end
+        if not state and self.library_db then
+            local rows = {}
+            for index = 1, math.min(#merged.rows, MP_KEPT_ROWS) do rows[index] = merged.rows[index] end
+            self.library_db:cacheShelfExtra(mp_rows_key(book_id), { fetched_at = os.time(), rows = rows })
         end
         callback(merged)
     end)

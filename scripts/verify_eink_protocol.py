@@ -24,6 +24,8 @@ Subcommands:
            claim, which this script never sends), plus the coin balance.
   articles the 微信文章 lists: GET /config (mpBookGranted), GET /mp/list for 文章收藏 (listType 0)
            and 微信浮窗文章 (1); field names and sizes only.
+  mp-feed  the followed accounts' feed (GET /mp/list listType 2, paged with maxIdx): how many
+           recent articles of one account it holds, for when /mp/chapters asks for verification.
   mp-account  one public account's articles (GET /mp/chapters) and how the first one opens:
            GET /review/single -> mpInfo.doc_url -> the mp.weixin.qq.com page (#js_content), and
            the web /web/mp/content with and without the login cookie.
@@ -35,6 +37,7 @@ Usage:
     python3 scripts/verify_eink_protocol.py rewards --settings ~/koreader-dev/profile/settings/airead.lua
     python3 scripts/verify_eink_protocol.py articles --settings ~/koreader-dev/profile/settings/airead.lua
     python3 scripts/verify_eink_protocol.py mp-account --settings ... --book-id MP_WXS_<account-id>
+    python3 scripts/verify_eink_protocol.py mp-feed --settings ... --book-id MP_WXS_<account-id> --pages 5
 """
 
 import argparse
@@ -336,6 +339,35 @@ def mp_account(path, book_id, save_review_id=None):
         print("no article to open")
 
 
+def mp_feed(path, book_id, pages):
+    """The followed accounts' feed (GET /mp/list listType 2, paged with maxIdx), as a source of
+    one account's recent articles when /mp/chapters asks for verification. Prints per page the
+    item count, how many belong to --book-id and the idx range; no titles. Read-only."""
+    credentials = settings_credentials(path)
+    max_idx, total, mine, accounts = None, 0, 0, set()
+    for page in range(pages):
+        params = {"count": 20, "listType": 2, "showWx": 1}
+        if max_idx is None:
+            params["synckey"] = 0
+        else:
+            params["maxIdx"] = max_idx
+        status, data = request(f"{BASE}/mp/list?{urllib.parse.urlencode(params)}", credentials=credentials)
+        items = data.get("lists") if isinstance(data.get("lists"), list) else []
+        own = [i for i in items if isinstance(i, dict) and str(i.get("bookId")) == book_id]
+        idx = [i.get("idx") for i in items if isinstance(i, dict) and i.get("idx") is not None]
+        accounts.update(str(i.get("bookId")) for i in items if isinstance(i, dict))
+        total, mine = total + len(items), mine + len(own)
+        print(f"page {page + 1}: HTTP {status}, errcode={data.get('errcode', data.get('errCode'))},"
+              f" items={len(items)}, for this account={len(own)}, idx {idx[:1]}..{idx[-1:]},"
+              f" hasMore={data.get('hasMore')!r}")
+        if page == 0 and own:
+            print(f"  item fields={sorted(own[0])}, url host={urllib.parse.urlsplit(str(own[0].get('url') or '')).hostname}")
+        if not items or not data.get("hasMore") or not idx:
+            break
+        max_idx = idx[-1]
+    print(f"total items={total}, accounts={len(accounts)}, this account={mine}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check the WeRead e-ink app protocol (read-only)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -353,6 +385,10 @@ def main():
     paging.add_argument("--book-id", required=True, help="the account's MP_WXS_ id")
     paging.add_argument("--count", type=int, default=10)
     paging.add_argument("--pages", type=int, default=3)
+    feed = sub.add_parser("mp-feed", help="one account's recent articles from the followed-accounts feed (read-only)")
+    feed.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
+    feed.add_argument("--book-id", required=True, help="the account's MP_WXS_ id")
+    feed.add_argument("--pages", type=int, default=3)
     args = parser.parse_args()
     if args.command == "ticket":
         ticket()
@@ -362,6 +398,8 @@ def main():
         mp_account(args.settings, args.book_id, args.save_review_id)
     elif args.command == "mp-paging":
         mp_paging(args.settings, args.book_id, args.count, args.pages)
+    elif args.command == "mp-feed":
+        mp_feed(args.settings, args.book_id, args.pages)
     else:
         rewards(args.settings)
 

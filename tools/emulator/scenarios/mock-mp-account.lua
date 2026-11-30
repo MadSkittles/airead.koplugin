@@ -2,8 +2,8 @@
 -- also reads the accounts followed in WeChat (订阅的公众号, e-ink /mp/list listType 2) → the 公众号
 -- folder shows them → tap 晨读周刊 → its articles over e-ink /mp/chapters (25: 20, then 5 more on
 -- the extra page) → the newest article (no link in its row: /review/single first) opens in the
--- reader and closing it comes back to the list → a -2041 refusal (mock mp_verify) shows the
--- verification message.
+-- reader and closing it comes back to the list → a -2041 refusal (mock mp_verify): the rows kept
+-- from the first load and the account's items in the followed feed, with a short note.
 local dev = ...
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
@@ -133,8 +133,9 @@ dev.run{
     end},
     {1.2, function()
         describe("refused")
-        dev.shot("mpacc-refused") -- the toast with the refusal
+        dev.shot("mpacc-refused") -- kept + feed rows with the note, no error
         mock_control({ mp_verify = false })
+        app.mp_chapters_blocked_until = nil -- the next run asks the list again
         app:closeWeReaderApp()
     end},
     {1, function()

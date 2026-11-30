@@ -141,4 +141,45 @@ local paid_row = Articles.merge_account(nil, { data = { chapter("p1", 5, { payTy
 local refused_source, refused_why = Articles.row_source(paid_row)
 expect(refused_source == nil and refused_why == "paid", "paid article refused")
 
+-- When /mp/chapters asks for verification: one account's recent articles from the followed
+-- feed (/mp/list listType 2 pages), shaped like account rows; the feed's url is the link.
+local feed_pages = {
+    { lists = {
+        { bookId = "MP_WXS_1", account = "甲", reviewId = "MP_WXS_1_x", title = "旧", updateTime = 100,
+            url = "https://mp.weixin.qq.com/s/old", idx = 1 },
+        { bookId = "MP_WXS_2", account = "乙", reviewId = "MP_WXS_2_y", title = "别的", updateTime = 300, idx = 2 },
+    }, hasMore = 1 },
+    { lists = {
+        { bookId = "MP_WXS_1", account = "甲", reviewId = "MP_WXS_1_z", title = "新", updateTime = 200,
+            url = "https://mp.weixin.qq.com/s/new", idx = 3 },
+        { bookId = "MP_WXS_1", account = "甲", reviewId = "MP_WXS_1_x", title = "旧", updateTime = 100, idx = 4 },
+        "junk",
+    } },
+}
+local feed_rows = Articles.account_rows_from_feed("MP_WXS_1", feed_pages)
+expect(#feed_rows == 2 and feed_rows[1].review_id == "MP_WXS_1_z" and feed_rows[2].review_id == "MP_WXS_1_x",
+    "the account's feed items, newest first, once each")
+expect(feed_rows[1].title == "新" and feed_rows[1].account == "甲" and feed_rows[1].time == 200, "row fields")
+local feed_source = Articles.row_source(feed_rows[1])
+expect(feed_source and feed_source.url == "https://mp.weixin.qq.com/s/new", "a feed row opens its link directly")
+expect(#Articles.account_rows_from_feed("MP_WXS_9", feed_pages) == 0, "another account: nothing")
+expect(#Articles.account_rows_from_feed("MP_WXS_1", nil) == 0, "no pages")
+
+-- Rows loaded earlier (cached) and feed rows together: once each, newest first.
+local cached_rows = { { review_id = "MP_WXS_1_z", title = "新", time = 200, info = {} },
+    { review_id = "MP_WXS_1_w", title = "更早", time = 50, info = {} } }
+local together = Articles.merge_rows(cached_rows, feed_rows)
+local ids = {}
+for _i, row in ipairs(together) do ids[#ids + 1] = row.review_id end
+expect(table.concat(ids, ",") == "MP_WXS_1_z,MP_WXS_1_x,MP_WXS_1_w", table.concat(ids, ","))
+expect(together[1].info.doc_url == "https://mp.weixin.qq.com/s/new", "the feed row's link wins for the same article")
+
+-- Articles with the same time keep the service's order (newest first as listed).
+local same = {}
+for n = 1, 12 do same[n] = { review_id = "r" .. n, time = 500, info = {} } end
+local kept_order = Articles.merge_rows(same, {})
+local order = {}
+for _i, row in ipairs(kept_order) do order[#order + 1] = row.review_id end
+expect(table.concat(order, ",") == "r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12", table.concat(order, ","))
+
 print("app_articles_model_spec: " .. checks .. " checks")

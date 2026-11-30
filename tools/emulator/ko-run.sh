@@ -11,7 +11,12 @@ SCENARIOS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scenarios"
 # Personal scenarios (checks on a real account) stay untracked in .local/ of the repository.
 LOCAL_SCENARIOS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.local/tools/emulator/scenarios"
 INBOX="$KO_HOME/dev-inbox"
-LOG="$(ls -t "$DEV_HOME"/logs/emu-*.log 2>/dev/null | head -1)"
+# The newest log of this profile's instance (another profile may have an emulator running too).
+LOG=""
+for candidate in $(ls -t "$DEV_HOME"/logs/emu-*.log 2>/dev/null | head -5); do
+    if head -c 2000000 "$candidate" | grep -aq "$KO_HOME/"; then LOG="$candidate"; break; fi
+done
+[[ -n "$LOG" ]] || LOG="$(ls -t "$DEV_HOME"/logs/emu-*.log 2>/dev/null | head -1)"
 scenario="${1:?scenario required}"
 timeout="${2:-60}"
 done_re="${3:-SCENARIO_DONE}"
