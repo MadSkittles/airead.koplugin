@@ -320,6 +320,46 @@ end
 ------------------------------------------------------------------------------
 -- 笔记 page
 
+-- Notes made in the WeRead app (read-only, official gateway): asked at most this often per
+-- book, kept per book in the account's database ("my_notes:<book id>") for offline use.
+local CLOUD_NOTES_EVERY = 60
+local cloud_notes_asked = {}
+-- A tap on a note in another chapter file: its chapter opens, then the passage is looked for.
+local pending_note_jump
+
+local function cloud_key(book_id) return "my_notes:" .. tostring(book_id) end
+
+local function clock(self)
+    return type(self.now) == "function" and self.now() or os.time()
+end
+
+-- What the 笔记 page needs of the two answers, so the kept copy stays small.
+local function slim_marks(response)
+    local out = { updated = {}, chapters = {} }
+    for _i, mark in ipairs(type(response) == "table" and type(response.updated) == "table" and response.updated or {}) do
+        out.updated[#out.updated + 1] = { chapterUid = mark.chapterUid, chapterIdx = mark.chapterIdx,
+            markText = mark.markText, range = mark.range, bookmarkId = mark.bookmarkId }
+    end
+    for _i, chapter in ipairs(type(response) == "table" and type(response.chapters) == "table" and response.chapters or {}) do
+        out.chapters[#out.chapters + 1] = { chapterUid = chapter.chapterUid, chapterIdx = chapter.chapterIdx,
+            title = chapter.title }
+    end
+    return out
+end
+
+local function slim_reviews(response)
+    local out = { reviews = {} }
+    for _i, entry in ipairs(type(response) == "table" and type(response.reviews) == "table" and response.reviews or {}) do
+        local review = type(entry) == "table" and (entry.review or entry) or {}
+        if review.abstract and review.chapterUid then
+            out.reviews[#out.reviews + 1] = { review = { reviewId = review.reviewId, content = review.content,
+                abstract = review.abstract, chapterUid = review.chapterUid, range = review.range,
+                isPrivate = review.isPrivate, chapterName = review.chapterName } }
+        end
+    end
+    return out
+end
+
 function M:weReadNoteRows(only_bookmarks)
     local book_id = self._chrome_book_id and tostring(self._chrome_book_id)
     local meta = {}
@@ -327,26 +367,119 @@ function M:weReadNoteRows(only_bookmarks)
         local ok, list = pcall(function() return self:weReadAnnotationStore():list(book_id, "thought_meta") end)
         if ok and type(list) == "table" then meta = list end
     end
-    return NotesModel.items(self.ui.annotation and self.ui.annotation.annotations, {
+    local rows = NotesModel.items(self.ui.annotation and self.ui.annotation.annotations, {
         only_bookmarks = only_bookmarks,
         privacy = function(id) return type(meta[id]) == "table" and meta[id].private or nil end,
     })
+    local kept = not only_bookmarks and book_id and self.library_db and self.library_db:getShelfExtra(cloud_key(book_id))
+    if type(kept) ~= "table" then return rows end
+    local book = self.chromeBook and self:chromeBook() or nil
+    local chapters = book and self.ensureChaptersLoaded and self:ensureChaptersLoaded(book) or nil
+    chapters = type(chapters) == "table" and chapters or {}
+    local cloud = NotesModel.cloud_rows(kept.marks, kept.reviews, chapters)
+    if #cloud == 0 then return rows end
+    local titles = {}
+    for _i, chapter in ipairs(chapters) do titles[#titles + 1] = chapter.title end
+    return NotesModel.merge(rows, cloud, titles)
+end
+
+--- Fetch the open book's notes made in the WeRead app (at most once a minute), then on_done()
+-- once they are kept. Quiet offline and without the API key; the kept ones stay listed.
+function M:weReadNotesRefresh(on_done)
+    local book_id = self._chrome_book_id and tostring(self._chrome_book_id)
+    if not book_id or not self.library_db or not self.settings:is_api_configured() then return false end
+    local now = clock(self)
+    if (cloud_notes_asked[book_id] or -math.huge) + CLOUD_NOTES_EVERY > now then return false end
+    cloud_notes_asked[book_id] = now
+    return self:runOnlineTask(_("Notes"), function()
+        local ok_marks, marks = pcall(self.client.gateway, self.client, "/book/bookmarklist", { bookId = book_id })
+        local ok_reviews, reviews = pcall(self.client.gateway, self.client, "/review/list/mine",
+            { bookid = book_id, count = 100 })
+        if not ok_marks then logger.warn("my underlines unavailable:", PluginUtil.log_error(marks)) end
+        if not ok_reviews then logger.warn("my thoughts unavailable:", PluginUtil.log_error(reviews)) end
+        if not (ok_marks or ok_reviews) then return end
+        local kept = self.library_db:getShelfExtra(cloud_key(book_id))
+        kept = type(kept) == "table" and kept or {}
+        self.library_db:cacheShelfExtra(cloud_key(book_id), {
+            fetched_at = now,
+            marks = ok_marks and slim_marks(marks) or kept.marks,
+            reviews = ok_reviews and slim_reviews(reviews) or kept.reviews,
+        })
+        if on_done then on_done() end
+    end, nil, { silent_offline = true }) ~= false
+end
+
+-- Go to a passage found by airead.lib.reader_anchor; the reader moved there on purpose (the
+-- progress sync then keeps it there).
+local function go_to_found(self, found, keep_way_back)
+    logger.info("note passage found:", "how=", tostring(found.how))
+    if keep_way_back and self.ui.link then self.ui.link:addCurrentLocationToStack() end
+    if found.xpointer then
+        self.ui:handleEvent(Event:new("GotoXPointer", found.xpointer, found.xpointer))
+    elseif found.percent then
+        self.ui:handleEvent(Event:new("GotoPercent", found.percent))
+    end
+    if self.progress_sync then self.progress_sync.moved_at = os.time() end
+end
+
+local function find_note(self, target)
+    local _position, _reason, context = self.progress_sync:capture_local()
+    local search = {}
+    for key, value in pairs(target) do search[key] = value end
+    search.document_chapters = context and context.document_chapters
+    return require("airead.lib.reader_anchor").find(self.ui.document, search)
+end
+
+--- A note made in the WeRead app: its passage in its chapter; a chapter kept in another file is
+-- opened first and the passage looked for once it is open.
+function M:jumpToCloudNote(row)
+    local target = { chapter_uid = tostring(row.chapter_uid), text = row.anchor, within = 0 }
+    local found, why = find_note(self, target)
+    if found then
+        go_to_found(self, found, true)
+        return true
+    end
+    if why ~= "chapter_not_in_document" then return false end
+    local book = self.chromeBook and self:chromeBook() or nil
+    for _i, chapter in ipairs(book and self:ensureChaptersLoaded(book) or {}) do
+        if tostring(chapter.chapterUid or chapter.chapterId) == target.chapter_uid then
+            pending_note_jump = { book_id = tostring(self._chrome_book_id), target = target, created_at = os.time() }
+            self:openChapter(book, chapter)
+            return true
+        end
+    end
+    return false
+end
+
+--- After a chapter opened for a note: find the passage there, before the progress sync's own
+-- check on opening (which then sees that the reader moved).
+function M:onCloudNoteReaderReady()
+    local pending = pending_note_jump
+    pending_note_jump = nil
+    if not pending or os.time() - pending.created_at > 120 then return end
+    UIManager:scheduleIn(0.2, function()
+        local book_id = self.detectWeReadBook and self:detectWeReadBook() or self._chrome_book_id
+        if tostring(book_id or "") ~= pending.book_id or not self.ui.document then return end
+        local found = find_note(self, pending.target)
+        if found then go_to_found(self, found, false) end
+    end)
 end
 
 function M:weReadNotesHeader()
     local book = self.chromeBook and self:chromeBook() or nil
     local state = self.chromeState and self:chromeState() or {}
-    local annotations = self.ui.annotation and self.ui.annotation.annotations or {}
     local title = book and book.title or (self.ui.doc_props and self.ui.doc_props.display_title) or ""
     return {
         title = title,
-        stats = NotesModel.stats(state.percent_text or "0%", #annotations, state.reading_minutes, _),
+        -- This device's notes and those made in the WeRead app.
+        stats = NotesModel.stats(state.percent_text or "0%", #self:weReadNoteRows(false), state.reading_minutes, _),
     }
 end
 
 --- Jump to a note; KOReader's location history lets 「‹ 返回原进度」 bring the reader back.
 function M:jumpToWeReadNote(shell, row)
     if shell then shell:close() end
+    if row and row.cloud then return self:jumpToCloudNote(row) end
     if not row or not row.position then return end
     if self.ui.link then self.ui.link:addCurrentLocationToStack() end
     if self.ui.rolling then

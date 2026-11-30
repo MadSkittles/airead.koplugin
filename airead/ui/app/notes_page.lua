@@ -28,7 +28,15 @@ end
 
 function NotesPage:pageCount() return self.page_count end
 function NotesPage:setPage(page) self.page = page end
-function NotesPage:onShow(shell) self.shell = shell end
+function NotesPage:onShow(shell)
+    self.shell = shell
+    -- Notes made in the WeRead app arrive in the background; the page shows them when they do.
+    if self.host.weReadNotesRefresh then
+        self.host:weReadNotesRefresh(function()
+            if self.shell and self.shell:currentView() == self then self.shell:refresh("ui") end
+        end)
+    end
+end
 
 local function note_row(width, row, callback)
     local group = VerticalGroup:new{

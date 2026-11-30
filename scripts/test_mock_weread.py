@@ -188,6 +188,21 @@ class MockTests(unittest.TestCase):
         status, config = self.proxy("https://i.weread.qq.com/config?synckey=0")
         self.assertEqual((status, config["accountsets"]["mpBookGranted"]), (200, True))
 
+    def test_my_notes(self):
+        # The reader's own notes made in the WeRead app (gateway, shapes as on the service:
+        # scripts/verify_my_notes.py): underlines of one book, and thoughts on passages.
+        _, marks = self.gateway("/book/bookmarklist", bookId=BOOK_ID)
+        self.assertTrue(marks["updated"] and all(m["range"].count("-") == 1 for m in marks["updated"]))
+        self.assertEqual({c["chapterUid"] for c in marks["chapters"]}, {m["chapterUid"] for m in marks["updated"]})
+        mark = marks["updated"][0]
+        text = chapter_html(mark["chapterUid"])
+        start, end = (int(x) for x in mark["range"].split("-"))
+        self.assertEqual(text.encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le"), mark["markText"])
+        _, mine = self.gateway("/review/list/mine", bookid=BOOK_ID, count=100)
+        review = mine["reviews"][0]["review"]
+        self.assertTrue(review["abstract"] and review["content"] and review["chapterUid"])
+        self.assertEqual(self.gateway("/book/bookmarklist", bookId="900002")[1]["updated"], [])
+
     def test_remove_from_shelf(self):
         # 移出书架 over the e-ink protocol: POST /shelf/delete {bookIds}; the shelf no longer lists
         # the book; /__eink reset puts it back.

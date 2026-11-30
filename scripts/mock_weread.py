@@ -307,6 +307,36 @@ def paragraph_mark(uid, paragraph, **extra):
     return dict(range=f"{start}-{start + len(text)}", markText=text, **extra)
 
 
+def my_passage(uid, paragraph):
+    """A passage of a chapter as WeRead locates it: UTF-16 offsets into the chapter source."""
+    source, text = chapter_html(uid), f"这是第{uid}章的第{paragraph}段"
+    start = utf16_len(source[:source.index(text)])
+    return text, f"{start}-{start + utf16_len(text)}"
+
+
+def my_marks(book_id):
+    """Gateway /book/bookmarklist: the reader's own underlines made in the WeRead app."""
+    updated = []
+    for uid, paragraph in ((2, 4), (4, 6)) if book_id == BOOK_ID else ():
+        text, span = my_passage(uid, paragraph)
+        updated.append(dict(bookId=book_id, chapterUid=uid, chapterIdx=uid, markText=text, range=span,
+                            bookmarkId=f"{book_id}_{uid}_{span}", type=1, createTime=1700000000 + uid))
+    chapters = [dict(chapterUid=m["chapterUid"], chapterIdx=m["chapterIdx"], title=CHAPTERS[m["chapterUid"] - 1]["title"])
+                for m in updated]
+    return dict(synckey=1, updated=updated, removed=[], chapters=chapters, book=dict(bookId=book_id))
+
+
+def my_reviews(book_id):
+    """Gateway /review/list/mine: the reader's own thoughts on passages made in the WeRead app."""
+    if book_id != BOOK_ID:
+        return dict(reviews=[], totalCount=0, hasMore=0, synckey=0)
+    text, span = my_passage(3, 8)
+    review = dict(reviewId=f"{book_id}_mine_1", content="合成的想法：沿途的灯光很好看。", abstract=text,
+                  chapterUid=3, chapterIdx=3, range=span, createTime=1700000300, isPrivate=1,
+                  chapterName=CHAPTERS[2]["title"])
+    return dict(reviews=[dict(review=review)], totalCount=1, hasMore=0, synckey=1)
+
+
 def annotations(book_id, uid):
     """Underline heat map. The regression book keeps one mark per chapter (smoke contract);
     other books get six marks per chapter for the friend-thought pages."""
@@ -573,6 +603,10 @@ class MockServer(ThreadingHTTPServer):
                     raise ValueError("missing or unknown bookId")
             if api == "/book/bestbookmarks":
                 return 200, best_bookmarks()
+            if api == "/book/bookmarklist":
+                return 200, my_marks(book_id)
+            if api == "/review/list/mine":
+                return 200, my_reviews(str(data.get("bookid") or ""))
             if api == "/shelf/sync":
                 with self.lock:
                     shelf = [b for b in BOOKS if b["bookId"] not in self.shelf_removed]

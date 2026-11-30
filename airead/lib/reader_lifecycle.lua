@@ -132,6 +132,8 @@ function M:onReaderReady()
             end)
         end
         if self.setupWeReadReaderChrome then self:setupWeReadReaderChrome(weread_book_id) end
+        -- A chapter opened for a note made in the WeRead app: go to its passage.
+        if self.onCloudNoteReaderReady then self:onCloudNoteReaderReady() end
         if not self._orig_onEndOfBook and self.ui.status and type(self.ui.status.onEndOfBook) == "function" then
             self._orig_onEndOfBook = self.ui.status.onEndOfBook
             self.ui.status.onEndOfBook = function(status_self)
