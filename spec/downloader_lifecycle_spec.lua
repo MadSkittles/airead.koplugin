@@ -57,6 +57,9 @@ package.preload["airead.lib.content"] = function()
         fetch_single_chapter_source = function()
             error("injected transient timeout")
         end,
+        chapter_needs_image_fetch = function(_chapter, xhtml)
+            return tostring(xhtml):find("<img", 1, true) ~= nil
+        end,
     }
 end
 package.preload["airead.ui.download_dialog"] = function()
@@ -308,7 +311,10 @@ for _, stage in ipairs({ "source", "images", "cover" }) do
             completion_calls = completion_calls + 1
         end,
     }
-    if stage == "images" then dl.current = { chapter = chapters[1], xhtml = "body" } end
+    -- Only a chapter with images to fetch finishes in a subprocess (text-only ones inline).
+    if stage == "images" then
+        dl.current = { chapter = chapters[1], xhtml = '<p><img src="https://example.com/a.jpg"/></p>' }
+    end
     if stage == "cover" then dl.selected = chapters end
     downloader._active_job = dl
     downloader:_beginStandby()
@@ -331,7 +337,8 @@ downloader._active_job = transferred
 downloader:_beginStandby()
 downloader:_ensureProgressDialog(transferred)
 trapper:wrap(function() downloader:_step(transferred) end)
-resumed({ xhtml = "<p>source</p>", state = { css = "body{}" },
+-- A chapter with an image: finishing it (the images) runs in a subprocess as well.
+resumed({ xhtml = '<p><img src="https://example.com/a.jpg"/>source</p>', state = { css = "body{}" },
     book = { book_id = "book", psvts = "fresh" } })
 expect(child_pending and transferred.state.css == "body{}"
     and transferred.book.psvts == "fresh" and transferred.book.token == nil,

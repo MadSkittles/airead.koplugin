@@ -21,12 +21,21 @@ local Content = require("airead.lib.content")
 local DownloadDialog = require("airead.ui.download_dialog")
 local Footnotes = require("airead.lib.footnotes")
 local I18n = require("airead.lib.i18n")
+local RateLimit = require("airead.lib.rate_limit")
 local StandbyGuard = require("airead.lib.standby_guard")
 local WeRead = require("airead.lib.protocol")
 local WorkerSettings = require("airead.lib.worker_settings")
 
 local function _(text)
     return I18n.tr(text)
+end
+
+-- What the reader is told when a download stops before its end.
+local function cancel_notice(dl)
+    if dl.cancel_reason == "rate_limited" then
+        return _("WeRead asked to slow down. The download stopped and continues from here next time."), 4
+    end
+    return _("Download cancelled"), 2
 end
 
 local function log_error(err)
@@ -66,6 +75,9 @@ end
 local Downloader = {}
 Downloader.__index = Downloader
 local RESUME_SKIP_BATCH_SIZE = 25
+-- Footnote pass: chapters per step, and how long one step may run.
+local FOOTNOTE_BATCH_SIZE = 25
+local FOOTNOTE_STEP_SECONDS = 0.25
 
 -- o = {
 --   client, settings,                       -- injected dependencies
@@ -739,6 +751,7 @@ function Downloader:_perf(dl, stage, started, ...)
 end
 
 function Downloader:_failChapter(dl, err)
+    if RateLimit.is_error(err) then return self:_stopForRateLimit(dl) end
     local chapter = dl.chapters[dl.index]
     local uid = tostring(chapter and chapter.chapterUid or dl.index)
     table.insert(dl.failed, uid)
@@ -779,7 +792,19 @@ function Downloader:_skipCompletedChapterBatch(dl)
     return true
 end
 
+--- WeRead said to slow down (airead.lib.rate_limit): every further request would be refused, so
+--- the download stops here as a cancel does; a full download keeps what it has and continues
+--- from there next time.
+function Downloader:_stopForRateLimit(dl)
+    logger.warn("download stopped: WeRead rate limit",
+        "index=", tostring(dl.index) .. "/" .. tostring(dl.total))
+    dl.cancelled = true
+    dl.cancel_reason = "rate_limited"
+    self:_step(dl)
+end
+
 function Downloader:_retryChapterSource(dl, err)
+    if RateLimit.is_error(err) then return self:_stopForRateLimit(dl) end
     local chapter = dl.chapters[dl.index]
     local uid = tostring(chapter and chapter.chapterUid or dl.index)
     dl.chapter_source_retries = dl.chapter_source_retries or {}
@@ -822,7 +847,7 @@ function Downloader:_footnoteStep(dl)
             self:_finishJob(dl)
         end
         if not dl.prefetch then
-            self.show_transient(_("Download cancelled"), 2)
+            self.show_transient(cancel_notice(dl))
         end
         return
     end
@@ -851,11 +876,27 @@ function Downloader:_footnoteStep(dl)
         return
     end
 
-    local chapter = (job.chapters or dl.selected)[job.index]
-    local uid = tostring(chapter.chapterUid or job.index)
+    -- Several chapters per step, ending early after FOOTNOTE_STEP_SECONDS so the screen and a
+    -- cancel stay responsive (a 0.1 s step and a repaint per chapter took 91 s for 777
+    -- chapters, for 1.3 s of work).
+    local batch_started = time.now()
+    local done = 0
+    while job.index <= #dl.selected and done < FOOTNOTE_BATCH_SIZE do
+        self:_footnoteChapter(dl, job)
+        job.index = job.index + 1
+        done = done + 1
+        if time.to_s and time.to_s(time.now() - batch_started) >= FOOTNOTE_STEP_SECONDS then break end
+    end
     self:_setStage(dl,
         T(_("Processing footnotes · chapter %1/%2"),
-            tostring(job.index), tostring(#dl.selected)), dl.total)
+            tostring(job.index - 1), tostring(#dl.selected)), dl.total)
+    self:_scheduleGuarded(dl, function() self:_footnoteStep(dl) end)
+end
+
+--- The footnotes of one chapter (job.index) of a downloaded book.
+function Downloader:_footnoteChapter(dl, job)
+    local chapter = (job.chapters or dl.selected)[job.index]
+    local uid = tostring(chapter.chapterUid or job.index)
     local original = dl.bodies[uid]
     if dl.resumable then
         original = Content.load_full_download_chapter(
@@ -899,8 +940,6 @@ function Downloader:_footnoteStep(dl)
     end
     self:_perf(dl, "footnotes", started, "chapter_uid=", uid,
         "ok=", tostring(ok), "fallback=", tostring(not ok))
-    job.index = job.index + 1
-    self:_scheduleGuarded(dl, function() self:_footnoteStep(dl) end)
 end
 
 function Downloader:_startFootnotes(dl)
@@ -968,7 +1007,10 @@ function Downloader:_finishChapter(dl)
                 self.client, self.settings, dl.book, chapter, dl.current.xhtml, dl.state)
             return { xhtml = xhtml, assets = assets, state = dl.state }
         end
-        if cache.download_book_images then return self:_runInterruptible(dl, finalize) end
+        -- Only a chapter with images to fetch needs the subprocess (a fork per chapter).
+        if cache.download_book_images and Content.chapter_needs_image_fetch(chapter, dl.current.xhtml) then
+            return self:_runInterruptible(dl, finalize)
+        end
         return finalize()
     end)
     if dl.cancelled then self:_step(dl); return end
@@ -1022,7 +1064,7 @@ function Downloader:_step(dl)
             self:_finishJob(dl)
         end
         if not dl.prefetch then
-            self.show_transient(_("Download cancelled"), 2)
+            self.show_transient(cancel_notice(dl))
         end
         return
     end

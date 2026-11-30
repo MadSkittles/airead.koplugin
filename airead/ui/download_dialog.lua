@@ -101,16 +101,24 @@ function DownloadDialog:init()
     }
 end
 
+-- At most one repaint every refresh_time_seconds (the first change and the end always show):
+-- each stage of each chapter changes the title, and a forced e-ink refresh per change cost more
+-- than the downloads on an e-reader. The next repaint shows whatever is latest.
+function DownloadDialog:_repaint(force)
+    local now = time.now()
+    local first = self.last_redraw_time_ms == 0
+    if not (force or first or now - self.last_redraw_time_ms >= self.refresh_time_seconds * 1000 * 1000) then
+        return
+    end
+    self.last_redraw_time_ms = now
+    UIManager:setDirty(self, function() return "fast", self.dimen end)
+    UIManager:forceRePaint()
+end
+
 function DownloadDialog:reportProgress(progress)
     if not self.progress_bar then return end
     self.progress_bar:setPercentage(progress / self.progress_max)
-    local now = time.now()
-    local elapsed = now - self.last_redraw_time_ms
-    if self.progress_bar.percentage >= 1 or elapsed >= self.refresh_time_seconds * 1000 * 1000 then
-        self.last_redraw_time_ms = now
-        UIManager:setDirty(self, function() return "fast", self.dimen end)
-        UIManager:forceRePaint()
-    end
+    self:_repaint(self.progress_bar.percentage >= 1)
 end
 
 function DownloadDialog:setTitle(title)
@@ -119,8 +127,7 @@ function DownloadDialog:setTitle(title)
     self.title = title
     if self.title_widget and self.title_widget.setText then
         self.title_widget:setText(self.title)
-        UIManager:setDirty(self, function() return "fast", self.dimen end)
-        UIManager:forceRePaint()
+        self:_repaint(false)
     end
 end
 

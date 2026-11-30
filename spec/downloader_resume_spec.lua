@@ -263,4 +263,21 @@ expect(batch_dl.index == 26,
 expect(#scheduled == 1,
     "resume batch should schedule one continuation instead of one per chapter")
 
+-- WeRead said to slow down: the download stops at once, as a cancel does (a full download keeps
+-- what it has and continues from there next time); the rest are not tried, nor counted failed.
+scheduled = {}
+local notices, preserved = {}, {}
+downloader.show_transient = function(text) notices[#notices + 1] = text end
+local original_preserve = downloader._preserveWorkspace
+downloader._preserveWorkspace = function(_self, dl, reason) preserved[#preserved + 1] = { dl = dl, reason = reason } end
+local limited = { index = 3, total = 10, chapters = { {}, {}, { chapterUid = 3 } }, failed = {},
+    resumable = true, completed = {} }
+downloader:_retryChapterSource(limited, "WeRead asked to slow down (rate limited): https://weread.qq.com/web/book/chapter/e_0")
+expect(limited.cancelled and limited.cancel_reason == "rate_limited", "stopped for the rate limit")
+expect(#limited.failed == 0 and #scheduled == 0, "no retries, nothing marked failed")
+expect(#preserved == 1 and preserved[1].reason == "rate_limited", "the downloaded chapters are kept")
+expect(notices[1] == "WeRead asked to slow down. The download stopped and continues from here next time.",
+    tostring(notices[1]))
+downloader._preserveWorkspace = original_preserve
+
 print(("downloader_resume_spec: %d checks"):format(checks))

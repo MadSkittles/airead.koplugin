@@ -130,11 +130,14 @@ local dl = {
 }
 
 downloader:_startFootnotes(dl)
-expect(#scheduled == 1, "footnote phase did not schedule its first chapter")
+expect(#scheduled == 1, "footnote phase did not schedule its first step")
 scheduled[1]()
-expect(#scheduled == 2, "first chapter did not yield before continuing")
+-- Several chapters per step (one 0.1 s step and a repaint per chapter took 91 s for 777
+-- chapters, for 1.3 s of work), still yielding between steps.
+expect(dl.footnote_job and dl.footnote_job.index == 3, "both chapters in one step")
+expect(#scheduled == 2, "the step yielded before continuing")
 scheduled[2]()
-expect(#scheduled == 3, "second chapter did not yield before completion")
+expect(#scheduled == 3, "the last step yielded before completion")
 scheduled[3]()
 
 expect(dl.footnotes_done == true, "footnote phase did not complete")

@@ -1807,6 +1807,14 @@ function Content.fetch_single_chapter_source(client, settings, book, chapter, st
     return xhtml
 end
 
+--- Whether finishing a chapter fetches anything: its image archive (chapter.tar) or images in
+--- its text. Without either the downloader finishes it inline, without a subprocess.
+function Content.chapter_needs_image_fetch(chapter, xhtml)
+    if type(chapter) == "table" and type(chapter.tar) == "string" and chapter.tar ~= "" then return true end
+    local text = type(xhtml) == "string" and xhtml or ""
+    return text:find("<img", 1, true) ~= nil or text:find("<image", 1, true) ~= nil
+end
+
 function Content.finalize_single_chapter_content(client, settings, book, chapter, xhtml, state)
     state = state or {}
     local chapter_assets = {}

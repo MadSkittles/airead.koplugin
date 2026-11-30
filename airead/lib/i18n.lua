@@ -461,6 +461,8 @@ local zh = {
     ["Downloading images: %1"] = "正在下载图片：%1",
     ["Please select a target book"] = "请先选择目标书籍",
     ["Download cancelled"] = "下载已取消",
+    ["WeRead asked to slow down. The download stopped and continues from here next time."] =
+        "微信读书要求放慢请求，下载已暂停，下次会从这里继续。",
     ["Cancel download"] = "取消下载",
     ["WeRead could not refresh the public-account credential. Please scan the QR code again."] = "无法自动刷新公众号凭证，请重新扫码登录。",
     ["Cache management"] = "缓存管理",
