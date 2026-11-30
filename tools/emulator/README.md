@@ -51,6 +51,10 @@ bash tools/emulator/ko-run.sh guard-selftest     # 运行 scenarios/guard-selfte
 
 ## 真实账号安全
 
-开发配置若保存了真实登录，必须同时放置 `$KO_HOME/airead-safety.lua`（见 `airead/lib/safety_guard.lua`
-顶部注释）：只读白名单、默认拒绝、受保护书籍按书名/ID 拦截、配置损坏则全部拦截。
-`scenarios/guard-selftest.lua` 用于在运行环境中自检。写操作只对 `scripts/mock_weread.py` 测试。
+安全配置（见 `airead/lib/safety_guard.lua` 顶部注释）放在 `$KOREADER_DEV_HOME/safety/airead-safety.lua`，不放在配置目录里：
+
+- 自动测试（`run-emu.sh` 不带 `-m`）加载它：受保护的书按书名/ID 拦截，`readonly = true` 时还只允许只读接口，配置损坏则全部拦截。
+- 人工测试（`run-emu.sh -m`）不加载，和普通安装一样；`ko-run.sh` 会拒绝在这种会话里跑场景（`restart` 除外）。
+- 配置目录里如果还有 `airead-safety.lua` / `weread-safety.lua`，`run-emu.sh` 会提示先移走。
+
+`scenarios/guard-selftest.lua` 用于在运行环境中自检。

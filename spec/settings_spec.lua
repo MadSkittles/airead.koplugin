@@ -92,6 +92,11 @@ expect(settings.data_dir == "/data/airead", "data directory was wrong")
 expect(settings.cache_dir == "/data/airead/cache", "default cache directory was wrong")
 expect(settings:get("update").prefer_proxy == true,
     "update proxy should be preferred by default")
+-- Like the WeRead app: books open where another device left off and the position is sent back,
+-- which is also what lets reading time be reported (a report carries the position).
+expect(settings:get("sync").pull_on_open == true and settings:get("sync").upload_on_close == true,
+    "progress sync should be on by default")
+expect(settings:get("sync").ask_on_conflict == true, "a progress conflict should ask by default")
 expect(settings:get("shelf").paginated == true,
     "bookshelf pagination should be enabled by default")
 local thought_popup = settings:get("thought_popup")

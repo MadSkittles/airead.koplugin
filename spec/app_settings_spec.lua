@@ -69,12 +69,22 @@ expect(stored.reader_chrome.typeset_defaults.indent == false and not host:defaul
 host:setPrefetch(true)
 expect(stored.cache.auto_prefetch_next_chapter == true and host:prefetchOn(), "prefetch on")
 
+-- 打开时拉取进度 / 关闭时上传进度: the progress sync switches of the original menu.
+expect(host:progressPullOn() == false and host:progressUploadOn() == false, "no sync values stored yet")
+host:setProgressPull(true)
+host:setProgressUpload(true)
+expect(stored.sync.pull_on_open == true and stored.sync.upload_on_close == true
+    and host:progressPullOn() and host:progressUploadOn(), "progress sync on")
+host:setProgressPull(false)
+expect(stored.sync.pull_on_open == false and stored.sync.upload_on_close == true, "pull off, upload kept")
+
 -- Rows of the reading settings page.
 local rows = host:readingSettingsRows()
 local titles = {}
 for _i, row in ipairs(rows) do titles[#titles + 1] = row.title end
 expect(table.concat(titles, ",") == "Cover as screensaver,Reading status bar,Corner long-press,Default highlight style,"
-    .. "Left tap turns to the next page,Body first-line indent,Two columns in landscape,Preload the next chapter",
+    .. "Left tap turns to the next page,Body first-line indent,Two columns in landscape,Preload the next chapter,"
+    .. "Pull progress on open,Upload progress on close",
     table.concat(titles, ","))
 expect(host:dualColumnOn(), "two columns on by default")
 host:setDualColumn(false)

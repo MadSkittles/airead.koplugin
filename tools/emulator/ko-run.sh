@@ -19,6 +19,11 @@ done_re="${3:-SCENARIO_DONE}"
 [[ -f "$scenario" ]] || scenario="$LOCAL_SCENARIOS/${scenario%.lua}.lua"
 [[ -f "$scenario" ]] || { echo "no such scenario: $1" >&2; exit 2; }
 pgrep -f "^./luajit ./reader.lua" >/dev/null || { echo "emulator is not running" >&2; exit 2; }
+# A person is testing without the safety guard (run-emu.sh -m): only a restart may be sent.
+if [[ -f "$KO_HOME/.manual-session" && "$(basename "$scenario")" != "restart.lua" ]]; then
+    echo "refusing: $KO_HOME is a manual session without the safety guard (relaunch run-emu.sh without -m)" >&2
+    exit 2
+fi
 [[ -n "$LOG" ]] || { echo "no emulator log found" >&2; exit 2; }
 mkdir -p "$INBOX"
 

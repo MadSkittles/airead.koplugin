@@ -91,6 +91,27 @@ function M:prefetchOn()
     return type(cache) == "table" and cache.auto_prefetch_next_chapter == true
 end
 
+local function sync_settings(self)
+    local sync = self.settings:get("sync", {})
+    return type(sync) == "table" and sync or {}
+end
+
+local function set_sync(self, key, on)
+    local sync = sync_settings(self)
+    sync[key] = on and true or false
+    self.settings:set("sync", sync)
+    self.settings:flush()
+end
+
+--- 打开时拉取进度: open books where another device left off. Reading-time reports carry the
+--- position, so they only go out once this check has run.
+function M:progressPullOn() return sync_settings(self).pull_on_open == true end
+function M:setProgressPull(on) set_sync(self, "pull_on_open", on) end
+
+--- 关闭时上传进度: send the position to WeRead when the book closes.
+function M:progressUploadOn() return sync_settings(self).upload_on_close == true end
+function M:setProgressUpload(on) set_sync(self, "upload_on_close", on) end
+
 --- 相邻章节预加载 (the open-source switch; turning it off stops running prefetch).
 function M:setPrefetch(on)
     local cache = self.settings:get("cache", {})
@@ -243,6 +264,13 @@ function M:readingSettingsRows(shell)
                     end,
                 })
             end },
+        { title = _("Pull progress on open"),
+            subtitle = _("Open books where you left off on other devices; reading time is reported after this check"),
+            get = function() return self:progressPullOn() end,
+            set = function(value) self:setProgressPull(value) end },
+        { title = _("Upload progress on close"), subtitle = _("Send where you stopped to WeRead when the book closes"),
+            get = function() return self:progressUploadOn() end,
+            set = function(value) self:setProgressUpload(value) end },
     }
 end
 

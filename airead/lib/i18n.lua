@@ -214,6 +214,9 @@ local zh = {
     ["Progress management"] = "进度管理",
     ["Pull progress on open"] = "打开时拉取进度",
     ["Upload progress on close"] = "关闭时上传进度",
+    ["Open books where you left off on other devices; reading time is reported after this check"] =
+        "打开书时跳到其他设备读到的位置；确认进度后才会上报阅读时长",
+    ["Send where you stopped to WeRead when the book closes"] = "合上书时把读到的位置同步到微信读书",
     ["Reading progress sync"] = "阅读进度同步",
     ["Use WeRead progress"] = "使用微信读书进度",
     ["Keep KOReader progress"] = "保留 KOReader 进度",

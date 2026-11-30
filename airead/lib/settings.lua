@@ -23,9 +23,11 @@ local defaults = {
     },
     books = {},
     downloads = {},
+    -- On like the WeRead app: reading-time reports carry the position, so they wait until the
+    -- cloud progress has been checked on open.
     sync = {
-        pull_on_open = false,
-        upload_on_close = false,
+        pull_on_open = true,
+        upload_on_close = true,
         ask_on_conflict = true,
         upload_interval_minutes = 0,
     },
