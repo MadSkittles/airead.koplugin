@@ -146,17 +146,24 @@ end
 
 -- Mock the koreader Cache API used by pages.lua (get/insert/clear +
 -- eviction callbacks).
+local created_caches = {}
 package.preload["cache"] = function()
     return {
         new = function(_self, opts)
             local store = {}
+            -- As KOReader's Cache: a byte budget sets the slots from the average item size.
+            local slots = opts.slots or (opts.size and opts.avg_itemsize
+                and math.ceil(opts.size / opts.avg_itemsize)) or 4
+            local record = { opts = opts, items = {} }
+            created_caches[#created_caches + 1] = record
             local cache = {
                 get = function(_c, key) return store[key] end,
                 insert = function(_c, key, item)
                     store[key] = item
+                    record.items[#record.items + 1] = item
                     local n = 0
                     for _k in pairs(store) do n = n + 1 end
-                    if n > (opts.slots or 4) then
+                    if n > slots then
                         local k = next(store)
                         if k then
                             if store[k].onFree then store[k]:onFree() end
@@ -294,6 +301,27 @@ test("renderPage produces a page bitmap for each page", function()
     eq(rules_painted, 1, "the separator is drawn once across all pages")
     ok(bold_draws > 0, "author glyphs are rendered bold")
     ok(regular_draws > 0, "body and likes use regular glyphs")
+end)
+
+test("bitmap caches are bounded by memory, not only by count", function()
+    created_caches = {}
+    local renderer = new_renderer()
+    renderer:ensureLayout()
+    local page_starts = renderer:computePages(300)
+    for page_idx = 1, #page_starts do renderer:renderPage(page_idx, page_starts) end
+    local bitmap_caches = 0
+    for _i, record in ipairs(created_caches) do
+        local cached = record.items
+        if #cached > 0 and cached[1].bb then
+            bitmap_caches = bitmap_caches + 1
+            ok(type(record.opts.size) == "number" and record.opts.size <= 4 * 1024 * 1024,
+                "a byte budget of at most 4 MiB")
+            for _j, item in ipairs(cached) do
+                ok(type(item.size) == "number" and item.size > 0, "each bitmap says its size")
+            end
+        end
+    end
+    eq(bitmap_caches, 2, "page and text-piece bitmaps")
 end)
 
 test("long usernames wrap without overlapping right-aligned likes", function()

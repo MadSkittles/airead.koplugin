@@ -28,9 +28,26 @@ local Paginator = require("airead.ui.thought_popup.paginator")
 local Screen = Device.screen
 local logger = require("airead.lib.logger")
 
-local PAGE_BB_CACHE_MAX = 8
-local PIECE_CACHE_MAX = 200
+-- Bitmap caches are bounded by memory: a page bitmap is up to a screen (about 1 MB on a
+-- 1072x1448 Kindle, four times that in colour), so 8 pages and 200 pieces by count could
+-- reach 15-20 MB. Pages get three screens' worth (KOReader's Cache takes an item only below
+-- half its budget, so one page always fits), pieces 3 MB.
+local PAGE_SCREENS = 3
+local PIECE_CACHE_BYTES = 3 * 1024 * 1024
+local PIECE_AVG_BYTES = 16 * 1024
 local LAYOUT_CACHE_MAX = 6
+
+local function screen_bytes()
+    local bb = Screen.bb
+    local bpp = bb and bb.getBpp and tonumber(bb:getBpp()) or 8
+    return Screen:getWidth() * Screen:getHeight() * math.max(1, math.ceil(bpp / 8))
+end
+
+-- Bytes held by a bitmap (stride covers the colour depth).
+local function bb_bytes(bb)
+    local stride = tonumber(bb.stride) or bb:getWidth()
+    return math.max(1, stride * bb:getHeight())
+end
 
 local PieceItem = CacheItem:extend{}
 function PieceItem:onFree()
@@ -48,11 +65,12 @@ function LayoutItem:onFree()
 end
 
 local function newPieceCache()
-    return Cache:new{ slots = PIECE_CACHE_MAX, enable_eviction_cb = true }
+    return Cache:new{ size = PIECE_CACHE_BYTES, avg_itemsize = PIECE_AVG_BYTES, enable_eviction_cb = true }
 end
 
 local function newPageCache()
-    return Cache:new{ slots = PAGE_BB_CACHE_MAX, enable_eviction_cb = true }
+    local page = screen_bytes()
+    return Cache:new{ size = PAGE_SCREENS * page, avg_itemsize = page, enable_eviction_cb = true }
 end
 
 local function newLayoutCache()
@@ -290,7 +308,7 @@ function PageRenderer:_getPieceTextBB(piece)
     if cached then return cached.bb end
     local bb = Paginator.renderTextPiece(piece)
     if not bb then return nil end
-    self._piece_cache:insert(piece, PieceItem:new{ bb = bb })
+    self._piece_cache:insert(piece, PieceItem:new{ bb = bb, size = bb_bytes(bb) })
     return bb
 end
 
@@ -365,7 +383,7 @@ function PageRenderer:renderPage(page_idx, page_starts)
         end
     end
 
-    self._page_bbs:insert(page_idx, PageItem:new{ bb = bb })
+    self._page_bbs:insert(page_idx, PageItem:new{ bb = bb, size = bb_bytes(bb) })
     return bb
 end
 
