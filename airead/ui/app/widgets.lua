@@ -507,6 +507,8 @@ function W.toast(text, timeout)
     local y = Screen:getHeight() - px(Theme.ref(182)) - size.h
     local region = Geom:new{ x = x, y = y, w = size.w, h = size.h }
     box.covers_fullscreen = false
+    -- A KOReader toast never takes input: a tap while it shows still reaches the page below.
+    box.toast = true
     UIManager:show(box, "fast", region, x, y)
     UIManager:scheduleIn(timeout or 1.6, function() UIManager:close(box, "fast", region) end)
     return box
