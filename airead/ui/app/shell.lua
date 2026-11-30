@@ -154,6 +154,7 @@ function AppShell:rebuild()
     local content_h = height - status:getSize().h - bottom_h
     local content = view and view:render(width, content_h) or W.vspace(0)
     local bottom = hide_bottom and W.vspace(0) or self:bottomBar(width, view)
+    local previous = self[1]
     self[1] = FrameContainer:new{
         background = Theme.white,
         bordersize = 0,
@@ -168,6 +169,9 @@ function AppShell:rebuild()
             bottom,
         },
     }
+    -- The replaced page goes at once: its cover bitmaps are native memory, which LuaJIT's GC
+    -- does not count when it decides to run (re-renders piled up 12 MB on a 1072x1448 screen).
+    if previous and previous.free then previous:free() end
 end
 
 --- Re-render after data or state changes. `mode` is a UIManager refresh type.
@@ -270,6 +274,8 @@ function AppShell:close()
     if self.minute_tick then UIManager:unschedule(self.minute_tick) end
     self.minute_tick = nil
     UIManager:close(self, "flashui")
+    -- KOReader's close does not free widgets; the shown page's covers go now too.
+    if self[1] and self[1].free then self[1]:free() end
     if self.on_close then self.on_close() end
 end
 
