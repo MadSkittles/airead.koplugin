@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢你帮助改进 AIRead。请尽量完整填写下面的信息，缺少日志、版本号或复现材料的问题可能会被标记为 `needs-info`。
+        感谢你帮助改进 aiRead。请尽量完整填写下面的信息，缺少日志、版本号或复现材料的问题可能会被标记为 `needs-info`。
 
         提交前请删除敏感信息，包括 API key、cookie、`x-wrpa-*` 请求头、完整 cURL、账号信息和私人书籍内容。
 

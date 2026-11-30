@@ -104,7 +104,7 @@ local steps = {
     function()
         reader.menu:onShowMenu(4)
         local menu = reader.menu.menu_container[1]
-        menu_select(menu, "AIRead")
+        menu_select(menu, "aiRead")
         menu_select(menu, "Settings")
         menu_select(menu, "Download settings")
         for _, item in ipairs(menu.item_table) do

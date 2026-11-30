@@ -45,7 +45,7 @@ bash tools/emulator/ko-run.sh restart            # 重新加载插件代码，�
 bash tools/emulator/ko-run.sh guard-selftest     # 运行 scenarios/guard-selftest.lua，打印 DEVLOG 输出
 ```
 
-场景脚本拿到 `dev` 对象：`dev.app()`（当前 FileManager/ReaderUI）、`dev.plugin()`（AIRead 插件实例）、
+场景脚本拿到 `dev` 对象：`dev.app()`（当前 FileManager/ReaderUI）、`dev.plugin()`（aiRead 插件实例）、
 `dev.shot(name)`（截图到 `$KO_HOME/screenshots/<name>.png`）、`dev.select(text)`（点当前 TouchMenu 项）、
 `dev.run{{秒, 函数}, ...}`（顺序异步步骤）、`dev.log(...)`、`dev.done()`（结束标记）、`dev.quit()`。
 

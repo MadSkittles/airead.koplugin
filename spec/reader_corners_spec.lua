@@ -51,8 +51,8 @@ local host = setmetatable({
     },
 }, { __index = Chrome })
 
-local function hold(index, at) return host:onAIReadCornerHold(index, { time = at }) end
-local function release(index, at) return host:onAIReadCornerRelease(index, { time = at }) end
+local function hold(index, at) return host:onAiReadCornerHold(index, { time = at }) end
+local function release(index, at) return host:onAiReadCornerRelease(index, { time = at }) end
 
 -- Defaults: 左上角 不设置 (the hold falls through to text selection), 右上角 书签, 右下角 全屏刷新.
 expect(hold(1, 0) == false, "corner without an action keeps text selection")

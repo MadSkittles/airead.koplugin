@@ -18,11 +18,11 @@ local function build(prefix)
     return wrapped
 end
 
-local Logger = build("[AIRead]")
+local Logger = build("[aiRead]")
 
 function Logger.scoped(scope)
     assert(type(scope) == "string" and scope ~= "", "logger scope is required")
-    return build("[AIRead][" .. scope .. "]")
+    return build("[aiRead][" .. scope .. "]")
 end
 
 return Logger

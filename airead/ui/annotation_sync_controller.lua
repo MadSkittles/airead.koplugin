@@ -642,7 +642,7 @@ function M:ensureAnnotationDisplay()
     return true
 end
 
-function M:onAIReadContinueAnnotationMatching()
+function M:onAiReadContinueAnnotationMatching()
     self:startUnifiedAnnotationSync({ offline = not self:isNetworkConnected() })
     return true
 end

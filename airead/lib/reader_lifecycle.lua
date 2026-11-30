@@ -51,11 +51,11 @@ function M:_removeReaderHighlightTapGuard()
     self._reader_highlight_original_on_tap = nil
 end
 
-function M:onShowAIRead()
+function M:onShowAiRead()
     self:showAccountStatus()
 end
 
-function M:onAIReadSyncProgress()
+function M:onAiReadSyncProgress()
     local book_id = self:detectWeReadBook()
     if not book_id or WeRead.is_mp_book(book_id) then
         self:showTransientInfo(

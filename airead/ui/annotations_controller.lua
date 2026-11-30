@@ -124,7 +124,7 @@ function M:toggleAnnotationVisibility()
     return true
 end
 
-function M:onToggleAIReadAnnotations()
+function M:onToggleAiReadAnnotations()
     return self:toggleAnnotationVisibility()
 end
 

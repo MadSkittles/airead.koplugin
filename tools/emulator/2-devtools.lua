@@ -38,7 +38,7 @@ function dev.done(...)
     logger.info("DEVLOG", "SCENARIO_DONE", ...)
 end
 
--- The AIRead plugin instance attached to the current app.
+-- The aiRead plugin instance attached to the current app.
 function dev.plugin()
     local app = dev.app()
     return app and app.airead

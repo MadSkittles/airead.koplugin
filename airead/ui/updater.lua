@@ -124,7 +124,7 @@ function UpdaterUI:_show_release(release)
     if self.updater.compare_versions(
         release.version, self.updater.current_version) ~= 1 then
         UIManager:show(InfoMessage:new{
-            text = T(_("AIRead Plugin is up to date (v%1)."),
+            text = T(_("aiRead Plugin is up to date (v%1)."),
                 self.updater.current_version),
             timeout = 3,
         })
@@ -147,7 +147,7 @@ function UpdaterUI:_show_release(release)
         return true
     end
     viewer = TextViewer:new{
-        title = T(_("New version available\nAIRead v%1 → v%2"),
+        title = T(_("New version available\naiRead v%1 → v%2"),
             self.updater.current_version, release.version),
         title_multilines = true,
         text = notes,
@@ -294,7 +294,7 @@ function UpdaterUI:install(release)
     remove_file(progress_path)
     remove_file(progress_path .. ".tmp")
     local dialog = DownloadDialog:new{
-        title = T(_("Preparing AIRead Plugin v%1…"), release.version),
+        title = T(_("Preparing aiRead Plugin v%1…"), release.version),
         progress_max = 100,
         refresh_time_seconds = 1,
         dismissable = false,
@@ -346,7 +346,7 @@ function UpdaterUI:install(release)
         self.refresh_ui()
         UIManager:show(ConfirmBox:new{
             text = T(
-                _("AIRead Plugin v%1 was installed.\n\nRestart KOReader to apply the update?"),
+                _("aiRead Plugin v%1 was installed.\n\nRestart KOReader to apply the update?"),
                 release.version),
             ok_text = _("Restart now"),
             cancel_text = _("Later"),

@@ -102,7 +102,7 @@ local local_id = NoteSync.localId(annotations[1])
 expect(store:get("900001", "remote_bookmark", local_id) == "bm-7", "remote id remembered")
 
 -- Deleting it removes it on WeRead too.
-host:onAIReadHighlightDeleted(annotations[1])
+host:onAiReadHighlightDeleted(annotations[1])
 run_tasks()
 expect(writes[2].path == "/web/book/removeBookmark" and writes[2].body.bookmarkId == "bm-7", "removal synced")
 expect(store:get("900001", "remote_bookmark", local_id) == nil, "mapping forgotten")
@@ -119,7 +119,7 @@ annotations[3] = { text = "窗外的风", pos0 = "y", datetime = "d3", drawer = 
 offline:syncWeReadHighlight(3)
 run_tasks()
 expect(#writes == 2 and #host:weReadWriteQueue():pending("900001") == 1, "offline write queued")
-offline:onAIReadHighlightDeleted(annotations[3])
+offline:onAiReadHighlightDeleted(annotations[3])
 expect(#host:weReadWriteQueue():pending("900001") == 0 and #writes == 2, "unsent highlight just dropped")
 
 -- 写想法: private thought with the passage as abstract.
@@ -146,7 +146,7 @@ local last = writes[#writes]
 expect(last.path == "/web/book/addBookmark" and last.body.type == 0 and last.body.range == "3", "page bookmark start: "
     .. tostring(last.body.range))
 expect(store:get("900001", "remote_bookmark", NoteSync.localId(page_bookmark)) == "bm-page", "page bookmark id kept")
-host:onAIReadHighlightDeleted(page_bookmark)
+host:onAiReadHighlightDeleted(page_bookmark)
 run_tasks()
 expect(writes[#writes].path == "/web/book/removeBookmark" and writes[#writes].body.bookmarkId == "bm-page",
     "page bookmark removal")
@@ -158,20 +158,20 @@ host.settings.values.cookies = { wr_vid = "900000" }
 local thought_id = NoteSync.localId(annotations[4])
 expect(store:get("900001", "remote_review", thought_id) == "rv-1", "thought id kept")
 annotations[4].note = "改过的想法"
-host:onAIReadNoteChanged(annotations[4])
+host:onAiReadNoteChanged(annotations[4])
 run_tasks()
 local edited = writes[#writes]
 expect(edited.path == "/web/review/edit" and edited.body.reviewId == "rv-1" and edited.body.content == "改过的想法"
     and edited.body.isPrivate == 1 and edited.body.bookId == "900001" and edited.body.fromId == "900000",
     "thought edited")
 annotations[4].note = nil
-host:onAIReadNoteChanged(annotations[4])
+host:onAiReadNoteChanged(annotations[4])
 run_tasks()
 expect(writes[#writes].path == "/web/review/delete" and writes[#writes].body.reviewId == "rv-1",
     "note removed: thought deleted")
 expect(store:get("900001", "remote_review", thought_id) == nil, "thought mapping forgotten")
 local count = #writes
-host:onAIReadHighlightDeleted(annotations[4])
+host:onAiReadHighlightDeleted(annotations[4])
 run_tasks()
 expect(#writes == count, "nothing left to delete")
 
@@ -180,7 +180,7 @@ annotations[5] = { text = "带来远处山谷的回声", pos0 = "w", datetime = 
 responses = { { reviewId = "rv-2" } }
 host:syncWeReadThought(5, "另一个想法", false)
 run_tasks()
-host:onAIReadHighlightDeleted(annotations[5])
+host:onAiReadHighlightDeleted(annotations[5])
 run_tasks()
 expect(writes[#writes].path == "/web/review/delete" and writes[#writes].body.reviewId == "rv-2",
     "highlight deleted: thought deleted")
@@ -189,17 +189,17 @@ expect(writes[#writes].path == "/web/review/delete" and writes[#writes].body.rev
 annotations[6] = { text = "窗外的风", pos0 = "v", datetime = "d6", note = "离线想法" }
 offline:syncWeReadThought(6, "离线想法", true)
 annotations[6].note = "离线改过"
-offline:onAIReadNoteChanged(annotations[6])
+offline:onAiReadNoteChanged(annotations[6])
 local queued = host:weReadWriteQueue():pending("900001")
 expect(#queued == 1 and queued[1].type == "add_review" and queued[1].payload.content == "离线改过",
     "unsent thought updated")
-offline:onAIReadHighlightDeleted(annotations[6])
+offline:onAiReadHighlightDeleted(annotations[6])
 expect(#host:weReadWriteQueue():pending("900001") == 0, "unsent thought dropped")
 
 -- A note on a highlight that was never a synced thought changes nothing on WeRead.
 count = #writes
 annotations[7] = { text = "窗外的风", pos0 = "u", datetime = "d7", note = "只在本机" }
-host:onAIReadNoteChanged(annotations[7])
+host:onAiReadNoteChanged(annotations[7])
 run_tasks()
 expect(#writes == count, "plain KOReader note stays local")
 
@@ -207,7 +207,7 @@ expect(#writes == count, "plain KOReader note stays local")
 annotations[8] = { text = "窗外的风", pos0 = "t", datetime = "d8", note = "旧想法" }
 store:put("900001", "remote_review", NoteSync.localId(annotations[8]), "rv-8")
 annotations[8].note = "新想法"
-host:onAIReadNoteChanged(annotations[8])
+host:onAiReadNoteChanged(annotations[8])
 run_tasks()
 expect(writes[#writes].body.reviewId == "rv-8" and writes[#writes].body.isPrivate == 1,
     "unknown visibility stays private")

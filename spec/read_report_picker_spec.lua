@@ -136,7 +136,7 @@ local status_text
 local report_status = { running = false, count = 0 }
 host.read_report = { status = function() return report_status end }
 host.showInfo = function(_self, text) status_text = text end
-expect(host:onShowAIReadReportStatus(), "status gesture consumes the reader event")
+expect(host:onShowAiReadReportStatus(), "status gesture consumes the reader event")
 expect(status_text == "Report book: Book One\nStatus: Stopped\nReported: 0 times, last: --",
     "status gesture displays the manual target before the first report")
 local gesture_text = status_text
@@ -149,7 +149,7 @@ report_status = {
     running = true, count = 3, target_book_title = "Auto Book",
     last_time = 12345, last_error = "offline",
 }
-host:onShowAIReadReportStatus()
+host:onShowAiReadReportStatus()
 expect(status_text == "Report book: Auto: Auto Book\nStatus: Running\nReported: 3 times, last: "
         .. os.date("%H:%M:%S", report_status.last_time) .. "\nLast error: offline",
     "status gesture preserves the live automatic target, report time, and last error")

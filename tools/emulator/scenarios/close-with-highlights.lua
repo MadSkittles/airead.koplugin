@@ -42,7 +42,7 @@ dev.run{
     end},
     {1, function()
         -- The top bar's "(<)": back to the App / file browser.
-        reader().airead:onAIReadTopBarBack()
+        reader().airead:onAiReadTopBarBack()
     end},
     {4, function()
         dev.log("CLOSE reader gone=" .. tostring(reader() == nil))

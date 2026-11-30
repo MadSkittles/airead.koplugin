@@ -97,7 +97,7 @@ local gesture_calls, gesture_options = 0
 host.startUnifiedAnnotationSync = function(_self, options)
     gesture_calls, gesture_options = gesture_calls + 1, options
 end
-assert(host:onAIReadContinueAnnotationMatching() == true
+assert(host:onAiReadContinueAnnotationMatching() == true
         and gesture_calls == 1 and gesture_options.offline == false,
     "continue-matching gesture did not reuse the online menu action")
 host.startUnifiedAnnotationSync = start_sync

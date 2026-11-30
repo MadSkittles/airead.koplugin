@@ -156,7 +156,7 @@ expect(host:getFullBookCachePath(legacy_single) == "/cache/one.epub",
     "legacy combined EPUB remains a full-book cache")
 
 notices = {}
-expect(not host:onAIReadSyncProgress(),
+expect(not host:onAiReadSyncProgress(),
     "standalone sync gesture rejects a local document")
 expect(notices[1] and notices[1][2] == 1,
     "standalone sync gesture explains missing WeRead context")

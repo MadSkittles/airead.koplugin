@@ -68,7 +68,7 @@ expect(events[#events].arg == 0 and host.view.view_modules.airead_topbar ~= nil,
 host.stopWeReadAutoTurn = function() end
 host.ui.onHome = function(ui) ui.went_home = true end
 host.ui.onClose = function(ui) ui.closed_only = true end
-expect(host:onAIReadTopBarBack() == true and host.ui.went_home and not host.ui.closed_only, "back goes home")
+expect(host:onAiReadTopBarBack() == true and host.ui.went_home and not host.ui.closed_only, "back goes home")
 
 -- 每分钟自动刷新 (off by default): repaint the status strips on every minute while reading.
 expect(host:chromeStatus().auto_refresh == false, "auto refresh off by default")

@@ -221,7 +221,7 @@ end
 
 --- A local highlight, page bookmark or thought was deleted: remove it on WeRead too, or
 -- just drop it from the queue when it was never sent.
-function M:onAIReadHighlightDeleted(item)
+function M:onAiReadHighlightDeleted(item)
     local book_id = self._chrome_book_id and tostring(self._chrome_book_id)
     if not book_id or not item then return end
     local id = M.localId(item)
@@ -252,7 +252,7 @@ end
 
 --- The note of a local highlight was edited or removed: edit or delete the synced thought
 -- (or change / drop it while still queued). Notes that never were a WeRead thought stay local.
-function M:onAIReadNoteChanged(item)
+function M:onAiReadNoteChanged(item)
     local book_id = self._chrome_book_id and tostring(self._chrome_book_id)
     if not book_id or not item then return end
     local id = M.localId(item)

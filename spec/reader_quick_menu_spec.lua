@@ -43,29 +43,29 @@ for key, value in pairs(Navigation) do
     if host[key] == nil then host[key] = value end
 end
 
-expect(host:onShowAIReadQuickMenu(), "quick menu opens for a WeRead document")
+expect(host:onShowAiReadQuickMenu(), "quick menu opens for a WeRead document")
 expect(shown_book_id == "book-1", "quick menu uses the detected WeRead book")
 
 host.detectWeReadBook = function() return nil end
-expect(host:onShowAIReadQuickMenu(),
+expect(host:onShowAiReadQuickMenu(),
     "quick menu opens for an unrelated local document")
 expect(shown_book_id == nil,
     "quick menu keeps an empty WeRead context for a local document")
 
 local bookshelf_opened = false
 host.showBookshelf = function() bookshelf_opened = true end
-expect(host:onShowAIReadBookshelf() and bookshelf_opened,
+expect(host:onShowAiReadBookshelf() and bookshelf_opened,
     "bookshelf gesture opens the WeRead bookshelf")
 
 local local_bookshelf_opened, search_opened, action_stats_opened = false, false, false
 host.showWereadCollection = function() local_bookshelf_opened = true end
 host.showSearch = function() search_opened = true end
 host.showReadStats = function() action_stats_opened = true end
-expect(host:onShowAIReadLocalBookshelf() and local_bookshelf_opened,
+expect(host:onShowAiReadLocalBookshelf() and local_bookshelf_opened,
     "local-bookshelf action opens the WeRead collection")
-expect(host:onShowAIReadSearch() and search_opened,
+expect(host:onShowAiReadSearch() and search_opened,
     "search action opens WeRead search")
-expect(host:onShowAIReadReadingStatistics() and action_stats_opened,
+expect(host:onShowAiReadReadingStatistics() and action_stats_opened,
     "reading-statistics action opens WeRead statistics")
 
 local stats_opened = false

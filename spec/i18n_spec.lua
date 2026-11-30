@@ -13,7 +13,7 @@ package.loaded["gettext"] = gettext
 local I18n = require("airead.lib.i18n")
 
 assert(I18n.tr("Bookshelf") == "书架", "automatic Chinese locale must translate plugin menus")
-assert(require("_meta").fullname == "AIRead 微信读书", "plugin metadata must follow the automatic locale")
+assert(require("_meta").fullname == "aiRead 微信读书", "plugin metadata must follow the automatic locale")
 
 gettext.current_lang = "C"
 assert(I18n.tr("Bookshelf") == "Bookshelf", "runtime language changes must not be cached")

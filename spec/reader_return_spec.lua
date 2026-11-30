@@ -39,7 +39,7 @@ local host = setmetatable({
 
 -- No history: no pill, taps fall through to page turning.
 expect(host:chromeReturnState() == nil, "no pill without history")
-expect(host:onAIReadReturnTap() == false, "tap passes through without the pill")
+expect(host:onAiReadReturnTap() == false, "tap passes through without the pill")
 
 -- A jump (e.g. from the TOC) adds history; the pill shows on the landing page.
 link:addCurrentLocationToStack()
@@ -53,7 +53,7 @@ page = 81
 expect(host:chromeReturnState() ~= nil, "shown again back near the target")
 
 -- Tapping the pill goes back to the saved location and the pill disappears.
-expect(host:onAIReadReturnTap() == true and page == 10, "tap returns to the original page")
+expect(host:onAiReadReturnTap() == true and page == 10, "tap returns to the original page")
 expect(host:chromeReturnState() == nil, "no pill once the history is used")
 
 -- Going back while older history remains does not show the pill again until a new jump.
@@ -62,13 +62,13 @@ page = 40
 link:addCurrentLocationToStack() -- jump 2 from page 40
 page = 70
 expect(host:chromeReturnState() ~= nil, "pill after the second jump")
-host:onAIReadReturnTap()
+host:onAiReadReturnTap()
 expect(page == 40 and #link.location_stack == 1 and host:chromeReturnState() == nil,
     "no pill right after going back, even with older history")
 link:addCurrentLocationToStack()
 page = 120
 expect(host:chromeReturnState() ~= nil, "a new jump shows the pill again")
-host:onAIReadReturnTap()
+host:onAiReadReturnTap()
 link.location_stack = {}
 expect(host:chromeReturnState() == nil, "history cleared")
 

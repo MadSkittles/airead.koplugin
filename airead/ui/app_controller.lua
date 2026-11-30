@@ -48,7 +48,7 @@ function M:openWeReaderApp(tab)
 end
 
 --- Dispatcher action "airead_app" (gesture / key binding).
-function M:onShowAIReadApp()
+function M:onShowAiReadApp()
     if self.ui and self.ui.document then
         self:showInfo(_("Close the book to open the WeRead App."))
         return true
@@ -482,7 +482,7 @@ function M:showAppMenuEntry(label)
         return false
     end
     -- Menu tabs hold sorted copies of plugin entries, so match our entry by its label.
-    local labels = { [_("AIRead")] = true, [_("AIRead [MOCK]")] = true }
+    local labels = { [_("aiRead")] = true, [_("aiRead [MOCK]")] = true }
     for tab_index, items in ipairs(touchmenu.tab_item_table) do
         for _i, item in ipairs(items) do
             local ok, text = pcall(function() return item.text_func and item.text_func() or item.text end)

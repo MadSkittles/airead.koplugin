@@ -369,7 +369,7 @@ host.refreshBookshelf = saved_refresh
 host:showBookshelf()
 expect(#dialogs == 1, "old shelf cache repeated the upgrade hint before a refresh")
 host.shelf_group_key = "archive:7"
-host:onAIReadAccountChanged()
+host:onAiReadAccountChanged()
 expect(host.shelf_groups == nil and host.shelf_group_key == nil, "account switch retained old groups")
 
 print(("bookshelf_pagination_spec: %d checks"):format(checks))

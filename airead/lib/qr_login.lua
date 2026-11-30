@@ -307,8 +307,8 @@ function QRLogin:_complete_protocol(login_result, generation)
         wr_wrpa = "",
         account = account,
     }, { replace_cookies = true })
-    if self.host.onAIReadAccountChanged then
-        self.host:onAIReadAccountChanged()
+    if self.host.onAiReadAccountChanged then
+        self.host:onAiReadAccountChanged()
     end
     self.login_cookies = nil
     return account

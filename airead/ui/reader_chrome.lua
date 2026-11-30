@@ -38,7 +38,7 @@ function M:setupWeReadReaderChrome(book_id, opts)
             id = "airead_chrome_center",
             ges = "tap",
             screen_zone = { ratio_x = 0.25, ratio_y = 0.3, ratio_w = 0.5, ratio_h = 0.4 },
-            handler = function(ges) return self:onAIReadChromeTap(ges) end,
+            handler = function(ges) return self:onAiReadChromeTap(ges) end,
             overrides = { "tap_forward", "tap_backward" },
         },
     })
@@ -52,14 +52,14 @@ function M:setupWeReadReaderChrome(book_id, opts)
             id = "airead_chrome_corner_" .. index,
             ges = "hold",
             screen_zone = rect,
-            handler = function(ges) return self:onAIReadCornerHold(index, ges) end,
+            handler = function(ges) return self:onAiReadCornerHold(index, ges) end,
             overrides = { "readerhighlight_hold" },
         }
         zones[#zones + 1] = {
             id = "airead_chrome_corner_release_" .. index,
             ges = "hold_release",
             screen_zone = rect,
-            handler = function(ges) return self:onAIReadCornerRelease(index, ges) end,
+            handler = function(ges) return self:onAiReadCornerRelease(index, ges) end,
             overrides = { "readerhighlight_hold_release" },
         }
     end
@@ -70,7 +70,7 @@ function M:setupWeReadReaderChrome(book_id, opts)
             id = "airead_chrome_return",
             ges = "tap",
             screen_zone = { ratio_x = 0.3, ratio_y = 0.93, ratio_w = 0.4, ratio_h = 0.07 },
-            handler = function() return self:onAIReadReturnTap() end,
+            handler = function() return self:onAiReadReturnTap() end,
             overrides = { "tap_forward", "tap_backward", "readerfooter_tap" },
         },
     })
@@ -94,7 +94,7 @@ function M:setupWeReadReaderChrome(book_id, opts)
             id = "airead_chrome_topbar_back",
             ges = "tap",
             screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 0.04 },
-            handler = function() return self:onAIReadTopBarBack() end,
+            handler = function() return self:onAiReadTopBarBack() end,
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
     })
@@ -134,7 +134,7 @@ function M:installWeReadSelectionPopup()
         local item = self.ui.annotation and self.ui.annotation.annotations[index]
         local key = item and { datetime = item.datetime, pos0 = item.pos0 }
         local result = original_delete(hl, index, ...)
-        if key and self.onAIReadHighlightDeleted then self:onAIReadHighlightDeleted(key) end
+        if key and self.onAiReadHighlightDeleted then self:onAiReadHighlightDeleted(key) end
         return result
     end
 end
@@ -284,7 +284,7 @@ function M:installWeReadBookmarkSync()
         local key = existing and { datetime = existing.datetime, page = existing.page }
         local result = original(bm, ...)
         if key then
-            if self.onAIReadHighlightDeleted then self:onAIReadHighlightDeleted(key) end
+            if self.onAiReadHighlightDeleted then self:onAiReadHighlightDeleted(key) end
         else
             local new_index = bm:getDogearBookmarkIndex(position)
             local item = new_index and self.ui.annotation.annotations[new_index]
@@ -304,8 +304,8 @@ function M:installWeReadBookmarkSync()
         local annotation = note_owner(bm, item_or_index)
         local before = annotation and annotation.note
         return original_set_note(bm, item_or_index, is_new_note, new_note, function(...)
-            if annotation and annotation.note ~= before and self.onAIReadNoteChanged then
-                self:onAIReadNoteChanged(annotation)
+            if annotation and annotation.note ~= before and self.onAiReadNoteChanged then
+                self:onAiReadNoteChanged(annotation)
             end
             if caller_callback then return caller_callback(...) end
         end, ...)
@@ -314,7 +314,7 @@ function M:installWeReadBookmarkSync()
     bookmark.deleteItemNote = function(bm, item, ...)
         local annotation = note_owner(bm, item)
         local result = original_delete_note(bm, item, ...)
-        if annotation and self.onAIReadNoteChanged then self:onAIReadNoteChanged(annotation) end
+        if annotation and self.onAiReadNoteChanged then self:onAiReadNoteChanged(annotation) end
         return result
     end
 end
@@ -414,7 +414,7 @@ function M:chromeSetCornerAction(corner, action)
     self.settings:flush()
 end
 
-function M:onAIReadCornerHold(index, ges)
+function M:onAiReadCornerHold(index, ges)
     local action = self:chromeCornerActions()[CornerModel.CORNERS[index]]
     if not action or action == "none" then
         self._corner_hold = nil
@@ -424,7 +424,7 @@ function M:onAIReadCornerHold(index, ges)
     return true
 end
 
-function M:onAIReadCornerRelease(index, ges)
+function M:onAiReadCornerRelease(index, ges)
     local pending = self._corner_hold
     self._corner_hold = nil
     if not pending then return false end
@@ -566,7 +566,7 @@ function M:removeWeReadTopBar(closing)
     self._weread_header_font = nil
 end
 
-function M:onAIReadTopBarBack()
+function M:onAiReadTopBarBack()
     if not self._weread_topbar then return false end
     self:chromeExit()
     return true
@@ -682,7 +682,7 @@ function M:paintWeReadFooter(footer, bb, x, y)
     end
 end
 
-function M:onAIReadChromeTap(ges)
+function M:onAiReadChromeTap(ges)
     -- Highlights, thought links and footnotes in the middle of the page keep working.
     if self.ui.highlight and self.ui.highlight:onTap(nil, ges) then return true end
     if self.ui.link and self.ui.link:onTap(nil, ges) then return true end
@@ -913,7 +913,7 @@ function M:chromeReturnState()
     return state
 end
 
-function M:onAIReadReturnTap()
+function M:onAiReadReturnTap()
     if not self:chromeReturnState() then return false end
     self.ui.link:onGoBackLink()
     return true

@@ -1,10 +1,10 @@
-# AIRead：微信读书 KOReader 插件（App 界面版）
+# aiRead：微信读书 KOReader 插件（App 界面版）
 
 > **免责声明**：本项目仅供个人学习和技术研究使用，不得用于商业用途。使用本项目所产生的一切后果（包括但不限于账号封禁、数据丢失等）由使用者自行承担，项目作者概不负责。请遵守微信读书的用户协议和相关法律法规。
 
 在 KOReader 上用微信读书墨水屏 App 风格的界面读微信读书：书城、书架、我的三个页签，阅读时的工具栏、划线与想法同步、书友想法、AI 问书、联网百科，还能把 Kindle 上的本机书籍放进书架。
 
-本项目基于开源的 [finlater/weread.koplugin](https://github.com/finlater/weread.koplugin)（AGPL-3.0），原插件的全部功能都保留在「工具 → AIRead 微信读书」菜单里。App 界面和新增功能参照原作者闭源版的公开演示独立实现，不包含闭源版的代码。
+本项目基于开源的 [finlater/weread.koplugin](https://github.com/finlater/weread.koplugin)（AGPL-3.0），原插件的全部功能都保留在「工具 → aiRead 微信读书」菜单里。App 界面和新增功能参照原作者闭源版的公开演示独立实现，不包含闭源版的代码。
 
 ## 截图
 
@@ -58,11 +58,11 @@
 
 ### 原插件功能
 
-单章、多选章节、全书下载和章节预下载，阅读时长上报与阅读统计，本地书匹配微信读书的划线和想法，公众号书籍，SimpleUI / Zen_UI 集成等，都可以在「工具 → AIRead 微信读书」菜单里使用。
+单章、多选章节、全书下载和章节预下载，阅读时长上报与阅读统计，本地书匹配微信读书的划线和想法，公众号书籍，SimpleUI / Zen_UI 集成等，都可以在「工具 → aiRead 微信读书」菜单里使用。
 
 ## 安装
 
-> ⚠️ 建议使用 **KOReader 2026.03 或更高版本**。旧版本可能无法正常加载插件，例如「工具」菜单中找不到「AIRead 微信读书」。
+> ⚠️ 建议使用 **KOReader 2026.03 或更高版本**。旧版本可能无法正常加载插件，例如「工具」菜单中找不到「aiRead 微信读书」。
 
 1. 从 [Releases](https://github.com/MadSkittles/airead.koplugin/releases) 下载 `airead.koplugin-vX.Y.Z.zip`，解压后把 `airead.koplugin` 文件夹放到 KOReader 的插件目录（里面直接是 `main.lua` 和 `_meta.lua`）：
 
@@ -71,11 +71,11 @@
    ```
 
    也可以用本仓库的源码：运行 `scripts/package_release.sh` 生成同样的安装包 `dist/airead.koplugin-vX.Y.Z.zip`。
-2. 重启 KOReader，在文件管理器的 **工具 → AIRead 微信读书 → 微信读书 App** 打开 App 界面。也可以给手势或按键绑定动作「AIRead · App 界面」。
+2. 重启 KOReader，在文件管理器的 **工具 → aiRead 微信读书 → 微信读书 App** 打开 App 界面。也可以给手势或按键绑定动作「aiRead · App 界面」。
 
 ### 更新
 
-插件从本项目的 [GitHub Releases](https://github.com/MadSkittles/airead.koplugin/releases) 获取新版本：在 App 的「我的 → 设置 → 版本更新」，或 **工具 → AIRead 微信读书 → 设置 → 关于 → 检查更新**，看到新版本后可以直接更新，重启 KOReader 生效。安装包先校验 SHA-256；也可以打开「每小时自动检查一次」。
+插件从本项目的 [GitHub Releases](https://github.com/MadSkittles/airead.koplugin/releases) 获取新版本：在 App 的「我的 → 设置 → 版本更新」，或 **工具 → aiRead 微信读书 → 设置 → 关于 → 检查更新**，看到新版本后可以直接更新，重启 KOReader 生效。安装包先校验 SHA-256；也可以打开「每小时自动检查一次」。
 
 ## 登录
 
@@ -84,7 +84,7 @@
 1. 手机打开**微信读书 App**。
 2. 进入 **我 → 设置 → 微信读书 Skill**。
 3. 点击 **获取 API Key**，确认已经生成个人官方 API Key。
-4. 在 KOReader 打开 **工具 → AIRead 微信读书 → 微信扫码登录**，或在 App 的「我的 → 账户」登录。
+4. 在 KOReader 打开 **工具 → aiRead 微信读书 → 微信扫码登录**，或在 App 的「我的 → 账户」登录。
 5. 使用微信扫码并在手机端确认；若手机显示四位验证码，请在 KOReader 中输入。
 
 ### 墨水屏客户端授权（可选）
@@ -99,7 +99,7 @@
 App 界面之外，原插件的菜单仍然可用：
 
 ```
-AIRead 微信读书
+aiRead 微信读书
 ├── 微信读书 App        （文件管理器中显示：书城 / 书架 / 我的）
 ├── 微信扫码登录 / 已经登录 · 账号名
 ├── 立即同步进度        （阅读微信读书缓存书籍时显示）
@@ -111,7 +111,7 @@ AIRead 微信读书
 │   ├── 选择章节匹配（完整本地目录，可手动对应；勾选章节获取最新想法）
 │   └── 清理划线和想法（再次匹配时下载最新数据）
 ├── 书架                单行顶栏：内容与分组 / 搜索 / 获取最新 / 菜单
-├── AIRead 收藏夹       已下载书籍（不包含单章）的本地入口
+├── aiRead 收藏夹       已下载书籍（不包含单章）的本地入口
 ├── 搜索                搜索微信读书
 ├── 阅读时间上报        后台上报阅读时长
 │   ├── 启用阅读时间上报
@@ -139,9 +139,9 @@ AIRead 微信读书
 
 插件提供统一的“微信读书书架”入口并支持集成到 SimpleUI 和 ZenUI 的快捷按钮中（需要安装最新版 [SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin) 和 [ZenUI](https://github.com/AnthonyGress/zen_ui.koplugin) 插件）。
 
-- **SimpleUI**：进入 `快捷操作` 新建操作，类型选择 `插件 → AIRead 微信读书`，再把该操作加入底部栏即可。如需使用本项目图标，将 `icons/weread-w-book.svg` 或 `icons/weread-ink.png` 复制到 SimpleUI 的自定义图标目录 `koreader/setting/simpleui/sui_icons` 后，在快捷操作中选中它。
-- **Zen_UI 底栏**：进入 `控件 → 按钮 → ➕ → 插件 → AIRead 微信读书`，点击后直接打开微信读书书架。注册时会把 `weread-w-book.svg` 同步到 KOReader 用户图标目录，供 ZenUI 自动匹配或手动选择；不会自动修改、添加或启用 Tab。
-- **Zen_UI 首页**：进入 `主页 → 小组件`，启用“AIRead 微信读书”组件。组件默认关闭，可由用户自行排序。
+- **SimpleUI**：进入 `快捷操作` 新建操作，类型选择 `插件 → aiRead 微信读书`，再把该操作加入底部栏即可。如需使用本项目图标，将 `icons/weread-w-book.svg` 或 `icons/weread-ink.png` 复制到 SimpleUI 的自定义图标目录 `koreader/setting/simpleui/sui_icons` 后，在快捷操作中选中它。
+- **Zen_UI 底栏**：进入 `控件 → 按钮 → ➕ → 插件 → aiRead 微信读书`，点击后直接打开微信读书书架。注册时会把 `weread-w-book.svg` 同步到 KOReader 用户图标目录，供 ZenUI 自动匹配或手动选择；不会自动修改、添加或启用 Tab。
+- **Zen_UI 首页**：进入 `主页 → 小组件`，启用“aiRead 微信读书”组件。组件默认关闭，可由用户自行排序。
 
 ## 开发
 

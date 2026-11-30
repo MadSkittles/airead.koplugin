@@ -30,11 +30,11 @@ logger.scoped("HTTP").err("scoped message")
 
 expect(#calls == 2, "logger did not forward both calls")
 expect(calls[1].level == "info", "default logger changed the level")
-expect(calls[1].args[1] == "[AIRead]", "default logger omitted the prefix")
+expect(calls[1].args[1] == "[aiRead]", "default logger omitted the prefix")
 expect(calls[1].args[2] == "default message"
     and calls[1].args[3] == "value", "default logger changed arguments")
 expect(calls[2].level == "err", "scoped logger changed the level")
-expect(calls[2].args[1] == "[AIRead][HTTP]",
+expect(calls[2].args[1] == "[aiRead][HTTP]",
     "scoped logger omitted the scoped prefix")
 expect(calls[2].args[2] == "scoped message",
     "scoped logger changed arguments")

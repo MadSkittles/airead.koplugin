@@ -28,69 +28,69 @@ end
 function M:onDispatcherRegisterActions()
     Dispatcher:registerAction("airead_app", {
         category = "none",
-        event = "ShowAIReadApp",
-        title = _("AIRead · App"),
+        event = "ShowAiReadApp",
+        title = _("aiRead · App"),
         general = true,
     })
     Dispatcher:registerAction("airead_quick_menu", {
         category = "none",
-        event = "ShowAIReadQuickMenu",
-        title = _("AIRead · Quick menu"),
+        event = "ShowAiReadQuickMenu",
+        title = _("aiRead · Quick menu"),
         reader = true,
     })
     Dispatcher:registerAction("airead_sync_progress", {
         category = "none",
-        event = "AIReadSyncProgress",
-        title = _("AIRead · Sync progress now"),
+        event = "aiReadSyncProgress",
+        title = _("aiRead · Sync progress now"),
         reader = true,
     })
     Dispatcher:registerAction("airead_read_report_status", {
         category = "none",
-        event = "ShowAIReadReportStatus",
-        title = _("AIRead · Reading time report status"),
+        event = "ShowAiReadReportStatus",
+        title = _("aiRead · Reading time report status"),
         reader = true,
     })
     Dispatcher:registerAction("airead_bookshelf", {
         category = "none",
-        event = "ShowAIReadBookshelf",
-        title = _("AIRead · Bookshelf"),
+        event = "ShowAiReadBookshelf",
+        title = _("aiRead · Bookshelf"),
         general = true,
     })
     Dispatcher:registerAction("airead_local_bookshelf", {
         category = "none",
-        event = "ShowAIReadLocalBookshelf",
-        title = _("AIRead · Local bookshelf"),
+        event = "ShowAiReadLocalBookshelf",
+        title = _("aiRead · Local bookshelf"),
         general = true,
     })
     Dispatcher:registerAction("airead_reading_statistics", {
         category = "none",
-        event = "ShowAIReadReadingStatistics",
-        title = _("AIRead · Reading statistics"),
+        event = "ShowAiReadReadingStatistics",
+        title = _("aiRead · Reading statistics"),
         general = true,
     })
     Dispatcher:registerAction("airead_search", {
         category = "none",
-        event = "ShowAIReadSearch",
-        title = _("AIRead · Search"),
+        event = "ShowAiReadSearch",
+        title = _("aiRead · Search"),
         general = true,
     })
     Dispatcher:registerAction("airead_toggle_annotations", {
         category = "none",
-        event = "ToggleAIReadAnnotations",
-        title = _("AIRead · Toggle underlines and thoughts"),
+        event = "ToggleAiReadAnnotations",
+        title = _("aiRead · Toggle underlines and thoughts"),
         reader = true,
     })
     Dispatcher:registerAction("airead_continue_annotation_matching", {
         category = "none",
-        event = "AIReadContinueAnnotationMatching",
-        title = _("AIRead · Continue matching underlines and thoughts"),
+        event = "aiReadContinueAnnotationMatching",
+        title = _("aiRead · Continue matching underlines and thoughts"),
         reader = true,
     })
 end
 
 function M:addToMainMenu(menu_items)
     menu_items.airead = {
-        text = self.settings.mock_endpoint and _("AIRead [MOCK]") or _("AIRead"),
+        text = self.settings.mock_endpoint and _("aiRead [MOCK]") or _("aiRead"),
         sorting_hint = "tools",
         sub_item_table_func = function()
             return self:getMainMenuItems()
@@ -130,8 +130,8 @@ function M:getMainMenuItems()
             end),
         },
         {
-            text = _("AIRead favorites"),
-            callback = self:safeCallback(_("AIRead favorites"), function()
+            text = _("aiRead favorites"),
+            callback = self:safeCallback(_("aiRead favorites"), function()
                 self:showWereadCollection()
             end),
         },
@@ -175,7 +175,7 @@ function M:getMainMenuItems()
                     text = _("Sync progress now"),
                     keep_menu_open = true,
                     callback = self:safeCallback(_("Sync progress now"), function()
-                        self:onAIReadSyncProgress()
+                        self:onAiReadSyncProgress()
                     end),
                 }
             end
@@ -837,7 +837,7 @@ end
 
 function M:showAbout()
     UIManager:show(InfoMessage:new{
-        text = T(_("AIRead Plugin v%1\n\nDisclaimer: This project is for personal learning and technical research only, not for commercial use. All consequences arising from the use of this project (including but not limited to account bans, data loss, etc.) are borne by the user. The project author assumes no responsibility. Please comply with WeRead's user agreement and applicable laws and regulations.\n\nhttps://github.com/MadSkittles/airead.koplugin\nBased on finlater/weread.koplugin (AGPL-3.0)."), self.version),
+        text = T(_("aiRead Plugin v%1\n\nDisclaimer: This project is for personal learning and technical research only, not for commercial use. All consequences arising from the use of this project (including but not limited to account bans, data loss, etc.) are borne by the user. The project author assumes no responsibility. Please comply with WeRead's user agreement and applicable laws and regulations.\n\nhttps://github.com/MadSkittles/airead.koplugin\nBased on finlater/weread.koplugin (AGPL-3.0)."), self.version),
     })
 end
 

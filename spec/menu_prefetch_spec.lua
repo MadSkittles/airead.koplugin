@@ -140,67 +140,67 @@ host:onDispatcherRegisterActions()
 expect(registered.airead_show == nil,
     "generic WeRead shortcut action is no longer registered")
 local sync_action = registered.airead_sync_progress
-expect(sync_action and sync_action.event == "AIReadSyncProgress"
-        and sync_action.title == "AIRead · Sync progress now"
+expect(sync_action and sync_action.event == "aiReadSyncProgress"
+        and sync_action.title == "aiRead · Sync progress now"
         and sync_action.category == "none"
         and sync_action.reader == true and sync_action.general ~= true,
     "sync gesture reuses the quick-menu event as a reader-only action")
 local report_action = registered.airead_read_report_status
-expect(report_action and report_action.event == "ShowAIReadReportStatus"
-        and report_action.title == "AIRead · Reading time report status"
+expect(report_action and report_action.event == "ShowAiReadReportStatus"
+        and report_action.title == "aiRead · Reading time report status"
         and report_action.category == "none"
         and report_action.reader == true and report_action.general ~= true,
     "reading report status is registered as a reader-only action")
 local quick_action = registered.airead_quick_menu
 expect(quick_action ~= nil, "quick menu dispatcher action is registered")
-expect(quick_action and quick_action.event == "ShowAIReadQuickMenu",
+expect(quick_action and quick_action.event == "ShowAiReadQuickMenu",
     "quick menu action dispatches the matching reader event")
 expect(quick_action and quick_action.reader == true
         and quick_action.general ~= true,
     "quick menu action remains reader-only")
-expect(quick_action and quick_action.title == "AIRead · Quick menu",
+expect(quick_action and quick_action.title == "aiRead · Quick menu",
     "quick menu action has the requested title")
 local toggle_action = registered.airead_toggle_annotations
-expect(toggle_action and toggle_action.event == "ToggleAIReadAnnotations",
+expect(toggle_action and toggle_action.event == "ToggleAiReadAnnotations",
     "annotation visibility action dispatches the matching reader event")
 expect(toggle_action and toggle_action.reader == true
         and toggle_action.general ~= true,
     "annotation visibility action is reader-only")
 expect(toggle_action
-        and toggle_action.title == "AIRead · Toggle underlines and thoughts",
+        and toggle_action.title == "aiRead · Toggle underlines and thoughts",
     "annotation visibility action has a gesture-friendly title")
 local continue_action = registered.airead_continue_annotation_matching
 expect(continue_action
-        and continue_action.event == "AIReadContinueAnnotationMatching",
+        and continue_action.event == "aiReadContinueAnnotationMatching",
     "continue-matching action dispatches the matching reader event")
 expect(continue_action and continue_action.reader == true
         and continue_action.general ~= true,
     "continue-matching action is reader-only")
 expect(continue_action
-        and continue_action.title == "AIRead · Continue matching underlines and thoughts",
+        and continue_action.title == "aiRead · Continue matching underlines and thoughts",
     "continue-matching action has a gesture-friendly title")
 expect(registered.airead_current_page_thoughts == nil,
     "current-page thoughts is no longer exposed as a separate shortcut action")
 local bookshelf_action = registered.airead_bookshelf
-expect(bookshelf_action and bookshelf_action.event == "ShowAIReadBookshelf",
+expect(bookshelf_action and bookshelf_action.event == "ShowAiReadBookshelf",
     "bookshelf dispatcher action uses the matching event")
 expect(bookshelf_action and bookshelf_action.general == true
         and bookshelf_action.reader ~= true,
     "bookshelf action is grouped with the general WeRead actions")
-expect(bookshelf_action and bookshelf_action.title == "AIRead · Bookshelf",
+expect(bookshelf_action and bookshelf_action.title == "aiRead · Bookshelf",
     "bookshelf gesture action has the requested title")
 local general_actions = {
     airead_local_bookshelf = {
-        event = "ShowAIReadLocalBookshelf",
-        title = "AIRead · Local bookshelf",
+        event = "ShowAiReadLocalBookshelf",
+        title = "aiRead · Local bookshelf",
     },
     airead_reading_statistics = {
-        event = "ShowAIReadReadingStatistics",
-        title = "AIRead · Reading statistics",
+        event = "ShowAiReadReadingStatistics",
+        title = "aiRead · Reading statistics",
     },
     airead_search = {
-        event = "ShowAIReadSearch",
-        title = "AIRead · Search",
+        event = "ShowAiReadSearch",
+        title = "aiRead · Search",
     },
 }
 for name, expected in pairs(general_actions) do
@@ -312,7 +312,7 @@ local function menu_has(items, text)
     return false
 end
 
-expect(menu_has(main_items, "AIRead favorites"),
+expect(menu_has(main_items, "aiRead favorites"),
     "main menu did not rename the local collection entry")
 
 host.ui.document = { file = "/books/local.epub" }

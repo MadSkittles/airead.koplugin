@@ -74,8 +74,8 @@ local host = setmetatable({
         },
     },
     syncWeReadPageBookmark = function(_self, item, text) synced[#synced + 1] = { item = item, text = text } end,
-    onAIReadHighlightDeleted = function(_self, key) removed[#removed + 1] = key end,
-    onAIReadNoteChanged = function(_self, item) changed[#changed + 1] = { item = item, note = item.note } end,
+    onAiReadHighlightDeleted = function(_self, key) removed[#removed + 1] = key end,
+    onAiReadNoteChanged = function(_self, item) changed[#changed + 1] = { item = item, note = item.note } end,
     markWeReadFinished = function(_self, value) finished[#finished + 1] = value end,
 }, { __index = Chrome })
 

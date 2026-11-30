@@ -10,28 +10,28 @@ local M = {}
 -- Dispatcher entry point used by KOReader gesture/profile actions. The quick
 -- menu is a global WeRead entry point; actions that need a current WeRead book
 -- explain why they are unavailable when invoked from another document.
-function M:onShowAIReadQuickMenu()
+function M:onShowAiReadQuickMenu()
     return self:showEndOfBookDialog(self:detectWeReadBook())
 end
 
 -- Dispatcher entry point for a gesture that opens the WeRead bookshelf from
 -- any document currently open in KOReader.
-function M:onShowAIReadBookshelf()
+function M:onShowAiReadBookshelf()
     self:showBookshelf()
     return true
 end
 
-function M:onShowAIReadLocalBookshelf()
+function M:onShowAiReadLocalBookshelf()
     self:showWereadCollection()
     return true
 end
 
-function M:onShowAIReadReadingStatistics()
+function M:onShowAiReadReadingStatistics()
     self:showReadStats()
     return true
 end
 
-function M:onShowAIReadSearch()
+function M:onShowAiReadSearch()
     self:showSearch()
     return true
 end
@@ -109,7 +109,7 @@ function M:showEndOfBookDialog(book_id)
         end,
         on_sync_progress = function()
             if is_regular_weread_book then
-                self:onAIReadSyncProgress()
+                self:onAiReadSyncProgress()
             else
                 show_context_required()
             end

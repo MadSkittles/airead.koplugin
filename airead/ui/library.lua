@@ -119,7 +119,7 @@ function M:closeWeReadUI()
     end
 end
 
-function M:onAIReadAccountChanged()
+function M:onAiReadAccountChanged()
     self:closeWeReadUI()
     self.shelf_regular = nil
     self.shelf_mp = nil

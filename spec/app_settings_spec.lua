@@ -131,12 +131,12 @@ host.updater = {
     show_cached_update = function() update_calls = update_calls + 1 end,
 }
 local version_row = host:versionUpdateRow()
-expect(version_row.title == "Version update" and version_row.subtitle == "AIRead 1.0.0", version_row.subtitle)
+expect(version_row.title == "Version update" and version_row.subtitle == "aiRead 1.0.0", version_row.subtitle)
 version_row.link()
 expect(update_calls == 1, "tapping the row checks for updates")
 host.updater.available_version = function() return "1.0.1" end
 version_row = host:versionUpdateRow()
-expect(version_row.subtitle == "AIRead 1.0.0 · v1.0.1 available", version_row.subtitle)
+expect(version_row.subtitle == "aiRead 1.0.0 · v1.0.1 available", version_row.subtitle)
 version_row.link()
 expect(update_calls == 2, "tapping the row offers the found version")
 print(("app_settings_spec: %d checks"):format(checks))

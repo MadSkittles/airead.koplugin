@@ -289,7 +289,7 @@ function Updater:_http_get(url, destination, on_download, total_hint, max_bytes)
         url = url,
         method = "GET",
         headers = {
-            ["User-Agent"] = "KOReader-AIRead-Updater/1.0",
+            ["User-Agent"] = "KOReader-aiRead-Updater/1.0",
             ["Accept"] = "application/vnd.github+json",
         },
         sink = sink,

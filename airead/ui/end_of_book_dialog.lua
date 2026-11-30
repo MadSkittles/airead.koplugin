@@ -121,7 +121,7 @@ function M.show(opts, callbacks)
     })
 
     dialog = ButtonDialog:new{
-        title = _("AIRead · Quick menu"),
+        title = _("aiRead · Quick menu"),
         buttons = buttons,
     }
 

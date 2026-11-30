@@ -5,7 +5,7 @@ local function _(text)
 end
 
 return {
-    fullname = _("AIRead"),
+    fullname = _("aiRead"),
     description = _([[Read WeRead books in KOReader, cache chapters, and sync reading progress.]]),
     version = "1.0.0",
 }

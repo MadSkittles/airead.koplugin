@@ -91,7 +91,7 @@ ui:_show_release{
     version = "0.7.0",
     notes = "First change\nSecond change",
 }
-expect(shown_widget.title == "New version available\nAIRead v0.6.0 → v0.7.0",
+expect(shown_widget.title == "New version available\naiRead v0.6.0 → v0.7.0",
     "release notes viewer title was wrong")
 expect(shown_widget.text == "First change\nSecond change"
     and shown_widget.buttons_table[1][2].text == "Skip this version"

@@ -155,7 +155,7 @@ function M:getReadReportMenuItems()
             text = _("Report status"),
             keep_menu_open = true,
             callback = self:safeCallback(_("Report status"), function()
-                self:onShowAIReadReportStatus()
+                self:onShowAiReadReportStatus()
             end),
         },
     }
@@ -186,7 +186,7 @@ function M:getReportIntervalMenuItems()
     return items
 end
 
-function M:onShowAIReadReportStatus()
+function M:onShowAiReadReportStatus()
     local cur = self.settings:get("read_report")
     local report_status = self.read_report:status()
     local target

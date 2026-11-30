@@ -281,7 +281,7 @@ function M:versionUpdateRow()
     local available = self.updater and self.updater:available_version()
     return {
         title = _("Version update"),
-        subtitle = available and T(_("AIRead %1 · v%2 available"), version, available) or "AIRead " .. version,
+        subtitle = available and T(_("aiRead %1 · v%2 available"), version, available) or "aiRead " .. version,
         link = function() self.updater:show_cached_update() end,
     }
 end
@@ -310,7 +310,7 @@ function M:readingTimeRows(shell)
         { title = _("Report target"), subtitle_func = function() return self:readReportTargetText() end,
             link = function() self:chooseReadReportTarget(shell) end },
         { title = _("Report status"), subtitle_func = function() return self:readReportStatusText() end,
-            link = function() self:onShowAIReadReportStatus() end },
+            link = function() self:onShowAiReadReportStatus() end },
     }
 end
 
@@ -403,7 +403,7 @@ function M:appSettingsPage()
         { title = _("Account"), subtitle = name and T(_("Current account: %1"), name) or _("Login status and account"),
             link = function() self:showAppAccount() end },
         self:versionUpdateRow(),
-        { title = _("More settings"), subtitle = _("All AIRead plugin settings"),
+        { title = _("More settings"), subtitle = _("All aiRead plugin settings"),
             link = function()
                 if not self:showAppMenuEntry(_("Settings")) then self:showInfo(_("Settings are not available here.")) end
             end },

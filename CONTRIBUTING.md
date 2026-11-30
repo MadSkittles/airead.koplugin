@@ -1,8 +1,8 @@
 # Contributing / 贡献指南
 
-Thanks for your interest in AIRead.
+Thanks for your interest in aiRead.
 
-感谢你愿意参与 AIRead。为了让 issue 和 PR 更容易被处理，请遵循下面的规则。
+感谢你愿意参与 aiRead。为了让 issue 和 PR 更容易被处理，请遵循下面的规则。
 
 ## Issues / 提交 Issue
 
@@ -129,7 +129,7 @@ Feature PRs must describe:
 - Code, variable names, and commit messages should be in English.
 - All project-owned Lua modules must live under the `airead/` namespace: non-UI code in `airead/lib/` using `require("airead.lib.<module>")`, and UI code in `airead/ui/` using `require("airead.ui.<module>")`.
 - Do not add project-owned modules to root-level `lib/` or `ui/`, or load them through bare `lib.*` / `ui.*` module keys. KOReader-owned imports such as `require("ui/widget/menu")` are exempt.
-- Use `require("airead.lib.logger")` for project logging. Do not require KOReader's `logger` directly or manually add an `[AIRead]` prefix.
+- Use `require("airead.lib.logger")` for project logging. Do not require KOReader's `logger` directly or manually add an `[aiRead]` prefix.
 - User-facing strings should use `_()` and be translated in `airead/lib/i18n.lua`.
 - If menu items are added, removed, renamed, or moved, update `airead/ui/menu.lua` (or the owning feature UI module), `airead/lib/i18n.lua`, and the README menu tree together.
 - When bumping the release version, keep `_meta.lua` and `main.lua` in sync and add the matching `## [X.Y.Z]` section to `CHANGELOG.md`.
@@ -142,7 +142,7 @@ Feature PRs must describe:
 - 代码、变量名和 commit message 使用英文。
 - 所有项目自有 Lua 模块必须位于 `airead/` 命名空间下：非 UI 代码放在 `airead/lib/`，并使用 `require("airead.lib.<module>")`；UI 代码放在 `airead/ui/`，并使用 `require("airead.ui.<module>")`。
 - 不要在根目录新增项目自有的 `lib/` 或 `ui/` 模块，也不要使用裸 `lib.*` / `ui.*` 模块键。`require("ui/widget/menu")` 等 KOReader 自带依赖不受此限制。
-- 项目日志统一使用 `require("airead.lib.logger")`，不要直接引用 KOReader 的 `logger`，也不要手动添加 `[AIRead]` 前缀。
+- 项目日志统一使用 `require("airead.lib.logger")`，不要直接引用 KOReader 的 `logger`，也不要手动添加 `[aiRead]` 前缀。
 - 用户可见文本需要使用 `_()`，并在 `airead/lib/i18n.lua` 中添加中文翻译。
 - 如果新增、删除、重命名或移动菜单项，需要同时更新 `airead/ui/menu.lua`（或对应功能的 UI 模块）、`airead/lib/i18n.lua` 和 README 菜单结构。
 - 发布版本升级时，需要同步修改 `_meta.lua` 和 `main.lua`，并在 `CHANGELOG.md` 中添加匹配的 `## [X.Y.Z]` 段落。

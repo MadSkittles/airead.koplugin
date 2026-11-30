@@ -1,8 +1,8 @@
-# AIRead KOReader Plugin
+# aiRead KOReader Plugin
 
 ## Project Overview
 
-AIRead (`airead.koplugin`): KOReader plugin for reading WeRead (微信读书) books and MP articles on e-ink devices. Lua codebase running inside KOReader's plugin system.
+aiRead (`airead.koplugin`): KOReader plugin for reading WeRead (微信读书) books and MP articles on e-ink devices. Lua codebase running inside KOReader's plugin system.
 
 ## Language
 
