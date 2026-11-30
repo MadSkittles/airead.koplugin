@@ -1262,6 +1262,14 @@ function ProgressSync:sync_now()
     return self:_pull({ manual = true })
 end
 
+--- The network is back: an open book whose check on opening could not run (offline, retries
+-- used up) is checked now. true when a check started.
+function ProgressSync:recheck_if_unverified()
+    if not self.current_book_id or self.verified or self.pulling then return false end
+    if self:_config().pull_on_open ~= true then return false end
+    return self:_pull({ manual = false }) == true
+end
+
 function ProgressSync:position_for_report(book_id)
     local current = self.detect_book()
     if not current or tostring(current) ~= tostring(book_id)

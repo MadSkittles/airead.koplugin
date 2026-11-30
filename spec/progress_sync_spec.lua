@@ -336,6 +336,21 @@ test("pages turned before the cloud answered: no jump in the middle of reading",
     eq(#f.uploads, 1, "it goes up on close")
 end)
 
+test("back online: an open book whose check failed offline is checked now", function()
+    local online = false
+    local f = fixture({
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 10,
+    }, { is_online = function() return online end })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.sync:status().verified, false, "not checked offline")
+    online = true
+    eq(f.sync:recheck_if_unverified(), true, "checked when the network is back")
+    f.drain()
+    eq(f.sync:status().verified, true, "verified")
+    eq(f.sync:recheck_if_unverified(), false, "nothing to do once verified")
+end)
+
 test("closing records when this device last moved", function()
     local f = fixture({
         bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 10,

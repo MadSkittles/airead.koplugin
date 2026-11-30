@@ -574,9 +574,18 @@ function M:appFlushPendingProgress()
     end)
 end
 
---- Wi-Fi is back: progress waiting to be sent goes out.
+--- Wi-Fi is back: everything that waited goes out quietly (other books' progress, queued
+--- notes, offline reading time), and the open book's progress is checked if it could not be
+--- before.
 function M:onNetworkConnected()
-    UIManager:scheduleIn(3, function() self:appFlushPendingProgress() end)
+    UIManager:scheduleIn(3, function()
+        self:appFlushPendingProgress()
+        if self.syncAllWeReadWrites then self:syncAllWeReadWrites() end
+        if self.startReadingTimeBackfill then self:startReadingTimeBackfill() end
+        if self.progress_sync and self.progress_sync.recheck_if_unverified then
+            self.progress_sync:recheck_if_unverified()
+        end
+    end)
 end
 
 function M:appSyncSubtitle()
