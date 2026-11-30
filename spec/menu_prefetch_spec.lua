@@ -378,16 +378,27 @@ expect(prefetch ~= nil, "download settings contain a prefetch submenu")
 expect(footnote_popup == nil, "footnote display is controlled by the reader")
 
 local prefetch_items = prefetch and prefetch.sub_item_table_func() or {}
-expect(#prefetch_items == 3, "chapter prefetch contains its two related preferences")
+expect(#prefetch_items == 4, "chapter prefetch: the switch, how many chapters, two related preferences")
+-- (T leaves templates as they are in this spec.)
+expect(prefetch_items[2] and prefetch_items[2].text_func() == "Chapters to prefetch: %1"
+    and not prefetch_items[2].enabled_func(), "the number of chapters, available once prefetch is on")
+local count_items = prefetch_items[2].sub_item_table_func()
+local count_labels = {}
+for _i, item in ipairs(count_items) do count_labels[#count_labels + 1] = item.text end
+expect(table.concat(count_labels, ",") == "1 chapter,%1 chapters,%1 chapters,%1 chapters",
+    table.concat(count_labels, ","))
+count_items[3].callback()
+expect(cache.prefetch_chapter_count == 50 and count_items[3].checked_func(), "50 chapters chosen")
+cache.prefetch_chapter_count = nil
 expect(prefetch_items[1] and prefetch_items[1].text
         == "Automatically prefetch next chapter",
     "automatic prefetch is the parent switch")
-expect(prefetch_items[2] and not prefetch_items[2].enabled_func(),
+expect(prefetch_items[3] and not prefetch_items[3].enabled_func(),
     "annotation prefetch is disabled while automatic prefetch is off")
-expect(prefetch_items[2] and prefetch_items[2].text
+expect(prefetch_items[3] and prefetch_items[3].text
         == "Prefetch underlines and thoughts",
     "annotation prefetch uses the short label")
-expect(prefetch_items[3] and not prefetch_items[3].enabled_func(),
+expect(prefetch_items[4] and not prefetch_items[4].enabled_func(),
     "notification setting is disabled while automatic prefetch is off")
 
 local menu_updates = 0
@@ -402,9 +413,9 @@ shown_widget.ok_callback()
 expect(cache.auto_prefetch_next_chapter == true and menu_updates == 1,
     "automatic prefetch is enabled only after confirmation")
 
-expect(prefetch_items[2].enabled_func() and not prefetch_items[2].checked_func(),
+expect(prefetch_items[3].enabled_func() and not prefetch_items[3].checked_func(),
     "annotation prefetch is available and defaults to off")
-prefetch_items[2].callback({
+prefetch_items[3].callback({
     updateItems = function() menu_updates = menu_updates + 1 end,
 })
 expect(shown_widget.text:find("adds extra requests", 1, true),
@@ -412,7 +423,7 @@ expect(shown_widget.text:find("adds extra requests", 1, true),
 shown_widget.ok_callback()
 expect(cache.prefetch_annotations == true and menu_updates == 2,
     "annotation prefetch is enabled and refreshes the menu")
-expect(prefetch_items[3].enabled_func(),
+expect(prefetch_items[4].enabled_func(),
     "notification setting is enabled while automatic prefetch is on")
 
 prefetch_items[1].callback({ updateItems = function() end })

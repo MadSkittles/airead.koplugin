@@ -37,6 +37,8 @@ local defaults = {
         download_underlines_and_thoughts = false,
         prefetch_annotations = false,
         auto_prefetch_next_chapter = false,
+        -- 相邻章节预加载: chapters kept downloaded after the one being read (1, 10, 50 or 100).
+        prefetch_chapter_count = 1,
         show_prefetch_notifications = true,
         show_annotations = true,
         -- When true, taps in the left/right edge zones never open thought popups

@@ -234,18 +234,34 @@ function M:maybePrefetchNextChapter(book_id)
     end
     local chapter_info = { self:getChapterInfoFromFile(book, file) }
     local current_index, is_full_book = chapter_info[1], chapter_info[3]
-    local next_chapter = not is_full_book and current_index
+    local immediate = not is_full_book and current_index
         and chapters[current_index + 1] or nil
-    if not next_chapter then
+    if not immediate then
         self.downloader:cancelPrefetch("no_next_chapter")
         return false
     end
 
-    local next_uid = tostring(next_chapter.chapterUid or next_chapter.chapterId or "")
-    local cached = book.cached_chapters and book.cached_chapters[next_uid]
-    if file_exists(cached) then
-        if self.prefetchChapterAnnotations then self:prefetchChapterAnnotations(book, next_chapter) end
-        if not self.downloader:isPrefetching(book, next_chapter) then
+    local function uid_of(chapter)
+        return tostring(chapter.chapterUid or chapter.chapterId or "")
+    end
+    local function downloaded(chapter)
+        return file_exists(book.cached_chapters and book.cached_chapters[uid_of(chapter)])
+    end
+    -- 相邻章节预加载 keeps this many chapters after the current one downloaded; the first one
+    -- of them still missing comes next.
+    local window = math.max(1, math.floor(tonumber(cache.prefetch_chapter_count) or 1))
+    local next_chapter
+    for index = current_index + 1, math.min(#chapters, current_index + window) do
+        if not downloaded(chapters[index]) then
+            next_chapter = chapters[index]
+            break
+        end
+    end
+    if downloaded(immediate) and self.prefetchChapterAnnotations then
+        self:prefetchChapterAnnotations(book, immediate)
+    end
+    if not next_chapter then
+        if not self.downloader:isPrefetching(book, immediate) then
             self.downloader:cancelPrefetch("next_chapter_cached")
         end
         return true
@@ -254,12 +270,16 @@ function M:maybePrefetchNextChapter(book_id)
         return true
     end
 
+    -- Only the immediate next chapter shows notices; the rest of the window loads quietly.
+    local is_next = next_chapter == immediate
+    local quiet = cache.show_prefetch_notifications == false or not is_next
+    local next_uid = uid_of(next_chapter)
     local title = next_chapter.title or T(_("Chapter %1"), next_uid)
     return self.downloader:start(book, { next_chapter }, "chapter", {
         single_chapter = true,
         include_annotations = false,
         prefetch = true,
-        start_delay = cache.show_prefetch_notifications == false and 0.1 or 0.7,
+        start_delay = quiet and 0.1 or 0.7,
         silent_completion = true,
         offer_read = false,
         on_start = function()
@@ -267,8 +287,10 @@ function M:maybePrefetchNextChapter(book_id)
                 "book_id=", tostring(book_id),
                 "chapter_uid=", next_uid,
                 "title=", title)
-            self:showPrefetchNotice(
-                T(_("Prefetching next chapter: %1"), title), 0.5)
+            if is_next then
+                self:showPrefetchNotice(
+                    T(_("Prefetching next chapter: %1"), title), 0.5)
+            end
         end,
         on_complete = function(ok, value)
             if ok then
@@ -277,7 +299,7 @@ function M:maybePrefetchNextChapter(book_id)
                 -- when both prefetch switches are enabled, so
                 -- do not fork an annotation worker only to cancel it during
                 -- the document switch.
-                if self.prefetchChapterAnnotations
+                if is_next and self.prefetchChapterAnnotations
                     and not self.downloader:isPromotedPrefetch(book, next_chapter) then
                     self:prefetchChapterAnnotations(book, next_chapter)
                 end
@@ -285,7 +307,18 @@ function M:maybePrefetchNextChapter(book_id)
                     "book_id=", tostring(book_id),
                     "chapter_uid=", next_uid,
                     "title=", title)
-                self:showPrefetchNotice(T(_("Next chapter prefetched: %1"), title))
+                if is_next then
+                    self:showPrefetchNotice(T(_("Next chapter prefetched: %1"), title))
+                end
+                -- The rest of the window, while the same chapter stays open (the downloader
+                -- releases its job only after this callback).
+                if window > 1 then
+                    UIManager:scheduleIn(1, function()
+                        if self.ui and self.ui.document and self.ui.document.file == file then
+                            self:maybePrefetchNextChapter(book_id)
+                        end
+                    end)
+                end
                 return
             end
             local retry_requested = self.downloader:isPromotedPrefetch(
@@ -312,7 +345,9 @@ function M:maybePrefetchNextChapter(book_id)
                 "chapter_uid=", next_uid,
                 "title=", title,
                 "reason=", log_error(value))
-            self:showPrefetchNotice(T(_("Next chapter prefetch failed: %1"), reason))
+            if is_next then
+                self:showPrefetchNotice(T(_("Next chapter prefetch failed: %1"), reason))
+            end
             if retry_requested then
                 local source_file = file
                 local retry_cache = self.settings:get("cache")

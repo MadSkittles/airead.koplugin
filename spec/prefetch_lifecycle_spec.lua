@@ -23,8 +23,9 @@ end
 package.preload["airead.lib.protocol"] = function()
     return { is_mp_book = function(book_id) return book_id == "mp-book" end }
 end
+local scheduled = {}
 package.preload["ui/uimanager"] = function()
-    return { scheduleIn = function() end }
+    return { scheduleIn = function(_self, delay, callback) scheduled[#scheduled + 1] = { delay = delay, callback = callback } end }
 end
 package.preload["airead.lib.plugin_util"] = function()
     return {
@@ -154,6 +155,67 @@ expect(host:getFullBookCachePath(legacy_single) == nil,
 legacy_single.cached_chapters["2"] = "/cache/one.epub"
 expect(host:getFullBookCachePath(legacy_single) == "/cache/one.epub",
     "legacy combined EPUB remains a full-book cache")
+
+-- 相邻章节预加载 N chapters: the first chapter of the window that is not downloaded comes next,
+-- one after another while the same chapter stays open; only the immediate next chapter shows
+-- notices and fetches its underlines and thoughts.
+local long = {}
+for n = 1, 8 do long[n] = { chapterUid = n, title = "Ch" .. n } end
+local long_book = { book_id = "long", chapters = long, cached_chapters = { ["1"] = "/cache/long1.epub",
+    ["2"] = "/cache/long2.epub" } }
+existing["/cache/long1.epub"], existing["/cache/long2.epub"] = true, true
+local annotation_prefetches = 0
+host.prefetchChapterAnnotations = function() annotation_prefetches = annotation_prefetches + 1 end
+host.ensureChaptersLoaded = function() return long end
+host.settings.get = function(_self, key)
+    if key == "cache" then return cache end
+    if key == "books" then return { long = long_book } end
+end
+host.ui.document.file = "/cache/long1.epub"
+cache.show_prefetch_notifications = true
+cache.prefetch_chapter_count = 3
+starts, notices, scheduled = {}, {}, {}
+expect(host:maybePrefetchNextChapter("long"), "window prefetch accepted")
+expect(#starts == 1 and starts[1].chapters[1] == long[3], "the first missing chapter in the window (3)")
+expect(starts[1].options.start_delay == 0.1, "later chapters start without the notice delay")
+starts[1].options.on_start()
+expect(#notices == 0, "no notice for a chapter after the next one")
+long_book.cached_chapters["3"] = "/cache/long3.epub"
+existing["/cache/long3.epub"] = true
+starts[1].options.on_complete(true, "/cache/long3.epub")
+expect(#notices == 0, "no completion notice either")
+expect(annotation_prefetches == 1, "only the next chapter's underlines are fetched (it was already here)")
+expect(#scheduled == 1, "the next chapter of the window is scheduled")
+starts = {}
+scheduled[1].callback()
+expect(#starts == 1 and starts[1].chapters[1] == long[4], "then chapter 4, the last of the window")
+long_book.cached_chapters["4"] = "/cache/long4.epub"
+existing["/cache/long4.epub"] = true
+scheduled = {}
+starts[1].options.on_complete(true, "/cache/long4.epub")
+starts = {}
+if scheduled[1] then scheduled[1].callback() end
+expect(#starts == 0, "the window is full: nothing beyond chapter 4")
+
+-- Another chapter is opened meanwhile: the chain stops (that chapter starts its own window).
+long_book.cached_chapters["4"], existing["/cache/long4.epub"] = nil, nil
+starts, scheduled = {}, {}
+host:maybePrefetchNextChapter("long")
+host.ui.document.file = "/cache/long2.epub"
+starts[1].options.on_complete(true, "/cache/long4.epub")
+local before_chain = #starts
+if scheduled[1] then scheduled[1].callback() end
+expect(#starts == before_chain, "no chain for a chapter that is not open any more")
+host.ui.document.file = "/cache/long1.epub"
+
+-- The immediate next chapter keeps its notices when it is the one downloaded.
+long_book.cached_chapters["2"], existing["/cache/long2.epub"] = nil, nil
+starts, notices = {}, {}
+host:maybePrefetchNextChapter("long")
+expect(starts[1].chapters[1] == long[2] and starts[1].options.start_delay == 0.7, "next chapter first, with its notice")
+starts[1].options.on_start()
+expect(#notices == 1, "start notice for the next chapter")
+cache.prefetch_chapter_count = nil
 
 notices = {}
 expect(not host:onAiReadSyncProgress(),

@@ -216,6 +216,10 @@ local zh = {
     ["Upload progress on close"] = "关闭时上传进度",
     ["Reading progress: %1 books"] = "阅读进度：%1 本",
     ["KOReader typesetting"] = "KOReader 排版设置",
+    ["Off"] = "关闭",
+    ["1 chapter"] = "1 章",
+    ["Download the next %1 chapters in the background"] = "在后台提前下载后面 %1 章",
+    ["Chapters to prefetch: %1"] = "预加载章节数：%1",
     ["The book's percentage, after the page numbers"] = "全书百分比，显示在页码后面",
     ["Open books where you left off on other devices; reading time is reported after this check"] =
         "打开书时跳到其他设备读到的位置；确认进度后才会上报阅读时长",

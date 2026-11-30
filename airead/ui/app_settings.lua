@@ -112,6 +112,64 @@ function M:setProgressPull(on) set_sync(self, "pull_on_open", on) end
 function M:progressUploadOn() return sync_settings(self).upload_on_close == true end
 function M:setProgressUpload(on) set_sync(self, "upload_on_close", on) end
 
+-- 相邻章节预加载: how many chapters after the one being read are kept downloaded.
+local PREFETCH_COUNTS = { 1, 10, 50, 100 }
+
+local function prefetch_count_label(count)
+    return count == 1 and _("1 chapter") or T(_("%1 chapters"), count)
+end
+
+function M:prefetchCount()
+    local cache = self.settings:get("cache", {})
+    local count = type(cache) == "table" and tonumber(cache.prefetch_chapter_count) or nil
+    return math.max(1, math.floor(count or 1))
+end
+
+function M:setPrefetchCount(count)
+    local cache = self.settings:get("cache", {})
+    cache = type(cache) == "table" and cache or {}
+    cache.prefetch_chapter_count = count
+    self.settings:set("cache", cache)
+    self.settings:flush()
+end
+
+function M:prefetchSubtitle()
+    if not self:prefetchOn() then return _("Off") end
+    local count = self:prefetchCount()
+    if count == 1 then return _("Download the next chapter in the background") end
+    return T(_("Download the next %1 chapters in the background"), count)
+end
+
+--- 相邻章节预加载 chooser: off, or 1 / 10 / 50 / 100 chapters ahead (turning it on asks first,
+--- as the switch did: it uses a background process, network and storage).
+function M:choosePrefetch(shell)
+    local on, current = self:prefetchOn(), self:prefetchCount()
+    local dialog
+    local function choose(count)
+        UIManager:close(dialog)
+        local function apply()
+            if count then self:setPrefetchCount(count) end
+            self:setPrefetch(count ~= nil)
+            if shell then shell:refresh() end
+        end
+        if count == nil or on then return apply() end
+        UIManager:show(require("ui/widget/confirmbox"):new{
+            text = _("Automatic prefetch runs in a background process and uses extra network and storage. Enable it?"),
+            ok_text = _("Confirm"),
+            ok_callback = apply,
+        })
+    end
+    local buttons = { { { text = (on and "" or "✓ ") .. _("Off"), callback = function() choose(nil) end } } }
+    for _i, count in ipairs(PREFETCH_COUNTS) do
+        buttons[#buttons + 1] = { {
+            text = ((on and count == current) and "✓ " or "") .. prefetch_count_label(count),
+            callback = function() choose(count) end,
+        } }
+    end
+    dialog = require("ui/widget/buttondialog"):new{ title = _("Preload the next chapter"), buttons = buttons }
+    UIManager:show(dialog)
+end
+
 --- 相邻章节预加载 (the open-source switch; turning it off stops running prefetch).
 function M:setPrefetch(on)
     local cache = self.settings:get("cache", {})
@@ -251,19 +309,8 @@ function M:readingSettingsRows(shell)
         { title = _("Two columns in landscape"), subtitle = _("Two columns when the screen is wide, one when it is tall"),
             get = function() return self:dualColumnOn() end,
             set = function(value) self:setDualColumn(value) end },
-        { title = _("Preload the next chapter"), subtitle = _("Download the next chapter in the background"),
-            get = function() return self:prefetchOn() end,
-            set = function(value)
-                if not value then return self:setPrefetch(false) end
-                UIManager:show(require("ui/widget/confirmbox"):new{
-                    text = _("Automatic prefetch runs in a background process and uses extra network and storage. Enable it?"),
-                    ok_text = _("Confirm"),
-                    ok_callback = function()
-                        self:setPrefetch(true)
-                        if shell then shell:refresh() end
-                    end,
-                })
-            end },
+        { title = _("Preload the next chapter"), subtitle_func = function() return self:prefetchSubtitle() end,
+            link = function() self:choosePrefetch(shell) end },
         { title = _("Pull progress on open"),
             subtitle = _("Open books where you left off on other devices; reading time is reported after this check"),
             get = function() return self:progressPullOn() end,
