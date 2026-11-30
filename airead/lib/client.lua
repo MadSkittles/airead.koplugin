@@ -5,6 +5,7 @@ local http = require("socket.http")
 local Cookie = require("airead.lib.cookie")
 local WeRead = require("airead.lib.protocol")
 local SafetyGuard = require("airead.lib.safety_guard")
+local RateLimit = require("airead.lib.rate_limit")
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then
@@ -180,6 +181,8 @@ local function clear_cross_origin_headers(headers)
 end
 
 function Client:new(settings)
+    -- The shared cooldown lives next to the plugin's data (workers see it too).
+    if type(settings) == "table" and settings.data_dir then RateLimit.configure(settings.data_dir) end
     return setmetatable({
         settings = settings,
     }, self)
@@ -232,6 +235,11 @@ function Client:request(opts)
         -- before anything is sent. Inactive (no-op) on normal installs.
         local refusal = SafetyGuard.check(opts.method or (body and "POST" or "GET"), opts.url, body)
         if refusal then error(refusal, 0) end
+    end
+    -- WeRead said to slow down: nothing goes to it until the cooldown ends.
+    local to_weread = is_weread_url(opts.url)
+    if to_weread and RateLimit.active() then
+        error(RateLimit.ERROR .. ": " .. tostring(opts.url):gsub("%?.*$", ""), 0)
     end
     local response
     local headers = {
@@ -324,6 +332,16 @@ function Client:request(opts)
     end
 
     local code = tonumber(raw_code)
+    if to_weread then
+        -- Too fast: HTTP 429, or a rate-limit errcode in a (small) JSON answer.
+        local errcode = type(response) == "string" and #response < 4096
+            and response:match('"err[Cc]ode"%s*:%s*(%-?%d+)') or nil
+        if code == 429 or RateLimit.code(errcode) then
+            local ends = RateLimit.hit(header_value(resp_headers, "retry-after"))
+            logger.warn("WeRead rate limit: requests wait until", os.date("%H:%M:%S", ends),
+                "code=", tostring(code), "errcode=", tostring(errcode))
+        end
+    end
     if code and code >= 400 then
         log_response("HTTP response failed:", {
             method = req_opts.method,
