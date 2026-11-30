@@ -266,6 +266,9 @@ function ShelfTab:buildTile(tile, g)
             mp = tostring(book.bookId or ""):sub(1, 7) == "MP_WXS_",
             private = book.secret == 1 or book.secret == true,
             finished = book.finishReading == 1 or book.finishReading == true,
+            -- Downloaded books: where they were left (finished ones show their mark instead).
+            progress = not on_select and not (book.finishReading == 1 or book.finishReading == true)
+                and tonumber(book.localPercent) or nil,
             -- Tap: read (closed-source App); long press: the details page.
             callback = on_select or function() host:appReadBook(book) end,
             hold_callback = not on_select and function() host:appOpenBook(book) end or nil,

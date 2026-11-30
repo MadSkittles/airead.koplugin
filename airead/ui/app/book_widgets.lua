@@ -132,6 +132,19 @@ function PrivateBadge:free()
     if self.mask then self.mask:free() end
 end
 
+-- Reading progress in a cover's bottom-right corner: white text on a small black pill.
+local function progress_badge(percent)
+    return FrameContainer:new{
+        background = Theme.black,
+        bordersize = 0,
+        radius = px(4),
+        padding = 0,
+        padding_left = px(4),
+        padding_right = px(4),
+        W.text(tostring(math.floor(percent)) .. "%", Theme.font_status - 1, { bold = true, color = Theme.white }),
+    }
+end
+
 local function overlay(width, height, base, extras)
     local group = OverlapGroup:new{ dimen = Geom:new{ w = width, h = height }, allow_mirroring = false, base }
     for _i, extra in ipairs(extras or {}) do group[#group + 1] = extra end
@@ -221,7 +234,7 @@ function B.mpCover(opts)
 end
 
 --- One bookshelf cell: cover (or placeholder), badges, one-line bold title.
--- opts: { title, cover_path, width, cover_height, private, finished, selected,
+-- opts: { title, cover_path, width, cover_height, private, finished, selected, progress (percent),
 --         contain, mp (public account: card with its avatar), callback, hold_callback }
 function B.coverTile(opts)
     local w, h = opts.width, opts.cover_height
@@ -232,6 +245,12 @@ function B.coverTile(opts)
     if opts.private then
         local badge = PrivateBadge:new{ size = math.floor(w * 0.22) }
         badge.overlap_offset = { 0, h - badge.size }
+        extras[#extras + 1] = badge
+    end
+    if opts.progress and opts.selected == nil then
+        local badge = progress_badge(opts.progress)
+        local size = badge:getSize()
+        badge.overlap_offset = { w - size.w - px(3), h - size.h - px(3) }
         extras[#extras + 1] = badge
     end
     if opts.selected ~= nil then

@@ -6,7 +6,9 @@ build(snapshot, opts) turns a /shelf/sync snapshot into ordered tiles:
   { kind = "folder", key, label, books, time, top, order }  -- user shelf group (archive)
   { kind = "mp",     key, label, books, time, top, order }  -- public-account books (MP_WXS_*)
   { kind = "local",  key, label, books, time, top, order }  -- 本机书籍 (opts.local_books)
-Order: pinned (isTop) first, then most recently read; ties keep server order.
+Order: pinned (isTop) first, then the books read on this device (localReadTime, from KOReader's
+history), the most recent first, then the others by the cloud's last reading (readUpdateTime);
+ties keep server order.
 Counts follow the official skill rule (weread-skills shelf.md):
   private = books/albums with secret == 1, plus 1 when the mp article-collection entry exists
   public  = the remaining books/albums
@@ -32,8 +34,15 @@ local function read_time(book)
     return tonumber(book.readUpdateTime or book.read_update_time or book.updateTime) or 0
 end
 
+-- When the book was last read on this device (0: never).
+local function local_time(book)
+    return tonumber(book.localReadTime) or 0
+end
+
 local function sort_recent(list, position)
     table.sort(list, function(a, b)
+        local la, lb = local_time(a), local_time(b)
+        if la ~= lb then return la > lb end
         local ta, tb = read_time(a), read_time(b)
         if ta ~= tb then return ta > tb end
         return (position[a] or 0) < (position[b] or 0)
@@ -71,6 +80,7 @@ function ShelfModel.build(snapshot, opts)
                 key = "archive:" .. tostring(archive.archiveId or archive.name or index),
                 label = type(archive.name) == "string" and archive.name or "",
                 books = members,
+                local_time = local_time(members[1]),
                 time = read_time(members[1]),
                 top = top,
                 order = position[members[1]] or 0,
@@ -100,12 +110,15 @@ function ShelfModel.build(snapshot, opts)
     if #mp_books > 0 then
         -- Placed by its latest reading (followed accounts: when last opened here); a folder of
         -- followed accounts never opened goes by when they were fetched, so it is easy to find.
-        local time = 0
-        for _i, book in ipairs(mp_books) do time = math.max(time, read_time(book)) end
+        local time, here = 0, 0
+        for _i, book in ipairs(mp_books) do
+            time = math.max(time, read_time(book))
+            here = math.max(here, local_time(book))
+        end
         if time == 0 and followed > 0 then time = tonumber(snapshot.mp_subscribed_at) or 0 end
         tiles[#tiles + 1] = {
             kind = "mp", key = "mp", label = opts.mp_label or "",
-            books = mp_books, time = time, top = false,
+            books = mp_books, local_time = here, time = time, top = false,
             order = position[mp_books[1]] or (#books + 1),
         }
     end
@@ -114,7 +127,7 @@ function ShelfModel.build(snapshot, opts)
         local id = book_id(book)
         if id and not is_mp(book) and not grouped[id] then
             tiles[#tiles + 1] = {
-                kind = "book", key = "book:" .. id, book = book,
+                kind = "book", key = "book:" .. id, book = book, local_time = local_time(book),
                 time = read_time(book), top = truthy(book.isTop), order = position[book] or 0,
             }
         end
@@ -133,12 +146,13 @@ function ShelfModel.build(snapshot, opts)
         sort_recent(members, position)
         tiles[#tiles + 1] = {
             kind = "local", key = "local", label = opts.local_label or "", books = members,
-            time = latest, top = false, order = #books + 1,
+            local_time = latest, time = latest, top = false, order = #books + 1,
         }
     end
 
     table.sort(tiles, function(a, b)
         if a.top ~= b.top then return a.top end
+        if a.local_time ~= b.local_time then return a.local_time > b.local_time end
         if a.time ~= b.time then return a.time > b.time end
         return a.order < b.order
     end)

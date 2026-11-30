@@ -172,4 +172,14 @@ f = fixture({ books = open_books, open_book = "a", document = document,
 f.sync:on_reader_ready()
 expect(f.values.books.a.pending_upload_position == nil, "a newer cloud write replaces the pending position")
 expect(#f.choices == 1 and #f.uploads == 0, "the usual conflict question, nothing sent")
+-- Closing a book keeps where it was left, for the progress shown on the shelf.
+f = fixture({ books = open_books, open_book = "a", document = document,
+    remotes = { a = remote("a", 11, 10, 5, 900) } })
+open_books.a.pending_upload_position = nil
+f.sync:on_reader_ready()
+f.values.books.a.last_local_position = nil
+f.sync:on_close_document()
+expect(type(f.values.books.a.last_local_position) == "table"
+    and f.values.books.a.last_local_position.percent ~= nil, "the position at closing is kept")
+
 print(("progress_pending_spec: %d checks"):format(checks))

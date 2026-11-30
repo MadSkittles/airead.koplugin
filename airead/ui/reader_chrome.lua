@@ -250,6 +250,7 @@ function M:teardownWeReadReaderChrome()
     self._chrome_toolbar = nil
     self._chrome_book_id = nil
     self._chrome_local = nil
+    self._chrome_footer_chapter = nil
     self:uninstallWeReadMenuTaps()
     self:uninstallWeReadFooter()
     self:uninstallWeReadBookmarkSync()
@@ -467,7 +468,8 @@ end
 -- crengine reserves for its own header line, which we switch on for WeRead books only.
 
 -- Status items and their defaults (every item shown; no per-minute refresh).
-local STATUS_DEFAULTS = { top_bar = true, time = true, battery = true, wifi = true, page = true, auto_refresh = false }
+local STATUS_DEFAULTS = { top_bar = true, time = true, battery = true, wifi = true, page = true, percent = true,
+    auto_refresh = false }
 
 function M:chromeStatus()
     local raw = chrome_settings(self).status
@@ -644,6 +646,31 @@ function M:uninstallWeReadFooter()
     end
 end
 
+-- The chapter context of the footer's percent, worked out once per document (false: none, e.g.
+-- a local book: its own pages count).
+function M:chromeFooterChapter()
+    if self._chrome_footer_chapter == nil then
+        local ok, chapter = pcall(self.chromeChapterContext, self)
+        self._chrome_footer_chapter = ok and chapter or false
+    end
+    return self._chrome_footer_chapter or nil
+end
+
+--- The footer's right side: "25 / 100" (页码) and the book's percentage (阅读进度).
+function M:chromeFooterRightText(page, count, status)
+    local parts = {}
+    if status.page then parts[#parts + 1] = string.format("%d / %d", page, count) end
+    if status.percent then
+        local ctx = { page = page, page_count = count }
+        local chapter = self:chromeFooterChapter()
+        if chapter then
+            ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
+        end
+        parts[#parts + 1] = ReadingModel.percent_text(ReadingModel.book_percent(ctx))
+    end
+    return table.concat(parts, "  ")
+end
+
 function M:paintWeReadFooter(footer, bb, x, y)
     local Theme = require("airead.ui.app.theme")
     local TextWidget = require("ui/widget/textwidget")
@@ -656,9 +683,7 @@ function M:paintWeReadFooter(footer, bb, x, y)
     local status = self:chromeStatus()
     local left = TextWidget:new{ text = status.time and os.date("%H:%M") or "", face = face, padding = 0 }
     local page, count = self.ui:getCurrentPage() or 1, self.ui.document:getPageCount() or 1
-    local right = TextWidget:new{
-        text = status.page and string.format("%d / %d", page, count) or "", face = face, padding = 0,
-    }
+    local right = TextWidget:new{ text = self:chromeFooterRightText(page, count, status), face = face, padding = 0 }
     local text_y = top + math.floor((height - left:getSize().h) / 2)
     left:paintTo(bb, x + margin, text_y)
     right:paintTo(bb, x + width - margin - right:getSize().w, text_y)
@@ -1214,6 +1239,7 @@ function M:statusSettingsPage()
         { key = "wifi", title = _("Wi-Fi status"),
             subtitle = _("Top right while reading; does not check the internet connection") },
         { key = "page", title = _("Page numbers"), subtitle = _("Bottom right while reading") },
+        { key = "percent", title = _("Reading progress"), subtitle = _("The book's percentage, after the page numbers") },
         { key = "auto_refresh", title = _("Refresh every minute"),
             subtitle = _("For the home page and reading; by default they update when you turn pages") },
     }

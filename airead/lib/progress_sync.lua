@@ -1118,6 +1118,10 @@ end
 
 function ProgressSync:on_close_document()
     local position = self:capture_local() or self.local_position
+    -- Where the book was left (the shelf shows it as the reading progress).
+    if type(position) == "table" and (position.book_id or self.current_book_id) then
+        self:_persist(position.book_id or self.current_book_id, { last_local_position = position })
+    end
     if position and self.verified
         and self:_config().upload_on_close == true then
         if not self.local_position

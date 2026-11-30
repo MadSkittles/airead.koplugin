@@ -137,8 +137,9 @@ end
 expect(local_tile and local_tile.key == "local" and local_tile.label == "本机书籍" and #local_tile.books == 2,
     "local folder tile")
 expect(local_tile.books[1].title == "Y", "local books, most recently read first")
-expect(local_tile.time == 350 and with_local.tiles[local_index - 1].key == "book:5"
-    and with_local.tiles[local_index + 1].key == "book:2", "placed by its latest read time")
+-- Read on this device: before the books read elsewhere, after the pinned one.
+expect(local_tile.time == 350 and with_local.tiles[local_index - 1].key == "book:3"
+    and with_local.tiles[local_index + 1].key == "book:5", "placed among the books read here")
 local without_local = Model.build({ books = books, archives = {} })
 expect(with_local.public == without_local.public and with_local.private == without_local.private
     and with_local.total == without_local.total, "counts ignore local books")
@@ -147,4 +148,32 @@ local unread_local = Model.build({ books = books }, { local_books = { { local_pa
 expect(unread_local.tiles[#unread_local.tiles].kind == "local", "never-read local books come last")
 expect(#Model.build({ books = books }, { local_books = {} }).tiles == #Model.build({ books = books }).tiles,
     "no folder without local books")
+-- 本机最近阅读: books read on this device come first, the most recent first; the others keep the
+-- cloud's order after them. Pinned books stay first.
+local function order_of(model)
+    local out = {}
+    for _i, tile in ipairs(model.tiles) do out[#out + 1] = tile.key end
+    return table.concat(out, ",")
+end
+local local_first = Model.build({ books = {
+    { bookId = "1", readUpdateTime = 900 },
+    { bookId = "2", readUpdateTime = 100, localReadTime = 500 },
+    { bookId = "3", readUpdateTime = 50, localReadTime = 800 },
+    { bookId = "4", readUpdateTime = 300 },
+    { bookId = "5", readUpdateTime = 10, isTop = 1 },
+} })
+expect(order_of(local_first) == "book:5,book:3,book:2,book:1,book:4", order_of(local_first))
+-- A group goes by its most recent local reading; inside it the same order.
+local grouped = Model.build({ books = {
+    { bookId = "1", readUpdateTime = 900 },
+    { bookId = "2", readUpdateTime = 100, localReadTime = 500 },
+    { bookId = "3", readUpdateTime = 800 },
+}, archives = { { archiveId = 1, name = "G", bookIds = { "2", "3" } } } })
+expect(order_of(grouped) == "archive:1,book:1", order_of(grouped))
+expect(grouped.tiles[1].books[1].bookId == "2", "inside the group: read here first")
+-- 本机书籍 count as read here.
+local local_folder = Model.build({ books = { { bookId = "1", readUpdateTime = 900 } } },
+    { local_books = { { local_path = "/a.epub", title = "A", readUpdateTime = 300 } }, local_label = "本机书籍" })
+expect(order_of(local_folder) == "local,book:1", order_of(local_folder))
+
 print(("app_shelf_model_spec: %d checks"):format(checks))

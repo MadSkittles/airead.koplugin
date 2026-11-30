@@ -120,12 +120,55 @@ function M:getAppShelfSnapshot()
             for _i, account in ipairs(subscribed.accounts) do
                 local record = type(records) == "table" and records[account.bookId] or nil
                 account.readUpdateTime = type(record) == "table" and tonumber(record.updated_at) or nil
+                account.localReadTime = account.readUpdateTime
             end
             self.app_shelf_snapshot.mp_subscribed = subscribed.accounts
             self.app_shelf_snapshot.mp_subscribed_at = tonumber(subscribed.fetched_at)
         end
+        -- 本机最近阅读 orders the shelf; downloaded books show where they were left.
+        local here = self:appLocalReadTimes()
+        local records = self.settings:get("books", {})
+        for _i, book in ipairs(self.app_shelf_snapshot.books) do
+            local id = tostring(book.bookId or book.book_id or "")
+            book.localReadTime = here[id]
+            local record = type(records) == "table" and records[id] or nil
+            local position = type(record) == "table" and record.last_local_position or nil
+            if type(position) == "table" and tonumber(position.percent) and self:hasCachedBookFiles(record) then
+                book.localPercent = math.floor(tonumber(position.percent))
+            end
+        end
     end
     return self.app_shelf_snapshot
+end
+
+--- When each book was last read on this device: the newest of KOReader's history entries in
+-- the book's download folder (book id -> epoch).
+function M:appLocalReadTimes()
+    local ok, ReadHistory = pcall(require, "readhistory")
+    local hist = ok and type(ReadHistory) == "table" and ReadHistory.hist or nil
+    if type(hist) ~= "table" or #hist == 0 then return {} end
+    local BookStore = require("airead.lib.book_store")
+    local folders = {}
+    for id, record in pairs(self.settings:get("books", {})) do
+        local ok_dir, dir = pcall(BookStore.cache_dir, self.settings, id, record)
+        if ok_dir and type(dir) == "string" and dir ~= "" then
+            folders[#folders + 1] = { prefix = dir .. "/", id = tostring(id) }
+        end
+    end
+    local times = {}
+    for _i, item in ipairs(hist) do
+        local file = type(item) == "table" and item.file or nil
+        local time = type(item) == "table" and tonumber(item.time) or nil
+        if type(file) == "string" and time then
+            for _j, folder in ipairs(folders) do
+                if file:sub(1, #folder.prefix) == folder.prefix then
+                    if time > (times[folder.id] or 0) then times[folder.id] = time end
+                    break
+                end
+            end
+        end
+    end
+    return times
 end
 
 function M:appShelfIsEmpty()

@@ -121,6 +121,11 @@ local function has_values(value)
     return next(value) ~= nil
 end
 
+--- The folder a book's downloaded files are kept in.
+function BookStore.cache_dir(settings, book_id, book)
+    return resolved_dir(settings, book_id, book)
+end
+
 function BookStore.load(settings, book_id, index)
     local book = {}
     merge(book, index)

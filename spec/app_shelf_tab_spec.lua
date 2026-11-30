@@ -39,4 +39,16 @@ widget.callback()
 widget.hold_callback()
 expect(table.concat(calls, ",") == "read " .. tile.book.bookId .. ",details " .. tile.book.bookId,
     table.concat(calls, ","))
+-- Downloaded books show where they were left (not when finished, not while selecting).
+local function tile_for(book)
+    snapshot = { books = { book }, archives = {} }
+    local shelf = ShelfTab:new({ getAppShelfSnapshot = function() return snapshot end,
+        appCoverPath = function() return nil end })
+    return shelf:buildTile(shelf:data().tiles[1], { tile_w = 100, cover_h = 144, title_w = 85 })
+end
+expect(tile_for({ bookId = "7", title = "G", localPercent = 37 }).progress == 37, "progress on the cover")
+expect(tile_for({ bookId = "7", title = "G", localPercent = 37, finishReading = 1 }).progress == nil,
+    "finished books show their mark instead")
+expect(tile_for({ bookId = "7", title = "G" }).progress == nil, "not downloaded: nothing")
+
 print(("app_shelf_tab_spec: %d checks"):format(checks))

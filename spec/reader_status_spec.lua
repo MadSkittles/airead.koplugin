@@ -94,4 +94,24 @@ local writes, before_close = header_writes, #events
 host:removeWeReadTopBar(true)
 expect(#events == before_close and header_writes == writes, "closing sends no SetStatusLine and keeps crengine as is")
 expect(host.view.view_modules.airead_topbar == nil and not host._weread_topbar, "closing removes the painter")
+-- 阅读进度百分比: on by default, a switch on the status bar page, shown after the page numbers.
+package.preload["airead.ui.app.toggle_page"] = function()
+    return { new = function(_self, title, rows) return { title = title, rows = rows } end }
+end
+require("airead.ui.app.theme").ref = function(units) return units end
+expect(host:chromeStatus().percent == true, "percent on by default")
+local status_rows = {}
+for _i, row in ipairs(host:statusSettingsPage().rows) do status_rows[#status_rows + 1] = row.title end
+expect(table.concat(status_rows, ",") == "Top title bar,Time,Battery,Wi-Fi status,Page numbers,Reading progress,"
+    .. "Refresh every minute", table.concat(status_rows, ","))
+host._chrome_footer_chapter = false -- no chapter context (a local book): the file's own pages
+expect(host:chromeFooterRightText(25, 100, { page = true, percent = true }) == "25 / 100  25%",
+    host:chromeFooterRightText(25, 100, { page = true, percent = true }))
+expect(host:chromeFooterRightText(25, 100, { page = false, percent = true }) == "25%", "percent only")
+expect(host:chromeFooterRightText(25, 100, { page = true, percent = false }) == "25 / 100", "pages only")
+expect(host:chromeFooterRightText(25, 100, {}) == "", "neither")
+-- One chapter file of a ten-chapter book: the book's percent, not the file's.
+host._chrome_footer_chapter = { index = 3, count = 10, full_book = false }
+expect(host:chromeFooterRightText(1, 20, { percent = true }) == "20%", host:chromeFooterRightText(1, 20, { percent = true }))
+
 print(("reader_status_spec: %d checks"):format(checks))
