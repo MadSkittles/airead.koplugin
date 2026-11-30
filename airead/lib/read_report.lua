@@ -168,6 +168,10 @@ local function response_summary(client, result, http_code)
     return table.concat(parts, ", ")
 end
 
+-- One reading-time ticker per KOReader process. Each FileManager and ReaderUI has its own plugin
+-- instance and ReadReport; the newest start owns the ticker, an older one stops at its next tick.
+local owner = { report = nil }
+
 function ReadReport:new(options)
     options = options or {}
     assert(options.settings, "read report settings are required")
@@ -354,8 +358,13 @@ function ReadReport:maybe_start(reason)
 end
 
 function ReadReport:start(reason)
-    if self.task then
+    if self.task and owner.report == self then
         return true
+    end
+    if self.task then
+        -- Another instance took over meanwhile: start afresh as the owner.
+        self.scheduler:unschedule(self.task)
+        self.task = nil
     end
     local book_id, title, source = self:resolve_target()
     if not self:_config().enabled or self.suspended or not book_id then
@@ -376,9 +385,18 @@ function ReadReport:start(reason)
         if self.generation ~= generation or self.task ~= task then
             return
         end
+        if owner.report ~= self then
+            -- A newer instance reports now (this one belongs to a closed shelf or book).
+            self.task = nil
+            self.state = "stopped"
+            self.stop_reason = "superseded"
+            log("info", "reading time report handed over to a newer instance")
+            return
+        end
         self:_tick(generation, task)
     end
     self.task = task
+    owner.report = self
     self.scheduler:scheduleIn(self:_interval(), task)
     log("info", "reading time report started:",
         "reason=", reason or "unknown",
@@ -395,6 +413,7 @@ function ReadReport:stop(reason)
         self.scheduler:unschedule(self.task)
         self.task = nil
     end
+    if owner.report == self then owner.report = nil end
     if self.job then
         self:_abandon_job(self.job)
     end
