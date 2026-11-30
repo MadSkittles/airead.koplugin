@@ -2,6 +2,7 @@
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Content = require("airead.lib.content")
+local Fs = require("airead.lib.fs")
 local logger = require("airead.lib.logger")
 local PathChooser = require("ui/widget/pathchooser")
 local Scan = require("airead.lib.scan")
@@ -36,7 +37,7 @@ function M:validateDownloadDir(path)
         return false, _("Invalid path.")
     end
     if not lfs.attributes(path, "mode") then
-        os.execute("mkdir -p " .. string.format("%q", path))
+        Fs.make_dir(path)
         if not lfs.attributes(path, "mode") then
             return false, _("Directory does not exist and could not be created.")
         end
@@ -199,7 +200,7 @@ function M:moveBookDir(src, dst)
     end
     local parent = dst:match("^(.*)/[^/]+$")
     if parent then
-        os.execute("mkdir -p " .. string.format("%q", parent))
+        Fs.make_dir(parent)
     end
     local status = os.execute("mv -f " .. string.format("%q", src) .. " " .. string.format("%q", dst))
     if status == true or status == 0 then

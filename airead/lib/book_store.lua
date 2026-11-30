@@ -2,6 +2,8 @@ local ok_json, json = pcall(require, "json")
 if not ok_json then
     ok_json, json = pcall(require, "rapidjson")
 end
+local Crypto = require("airead.lib.crypto")
+local Fs = require("airead.lib.fs")
 
 local BookStore = {}
 
@@ -82,18 +84,31 @@ local function decode(value)
     return json:decode(value)
 end
 
+-- What this process knows is in each record file (path -> length and FNV-1a of the content).
+-- Settings:set("books") saves every record, so without it each save rewrote every book's files.
+local on_disk = {}
+
+local function fingerprint(content)
+    return #content .. ":" .. Crypto.fnv1a32(content)
+end
+
 local function read_json(path)
     local file = io.open(path, "rb")
     if not file then return nil end
     local content = file:read("*a")
     file:close()
+    on_disk[path] = fingerprint(content)
     local ok, value = pcall(decode, content)
     return ok and type(value) == "table" and value or nil
 end
 
-local function write_json(path, value)
+local function write_json(path, value, dir)
     local ok, content = pcall(encode, value)
     if not ok then return false, content end
+    -- Unchanged and still there (cache cleanup may have removed it): nothing to write.
+    local known = fingerprint(content)
+    if on_disk[path] == known and Fs.size(path) == #content then return true end
+    if dir and not Fs.make_dir(dir) then return false, "cannot create " .. dir end
     local tmp_path = path .. ".tmp"
     local file, err = io.open(tmp_path, "wb")
     if not file then return false, err end
@@ -106,9 +121,16 @@ local function write_json(path, value)
     local rename_ok, rename_err = os.rename(tmp_path, path)
     if not rename_ok then
         os.remove(tmp_path)
+        on_disk[path] = nil
         return false, rename_err
     end
+    on_disk[path] = known
     return true
+end
+
+local function remove_file(path)
+    os.remove(path)
+    on_disk[path] = nil
 end
 
 local function merge(target, source)
@@ -141,7 +163,6 @@ end
 function BookStore.save(settings, book_id, book)
     book = type(book) == "table" and book or {}
     local dir = resolved_dir(settings, book_id, book)
-    os.execute("mkdir -p " .. string.format("%q", dir))
 
     local metadata = { book_id = book.book_id or book.bookId or tostring(book_id) }
     local reading_state = {}
@@ -156,19 +177,20 @@ function BookStore.save(settings, book_id, book)
         end
     end
 
-    local ok, err = write_json(dir .. "/metadata.json", metadata)
+    -- Each part is written only when it changed (the folder is made then, without a shell).
+    local ok, err = write_json(dir .. "/metadata.json", metadata, dir)
     if not ok then return false, err end
     if has_values(reading_state) then
-        ok, err = write_json(dir .. "/reading_state.json", reading_state)
+        ok, err = write_json(dir .. "/reading_state.json", reading_state, dir)
         if not ok then return false, err end
     else
-        os.remove(dir .. "/reading_state.json")
+        remove_file(dir .. "/reading_state.json")
     end
     if has_values(articles) then
-        ok, err = write_json(dir .. "/articles.json", articles)
+        ok, err = write_json(dir .. "/articles.json", articles, dir)
         if not ok then return false, err end
     else
-        os.remove(dir .. "/articles.json")
+        remove_file(dir .. "/articles.json")
     end
     return true, { cache_dir = dir }
 end

@@ -65,6 +65,17 @@ for i = 1, 64 do
     md5_k[i] = math.floor(math.abs(math.sin(i)) * 4294967296)
 end
 
+--- FNV-1a (32-bit) of `str` as a signed integer, continuing from `h` (chain pieces without
+-- joining them). A fast fingerprint to notice changes, not a cryptographic hash.
+function Crypto.fnv1a32(str, h)
+    h = h or -2128831035 -- the offset basis 2166136261 as a signed 32-bit value
+    for index = 1, #str do
+        h = bxor(h, str:byte(index))
+        h = bit.tobit(lshift(h, 24) + h * 403) -- h * 16777619 (the FNV prime), exact in doubles
+    end
+    return h
+end
+
 function Crypto.md5_hex(message)
     message = tostring(message or "")
     local bit_len = #message * 8
