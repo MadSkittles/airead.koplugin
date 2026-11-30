@@ -37,7 +37,14 @@ local records = {
 local host = setmetatable({
     settings = {
         cache_dir = "/cache",
-        get = function(_self, key, default) if key == "books" then return records end return default end,
+        get = function(_self, key, default)
+            if key == "books" then error("the folders come from the index, not the records") end
+            return default
+        end,
+        book_dirs = function()
+            return { ["900001"] = "/cache/900001", ["900002"] = "/books/自选/二", ["900003"] = "/cache/900003",
+                ["MP_WXS_7"] = "/cache/MP_WXS_7" }
+        end,
     },
     library_db = {
         getShelf = function()
@@ -57,6 +64,7 @@ expect(times["900001"] == 600, "the latest of the book's files: " .. tostring(ti
 expect(times["900002"] == 700, "a book kept in its own folder")
 expect(times["900003"] == nil and times["9000011"] == nil, "no history, and no prefix mix-up")
 
+host.settings.get = function(_self, key, default) if key == "books" then return records end return default end
 local snapshot = host:getAppShelfSnapshot()
 local by_id = {}
 for _i, book in ipairs(snapshot.books) do by_id[book.bookId] = book end

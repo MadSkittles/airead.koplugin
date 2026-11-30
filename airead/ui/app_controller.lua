@@ -147,11 +147,10 @@ function M:appLocalReadTimes()
     local ok, ReadHistory = pcall(require, "readhistory")
     local hist = ok and type(ReadHistory) == "table" and ReadHistory.hist or nil
     if type(hist) ~= "table" or #hist == 0 then return {} end
-    local BookStore = require("airead.lib.book_store")
+    -- The folders from the index alone: no book record is read for this.
     local folders = {}
-    for id, record in pairs(self.settings:get("books", {})) do
-        local ok_dir, dir = pcall(BookStore.cache_dir, self.settings, id, record)
-        if ok_dir and type(dir) == "string" and dir ~= "" then
+    for id, dir in pairs(self.settings:book_dirs()) do
+        if type(dir) == "string" and dir ~= "" then
             folders[#folders + 1] = { prefix = dir .. "/", id = tostring(id) }
         end
     end
