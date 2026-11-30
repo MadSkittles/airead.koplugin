@@ -24,4 +24,10 @@ merged = Summary.with_reading_time({ total = 0 }, 0)
 expect(merged.total == 0 and merged.reading_seconds == 0, "nothing waiting")
 merged = Summary.with_reading_time(nil, 30)
 expect(merged.total == 1, "only reading time")
+
+-- Reading progress that could not be uploaded: one item per book (「阅读进度：1 本」).
+merged = Summary.with_progress({ total = 2, notes = 2 }, 3)
+expect(merged.total == 5 and merged.progress_books == 3 and merged.notes == 2, "progress books are items")
+merged = Summary.with_progress(nil, 0)
+expect(merged.total == 0 and merged.progress_books == 0, "no progress waiting")
 print(("app_sync_summary_spec: %d checks"):format(checks))

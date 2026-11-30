@@ -45,6 +45,7 @@ function M:openWeReaderApp(tab)
         end,
     }
     UIManager:show(self.app_shell)
+    UIManager:scheduleIn(1.5, function() self:appFlushPendingProgress() end)
 end
 
 --- Dispatcher action "airead_app" (gesture / key binding).
@@ -509,10 +510,35 @@ function M:showAppSettings()
 end
 
 --- 我的 → 同步阅读数据 subtitle: "待同步 N 项阅读数据 · 最近同步 11-12 16:52".
-function M:appSyncSubtitle()
-    local summary = require("airead.lib.app.sync_summary").with_reading_time(
+--- 同步阅读数据 counts: queued writes, offline reading time and books whose reading progress
+--- is waiting to be sent.
+function M:appPendingSummary()
+    local SyncSummary = require("airead.lib.app.sync_summary")
+    local summary = SyncSummary.with_reading_time(
         self.weReadPendingSummary and self:weReadPendingSummary() or { total = 0 },
         self.readingTimeBacklog and self:readingTimeBacklog() or 0)
+    return SyncSummary.with_progress(summary, self.progress_sync and self.progress_sync:pending_count() or 0)
+end
+
+--- Send reading progress that could not be uploaded earlier, quietly; refresh the App when
+--- something changed.
+function M:appFlushPendingProgress()
+    if not (self.progress_sync and self.progress_sync:pending_count() > 0) then return end
+    if not self:isNetworkConnected() then return end
+    self.progress_sync:flush_pending(function(result)
+        if result.sent + result.dropped > 0 and self.app_shell and not self.app_shell.closed then
+            self.app_shell:refresh()
+        end
+    end)
+end
+
+--- Wi-Fi is back: progress waiting to be sent goes out.
+function M:onNetworkConnected()
+    UIManager:scheduleIn(3, function() self:appFlushPendingProgress() end)
+end
+
+function M:appSyncSubtitle()
+    local summary = self:appPendingSummary()
     local head = summary.total > 0 and T(_("%1 items waiting to sync"), summary.total) or _("Nothing waiting to sync")
     if summary.last_sync then
         return head .. " · " .. T(_("Last synced %1"), os.date("%m-%d %H:%M", summary.last_sync))
@@ -532,11 +558,17 @@ function M:appSyncNow(view)
         return
     end
     local backlog = self.readingTimeBacklog and self:readingTimeBacklog() or 0
-    if (self:weReadPendingSummary().total or 0) == 0 and backlog == 0 then
+    local summary = self:appPendingSummary()
+    if summary.total == 0 then
         require("airead.ui.app.widgets").toast(_("Nothing waiting to sync"))
         return
     end
     require("airead.ui.app.widgets").toast(_("Syncing…"))
+    if summary.progress_books > 0 and self.progress_sync then
+        self.progress_sync:flush_pending(function()
+            if view.shell then view.shell:refresh() end
+        end)
+    end
     -- Offline reading time goes out a minute at a time (WeRead credits no faster).
     if backlog > 0 and self.startReadingTimeBackfill then self:startReadingTimeBackfill() end
     self:syncAllWeReadWrites(function()

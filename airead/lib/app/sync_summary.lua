@@ -1,6 +1,7 @@
 --[[--
 Counts for 同步阅读数据 (pure): the queued writes plus offline reading time waiting to be
-reported, which the closed-source page lists as one more item (「阅读时长：36 秒」).
+reported, which the closed-source page lists as one more item (「阅读时长：36 秒」), and books
+whose reading progress is waiting to be sent (「阅读进度：1 本」).
 ]]
 
 local M = {}
@@ -26,6 +27,15 @@ function M.with_reading_time(summary, reading_seconds)
     result.total = tonumber(result.total) or 0
     result.reading_seconds = math.max(0, math.floor(tonumber(reading_seconds) or 0))
     if result.reading_seconds > 0 then result.total = result.total + 1 end
+    return result
+end
+
+--- A copy of `summary` with progress_books, one item per book.
+function M.with_progress(summary, books)
+    local result = {}
+    for key, value in pairs(type(summary) == "table" and summary or {}) do result[key] = value end
+    result.progress_books = math.max(0, math.floor(tonumber(books) or 0))
+    result.total = (tonumber(result.total) or 0) + result.progress_books
     return result
 end
 

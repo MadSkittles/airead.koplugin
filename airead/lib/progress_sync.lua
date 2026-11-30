@@ -12,6 +12,11 @@ local RESUME_RECHECK_SECONDS = 5 * 60
 local PULL_RETRY_DELAY_SECONDS = 15
 local PULL_MAX_RETRIES = 3
 local BUSY_RETRY_SECONDS = 2
+-- A position whose upload failed is sent again later; it gives way to a cloud position written
+-- more than this many seconds after it was captured (device clocks are not exact), and is given
+-- up after this many refusals.
+local PENDING_NEWER_SLACK_SECONDS = 60
+local PENDING_MAX_FAILURES = 5
 local BUSY_RETRY_LIMIT = 10
 local SAME_THRESHOLD_PERCENT = 2
 local SOURCE_CONFLICT_THRESHOLD_PERCENT = 2
@@ -38,6 +43,20 @@ local function copy(value)
     local result = {}
     for key, item in pairs(value) do result[key] = copy(item) end
     return result
+end
+
+-- Seconds since the epoch (WeRead sometimes answers in milliseconds).
+local function epoch(value)
+    value = tonumber(value) or 0
+    if value > 1e12 then value = value / 1000 end
+    return value
+end
+
+-- The cloud was written after `pending` was captured: reading went on elsewhere.
+local function cloud_newer(pending, remote)
+    local captured = epoch(type(pending) == "table" and pending.captured_at)
+    local updated = epoch(type(remote) == "table" and remote.updated_at)
+    return captured > 0 and updated > captured + PENDING_NEWER_SLACK_SECONDS
 end
 
 local function is_mp_book(book_id)
@@ -830,6 +849,7 @@ function ProgressSync:_pull(options)
             last_pull_at = self.now(),
             last_sync_error = false,
         })
+        if self:_resend_pending(local_position, remote, context, options) then return end
         self:_resolve(local_position, remote, context, options)
     end, { silent_offline = true })
     if not started then
@@ -840,6 +860,135 @@ function ProgressSync:_pull(options)
         else
             self:_schedule_pull_retry(options, retry_token)
         end
+    end
+    return started == true
+end
+
+------------------------------------------------------------------------------
+-- Positions whose upload failed (pending_upload_position in the book record): only the newest
+-- per book is kept, and it is sent again without asking the reader anything.
+
+local CLEAR_PENDING = { pending_upload_position = false, pending_upload_reason = false,
+    pending_upload_failures = false }
+
+--- On open: when the cloud has not been written since this book's failed upload, the local
+--- position is the newest one and goes out without the conflict question. A newer cloud
+--- write replaces the pending position and the usual comparison decides.
+function ProgressSync:_resend_pending(local_position, remote, context, options)
+    local book = self.get_book(context.book_id)
+    local pending = type(book) == "table" and book.pending_upload_position
+    if type(pending) ~= "table" then return false end
+    if cloud_newer(pending, remote) then
+        self:_persist(context.book_id, CLEAR_PENDING)
+        log("info", "pending progress replaced by a newer cloud position:", "book=", context.book_id)
+        return false
+    end
+    self:_mark_verified(context.book_id, "pending_upload", local_position, remote)
+    self.dirty = true
+    self:_upload_snapshot(local_position, "pending_upload", options and options.manual == true)
+    return true
+end
+
+--- Books with a position waiting to be sent (同步阅读数据 counts them).
+function ProgressSync:pending_count()
+    local count = 0
+    for _id, book in pairs(self.settings:get("books", {})) do
+        if type(book) == "table" and type(book.pending_upload_position) == "table" then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+function ProgressSync:_pending_failed(book_id, err)
+    local book = self.get_book(book_id) or {}
+    local failures = (tonumber(book.pending_upload_failures) or 0) + 1
+    if failures >= PENDING_MAX_FAILURES then
+        local patch = copy(CLEAR_PENDING)
+        patch.last_sync_error = tostring(err or "upload_failed")
+        self:_persist(book_id, patch)
+        log("warn", "pending progress given up:", "book=", book_id, "error=", tostring(err))
+        return "dropped"
+    end
+    self:_persist(book_id, { pending_upload_failures = failures, last_sync_error = tostring(err or "upload_failed") })
+    log("warn", "pending progress kept:", "book=", book_id, "failures=", failures, "error=", tostring(err))
+    return "kept"
+end
+
+-- One book: "sent", "dropped" (the cloud is newer or already there, or given up), "kept" or
+-- "busy" (a report is running: try again later).
+function ProgressSync:_flush_one(book_id)
+    local book = self.get_book(book_id)
+    local pending = type(book) == "table" and book.pending_upload_position
+    if type(pending) ~= "table" then return "dropped" end
+    local ok_chapters, chapters = pcall(self.get_chapters, book)
+    local remote, fetch_error = self:_fetch_remote(book_id, ok_chapters and chapters or nil)
+    if not remote then return self:_pending_failed(book_id, fetch_error or "cloud progress unavailable") end
+    local newer = cloud_newer(pending, remote)
+    if newer or PositionMapper.same_position(pending, remote) then
+        self:_persist(book_id, CLEAR_PENDING)
+        log("info", "pending progress dropped:", "book=", book_id,
+            "reason=", newer and "cloud_newer" or "already_in_cloud")
+        return "dropped"
+    end
+    local ok, accepted, outcome = pcall(self.upload_position, book_id, copy(pending), 0)
+    if ok and accepted then
+        local patch = copy(CLEAR_PENDING)
+        patch.last_uploaded_position = pending
+        patch.last_upload_at = self.now()
+        patch.last_sync_error = false
+        self:_persist(book_id, patch)
+        log("info", "pending progress sent:", "book=", book_id, "percent=", tostring(pending.percent))
+        return "sent"
+    end
+    if ok and type(outcome) == "table" and outcome.error_kind == "busy" then return "busy" end
+    return self:_pending_failed(book_id, ok and type(outcome) == "table" and outcome.error or outcome)
+end
+
+--- Send again the positions whose upload failed, for every book but the open one (its reading
+--- session handles it). on_done({ sent, dropped, kept }). Quiet: nothing is shown.
+function ProgressSync:flush_pending(on_done)
+    local result = { sent = 0, dropped = 0, kept = 0 }
+    local open_book = tostring(self.detect_book() or "")
+    local queue = {}
+    for book_id, book in pairs(self.settings:get("books", {})) do
+        if type(book) == "table" and type(book.pending_upload_position) == "table" then
+            if tostring(book_id) == open_book then
+                result.kept = result.kept + 1
+            else
+                queue[#queue + 1] = tostring(book_id)
+            end
+        end
+    end
+    table.sort(queue)
+    if #queue == 0 or self.flushing or not self.is_online() then
+        result.kept = result.kept + #queue
+        if on_done then on_done(result) end
+        return false
+    end
+    self.flushing = true
+    local function finish()
+        self.flushing = false
+        if on_done then on_done(result) end
+    end
+    local started = self.run_online("progress_flush", function()
+        for index, book_id in ipairs(queue) do
+            local ok, outcome = pcall(self._flush_one, self, book_id)
+            if not ok then
+                log("warn", "pending progress failed:", "book=", book_id, "error=", tostring(outcome))
+                outcome = "kept"
+            end
+            if outcome == "busy" then
+                result.kept = result.kept + #queue - index + 1
+                break
+            end
+            result[outcome] = result[outcome] + 1
+        end
+        finish()
+    end, { silent_offline = true })
+    if not started then
+        result.kept = result.kept + #queue
+        finish()
     end
     return started == true
 end

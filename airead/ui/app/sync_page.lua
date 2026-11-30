@@ -5,8 +5,8 @@ with the last sync time, the pending items by kind as ruled rows (笔记与划�
 Sizes from the closed-source video (1.0.0): 36 px headline and rows, 81 px row pitch,
 78 px button with a 29 px label.
 
-host: weReadPendingSummary() -> { total, notes, bookmarks, interactions, books, last_sync },
-      readingTimeBacklog() -> offline reading seconds waiting to be reported,
+host: appPendingSummary() -> { total, progress_books, reading_seconds, notes, bookmarks,
+      interactions, books, last_sync } (queued writes, offline reading time, progress waiting),
       appSyncNow(view), showAppReadingTimeSettings()
 ]]
 
@@ -49,9 +49,7 @@ end
 
 function SyncPage:render(width, _height)
     local inner = width - 2 * px(Theme.margin)
-    -- Offline reading time waiting to be reported counts as one more item.
-    local summary = SyncSummary.with_reading_time(self.host:weReadPendingSummary(),
-        self.host.readingTimeBacklog and self.host:readingTimeBacklog() or 0)
+    local summary = self.host:appPendingSummary()
     local last = summary.last_sync and T(_("Last synced %1"), os.date("%Y-%m-%d %H:%M", summary.last_sync))
         or _("Not synced yet")
     local body = VerticalGroup:new{
@@ -65,6 +63,10 @@ function SyncPage:render(width, _height)
         W.hline(inner, Theme.light),
     }
     if summary.total > 0 then
+        -- Closed-source order: 阅读进度, 阅读时长, 笔记与划线, 书签, ..., 等待上传.
+        if (summary.progress_books or 0) > 0 then
+            body[#body + 1] = row(inner, T(_("Reading progress: %1 books"), summary.progress_books))
+        end
         if summary.reading_seconds > 0 then
             body[#body + 1] = row(inner, T(_("Reading time: %1"), SyncSummary.duration(summary.reading_seconds, _)))
         end
