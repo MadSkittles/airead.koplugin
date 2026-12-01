@@ -51,7 +51,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {2, function() tap(find_tappable(app.app_shell, "导入")) end},
     {1.5, function()
@@ -68,7 +68,7 @@ dev.run{
     end},
     {1, function()
         dev.log("GUIDE closed:", tostring(top_guide() == nil))
-        app:closeWeReaderApp()
+        app:closeAiReadApp()
         dev.done()
     end},
 }

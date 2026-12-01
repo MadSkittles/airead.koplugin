@@ -68,7 +68,7 @@ function ProfileTab:render(width, _height)
         W.entryRow(inner, "feedback", _("Feedback"), _("Report a problem and logs"),
             function() host:showAppFeedback() end),
         W.entryRow(inner, "arrow-left", _("Back to KOReader"), _("Exit the plugin, keep login and reading records"),
-            function() host:closeWeReaderApp() end),
+            function() host:closeAiReadApp() end),
     }
     return HorizontalGroup:new{ W.hspace(Theme.margin), body }
 end

@@ -53,7 +53,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
         app:showAppSettings()
     end},
     {1.5, function() tap_label(app.app_shell, "阅读设置") end},

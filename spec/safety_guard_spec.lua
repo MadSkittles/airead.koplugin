@@ -90,7 +90,7 @@ expect(Guard.check("GET", "https://weread.qq.com/web/bookListInCategory/rising?r
     "ranking book list was blocked")
 expect(Guard.check("GET", "https://weread.qq.com/web/categoryinfo?categoryId=100000&rank=0") == nil,
     "category info was blocked")
-expect(Guard.check("GET", "https://weread.qq.com/web/book/info?bookId=3300240559") == nil,
+expect(Guard.check("GET", "https://weread.qq.com/web/book/info?bookId=900301") == nil,
     "web book info was blocked")
 expect(Guard.check("GET", "https://weread.qq.com/web/dict/query?word=abc") == nil,
     "dictionary lookup was blocked")

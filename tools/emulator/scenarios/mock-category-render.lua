@@ -11,7 +11,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
         page = require("airead.ui.app.category_page"):new(app, { id = "x", title = "飙升榜", total = 3 }, true)
         page.has_more = false
         page.loadMore = function() end

@@ -57,7 +57,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
     end},
     {4, function() tap(find_tappable(app.app_shell, "设置"), "设置") end},
     {2, function()

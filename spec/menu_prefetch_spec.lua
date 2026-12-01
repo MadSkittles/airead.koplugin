@@ -292,7 +292,7 @@ local main_items = host:getMainMenuItems()
 expect(main_items[#main_items] and main_items[#main_items].text == "Settings",
     "about is no longer present in the outer menu")
 local opened_app, closed_menu = false, false
-host.openWeReaderApp = function() opened_app = true end
+host.openAiReadApp = function() opened_app = true end
 expect(main_items[1].text == "WeRead App", "the App entry is first in the file-manager menu")
 main_items[1].callback({ closeMenu = function() closed_menu = true end })
 expect(opened_app and closed_menu, "the App entry closes the menu and opens the App")

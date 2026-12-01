@@ -5,7 +5,7 @@ local plugin = dev.plugin()
 assert(plugin.settings.mock_endpoint, "mock-read must run in the mock profile")
 
 dev.run{
-    {0.2, function() plugin:openWeReaderApp("shelf") end},
+    {0.2, function() plugin:openAiReadApp("shelf") end},
     {5, function() dev.shot("mock-shelf") end},
     {0.2, function()
         local shelf = plugin.app_shell:tabView("shelf")

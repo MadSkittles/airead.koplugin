@@ -32,9 +32,6 @@ UA = (
     "Chrome/148.0.0.0 Safari/537.36"
 )
 
-BOOK_ID = "MP_WXS_3286016687"
-
-
 def http_get(url, cookie, extra_headers=None):
     headers = {
         "Accept": "application/json, text/plain, */*",
@@ -53,12 +50,19 @@ def main():
     parser = argparse.ArgumentParser(description="Verify WeRead MP article flow")
     parser.add_argument("--cookie", default=os.environ.get("WEREAD_COOKIE", ""))
     parser.add_argument("--ticket", default="", help="Fresh x-wr-ticket from browser")
-    parser.add_argument("--book-id", default=BOOK_ID)
+    parser.add_argument("--book-id", default=os.environ.get("AIREAD_MP_BOOK_ID", ""),
+                        help="a public account's bookId (MP_WXS_...)")
+    parser.add_argument("--review-id", default=os.environ.get("AIREAD_MP_REVIEW_ID", ""),
+                        help="an article reviewId for the content test (default: the first listed one)")
     args = parser.parse_args()
 
     if not args.cookie:
         print("ERROR: provide --cookie or set WEREAD_COOKIE", file=sys.stderr)
         sys.exit(1)
+    if not args.book_id:
+        print("ERROR: provide --book-id or set AIREAD_MP_BOOK_ID", file=sys.stderr)
+        sys.exit(1)
+    listed_review_id = ""
 
     articles_url = (
         f"https://weread.qq.com/web/mp/articles"
@@ -102,6 +106,8 @@ def main():
                         "title": mp.get("title", ""),
                     })
             print(f"  PASS: got {len(articles)} articles")
+            if articles:
+                listed_review_id = articles[0]["reviewId"]
             for i, a in enumerate(articles[:3]):
                 print(f"    [{i+1}] {a['title']}")
         else:
@@ -116,7 +122,10 @@ def main():
     print("Test 3: /web/mp/content WITHOUT WPA")
     print("Expected: works (content doesn't need WPA)")
     print("=" * 60)
-    review_id = f"{args.book_id}_9gm5eWle7VrEYNiwBGaaOQ"
+    review_id = args.review_id or listed_review_id
+    if not review_id:
+        print("(Skipping Test 3: no --review-id and no listed article)")
+        return
     content_url = (
         f"https://weread.qq.com/web/mp/content"
         f"?reviewId={urllib.parse.quote(review_id, safe='')}"

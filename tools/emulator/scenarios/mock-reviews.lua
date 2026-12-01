@@ -50,7 +50,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
         page = require("airead.ui.app.reviews_page"):new(app, { bookId = "900001", title = "山谷来信" }, "all")
         app.app_shell:push(page)
     end},

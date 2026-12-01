@@ -103,7 +103,7 @@ end
 function M:closeWeReadUI()
     -- Close from the topmost view down so no full-screen WeRead widget remains
     -- in UIManager's window stack after a document is opened.
-    if self.suspendWeReaderAppForReading then self:suspendWeReaderAppForReading() end
+    if self.suspendAiReadAppForReading then self:suspendAiReadAppForReading() end
     local seen = {}
     for _, field in ipairs({
         "_chapter_list_view",

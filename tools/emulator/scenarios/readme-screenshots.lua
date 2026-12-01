@@ -49,7 +49,7 @@ dev.run{
     {2.5, function()
         app = dev.plugin()
         app:einkClient():forget()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
     end},
     {5, function() capture("app-store") app.app_shell:switchTab("shelf") end},
     {4, function() capture("app-shelf") app.app_shell:switchTab("me") end},

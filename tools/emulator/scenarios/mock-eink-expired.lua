@@ -88,7 +88,7 @@ dev.run{
         app:einkClient():forget()
         mock_post("/__eink", '{"reset":true}')
         mock_post("/__control", '{"eink_revoked":false}')
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
         app:showAppEinkAuthorization()
     end},
     {1.5, function() confirm_top("first prompt") end},

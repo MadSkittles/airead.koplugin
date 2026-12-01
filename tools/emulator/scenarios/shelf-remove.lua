@@ -62,7 +62,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
         -- The cached shelf may predate the target.
         app:refreshAppShelf(function(ok) dev.log("REMOVE shelf refreshed:", tostring(ok)) end)
     end},

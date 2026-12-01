@@ -46,14 +46,14 @@ end
 local Environment = require("airead.lib.mock_environment")
 local Settings = require("airead.lib.settings")
 local config = Environment.read()
-assert(config.host == "192.168.31.111" and config.port == 8765 and not config.enabled)
+assert(config.host == "127.0.0.1" and config.port == 8765 and not config.enabled)
 for _, host in ipairs({ "8.8.8.8", "example.com", "192.168.1.1/path", "192.168.999.1", "172.32.0.1", "0.0.0.0" }) do
     assert(not Environment.endpoint({ host = host, port = 8765 }), host)
 end
 for _, port in ipairs({ 0, 65536, 1.5, "no" }) do
-    assert(not Environment.endpoint({ host = "192.168.31.111", port = port }))
+    assert(not Environment.endpoint({ host = "192.168.1.100", port = port }))
 end
-for _, host in ipairs({ "10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.31.111", "127.0.0.1" }) do
+for _, host in ipairs({ "10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.100", "127.0.0.1" }) do
     assert(Environment.endpoint({ host = host, port = 8765 }))
 end
 local production = Settings:new()
@@ -67,16 +67,16 @@ assert(not Settings:new().mock_endpoint, "new plugin instance in the same proces
 package.loaded["airead.lib.mock_environment"] = nil
 Environment = require("airead.lib.mock_environment")
 local mock = Settings:new()
-assert(mock.mock_endpoint == "http://192.168.31.111:8765")
+assert(mock.mock_endpoint == "http://127.0.0.1:8765")
 assert(mock.data_dir == "/data/airead-mock" and mock.cache_dir == "/data/airead-mock/cache")
 assert(mock.settings_file == "/settings/airead-mock.lua" and mock.collection_name == "airead-mock")
 assert(mock:get("api_key") == "mock-api-key" and mock:get("account").login_method == "mock")
 assert(next(mock:get("books")) == nil and mock:get("shelf").view_mode == "list")
 assert(mock:set_download_dir("/real/downloads") == "/data/airead-mock/cache")
 mock:set("shelf", { view_mode = "mock-only" })
-config.host, config.port, config.enabled = "192.168.31.112", 8766, false
+config.host, config.port, config.enabled = "192.168.1.101", 8766, false
 assert(Environment.save(config))
-assert(Settings:new().mock_endpoint == "http://192.168.31.111:8765", "active endpoint changed")
+assert(Settings:new().mock_endpoint == "http://127.0.0.1:8765", "active endpoint changed")
 assert(production:get("api_key") == "production-sentinel")
 assert(production:get("books").real_book.cache_dir == "/real/downloads/book")
 package.loaded["airead.lib.mock_environment"] = nil

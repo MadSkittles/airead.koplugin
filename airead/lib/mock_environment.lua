@@ -10,7 +10,7 @@ function M.read()
     local store = LuaSettings:open(DataStorage:getSettingsDir() .. "/airead-environment.lua")
     return {
         enabled = store:readSetting("enabled", false) == true,
-        host = store:readSetting("host", "192.168.31.111"),
+        host = store:readSetting("host", "127.0.0.1"),
         port = store:readSetting("port", 8765),
     }
 end

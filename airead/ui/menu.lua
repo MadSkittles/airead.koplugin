@@ -223,7 +223,7 @@ function M:getMainMenuItems()
             text = _("WeRead App"),
             callback = function(touchmenu_instance)
                 if touchmenu_instance then touchmenu_instance:closeMenu() end
-                self:openWeReaderApp()
+                self:openAiReadApp()
             end,
         })
     end

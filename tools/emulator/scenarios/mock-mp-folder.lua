@@ -22,7 +22,7 @@ dev.run{
     {2.5, function()
         mock_control({ mp_shelf = true })
         app = dev.plugin()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {2, function() app.app_shell:tabView("shelf"):refreshFromCloud(true) end},
     {4, function()
@@ -43,7 +43,7 @@ dev.run{
         shelf:refreshFromCloud(true)
     end},
     {4, function()
-        app:closeWeReaderApp()
+        app:closeAiReadApp()
         dev.done()
     end},
 }

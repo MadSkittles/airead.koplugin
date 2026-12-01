@@ -89,7 +89,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
         push_category({ id = "300000", title = "文学" })
     end},
     {2, function()

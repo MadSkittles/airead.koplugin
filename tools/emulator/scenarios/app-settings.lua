@@ -3,7 +3,7 @@ local dev = ...
 local plugin = dev.plugin()
 
 dev.run{
-    {0.2, function() plugin:openWeReaderApp("me") end},
+    {0.2, function() plugin:openAiReadApp("me") end},
     {3, function() plugin:showAppSettings() end},
     {2, function() dev.shot("app-settings-menu") end},
     {0.2, function()
@@ -15,7 +15,7 @@ dev.run{
     {0.2, function()
         local menu = plugin.ui.menu
         if menu and menu.onCloseFileManagerMenu then menu:onCloseFileManagerMenu() end
-        plugin:closeWeReaderApp()
+        plugin:closeAiReadApp()
         dev.done()
     end},
 }
