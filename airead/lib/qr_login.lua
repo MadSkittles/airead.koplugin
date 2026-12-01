@@ -338,13 +338,16 @@ function QRLogin:cancel()
     self:_close_qr_dialog(true)
 end
 
-function QRLogin:start()
+--- on_login (optional): runs once after a successful login, e.g. what an expired login
+--- interrupted (airead.ui.common offerWeReadRelogin).
+function QRLogin:start(on_login)
     if not self.host:isNetworkOnline() then
         self.host:showOffline(_("QR login"))
         return
     end
 
     self:cancel()
+    self.on_login = on_login
     local generation = self.generation
     self.started_at = os.time()
     self.host:showBusy(_("Getting login QR code..."))
@@ -629,6 +632,9 @@ function QRLogin:_complete(login_result, generation)
             _("configured"),
             _("configured")
         ))
+        local on_login = self.on_login
+        self.on_login = nil
+        if type(on_login) == "function" then UIManager:scheduleIn(0.5, on_login) end
     end)
 end
 

@@ -6,6 +6,8 @@ local logger = require("airead.lib.logger")
 local Menu = require("ui/widget/menu")
 local UIManager = require("ui/uimanager")
 
+local Crypto = require("airead.lib.crypto")
+local ErrorText = require("airead.lib.error_text")
 local PluginUtil = require("airead.lib.plugin_util")
 local _ = PluginUtil.tr
 local T = PluginUtil.T
@@ -14,6 +16,34 @@ local display_error = PluginUtil.display_error
 local unpack_args = PluginUtil.unpack_args
 
 local M = {}
+
+--- The web login expired for good (renewing it failed): ask once per login whether to scan the
+--- QR code again (觅阅's 重新扫码 / 稍后); once logged in, retry() runs what was interrupted.
+--- Logging in again with the same account keeps every book, note and setting
+--- (airead.lib.account_data). False when this login was asked about already: the caller shows
+--- the error in plain words instead.
+function M:offerWeReadRelogin(retry)
+    local cookies = self.settings:get("cookies", {})
+    cookies = type(cookies) == "table" and cookies or {}
+    -- Only a hash of the expired login is kept, never its values.
+    local stamp = tostring(Crypto.fnv1a32(tostring(cookies.wr_skey or "") .. "|" .. tostring(cookies.wr_vid or "")))
+    if self.settings:get("relogin_asked", nil) == stamp then return false end
+    self.settings:set("relogin_asked", stamp)
+    self.settings:flush()
+    UIManager:show(ConfirmBox:new{
+        text = _("Your WeRead login has expired. Scan the QR code again to log in? Your books, notes and settings stay as they are."),
+        ok_text = _("Scan again"),
+        cancel_text = _("Later"),
+        ok_callback = function() self.qr_login:start(retry) end,
+    })
+    return true
+end
+
+--- A failed network task: the relogin question for an expired login, else the error in plain words.
+function M:showNetworkFailure(label, err, retry)
+    if ErrorText.kind(err) == "login_expired" and self:offerWeReadRelogin(retry) then return end
+    self:showInfo(T(_("%1 failed:\n%2"), label, display_error(err)))
+end
 
 function M:safeCallback(label, callback)
     return function(...)
@@ -135,7 +165,7 @@ function M:runOnlineTask(label, callback, delay, options)
         if not ok then
             self:closeBusy()
             logger.err("network task failed:", label, log_error(err))
-            self:showInfo(T(_("%1 failed:\n%2"), label, display_error(err)))
+            self:showNetworkFailure(label, err, function() self:runOnlineTask(label, callback, delay, options) end)
         end
     end)
     return true
@@ -148,7 +178,7 @@ function M:runNetworkAction(label, action)
             self:showInfo(result or label)
         else
             logger.err("network action failed:", label, log_error(result))
-            self:showInfo(T(_("%1 failed:\n%2"), label, display_error(result)))
+            self:showNetworkFailure(label, result, function() self:runNetworkAction(label, action) end)
         end
     end)
 end
@@ -226,14 +256,22 @@ function M:showAccountStatus()
     local login_method = account.login_method == "qr" and _("QR login") or _("Unknown")
     local cookie_status = self.settings:is_cookie_configured() and _("configured") or _("missing")
     local api_status = self.settings:is_api_configured() and _("configured") or _("missing")
-    self:showInfo(T(
+    local text = T(
         _("Account: %1\nLogin method: %2\nCookie: %3\nOfficial API key: %4\nCache directory:\n%5"),
         account_name,
         login_method,
         cookie_status,
         api_status,
         BD.dirpath(self.settings.cache_dir)
-    ))
+    )
+    if not (self.settings:is_cookie_configured() and self.qr_login) then return self:showInfo(text) end
+    -- Logged in: scanning again (an expired login, another account) needs no 清除账号数据.
+    UIManager:show(ConfirmBox:new{
+        text = text,
+        ok_text = _("Scan again"),
+        cancel_text = _("Close"),
+        ok_callback = function() self.qr_login:start() end,
+    })
 end
 
 function M:confirmClearAccount()

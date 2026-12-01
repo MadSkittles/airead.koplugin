@@ -261,6 +261,17 @@ local zh = {
     ["QR login cancelled."] = "扫码登录已取消。",
     ["QR login failed:\n%1"] = "扫码登录失败：\n%1",
     ["The QR code has expired. Please try again."] = "二维码已失效，请重新扫码。",
+    -- Errors in plain words (airead.lib.error_text).
+    ["WeRead asked to slow down. Try again in %1 min."] = "微信读书要求放慢请求，请 %1 分钟后再试。",
+    ["WeRead asks for a verification. Open weread.qq.com in a browser, pass the check, then try again."] =
+        "微信读书要求验证。请在浏览器打开 weread.qq.com 完成验证后再试。",
+    ["Your WeRead login has expired. Scan the QR code again to log in."] = "微信读书登录已失效，请重新扫码登录。",
+    ["Your WeRead login has expired. Scan the QR code again to log in? Your books, notes and settings stay as they are."] =
+        "微信读书登录已失效，要重新扫码登录吗？书籍、笔记和设置都会保留。",
+    ["Scan again"] = "重新扫码",
+    ["The network timed out. Try again later."] = "网络超时，请稍后再试。",
+    ["Could not reach WeRead. Check the network connection."] = "无法连接微信读书，请检查网络。",
+    ["WeRead is unavailable right now. Try again later."] = "微信读书服务暂时不可用，请稍后再试。",
     ["The verification code has expired. Please try again."] = "验证码已失效，请重新扫码。",
     ["Incorrect verification code."] = "验证码不正确。",
     ["Unknown login response"] = "未知登录响应",

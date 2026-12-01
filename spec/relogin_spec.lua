@@ -1,0 +1,108 @@
+-- When the web login has expired for good (renewing it failed), the reader is asked once — not
+-- shown the raw error — whether to scan the QR code again; after logging in, what was
+-- interrupted runs again. The same expired login is not asked about twice (as 觅阅 does).
+package.path = "./?.lua;./?/init.lua;" .. package.path
+local checks = 0
+local function expect(condition, message)
+    checks = checks + 1
+    if not condition then error(message or ("check " .. checks .. " failed"), 2) end
+end
+
+local shown, infos = {}, {}
+package.preload["ui/bidi"] = function() return { dirpath = function(path) return path end } end
+package.preload["ui/widget/confirmbox"] = function()
+    return { new = function(_self, options) return options end }
+end
+package.preload["ui/widget/infomessage"] = function() return {} end
+package.preload["ui/widget/menu"] = function() return {} end
+package.preload["ui/uimanager"] = function()
+    return {
+        scheduleIn = function(_self, _delay, callback) callback() end,
+        show = function(_self, widget) shown[#shown + 1] = widget end,
+    }
+end
+package.preload["ui/network/manager"] = function() return { isOnline = function() return true end } end
+package.preload["airead.lib.logger"] = function()
+    return { info = function() end, warn = function() end, err = function() end, dbg = function() end }
+end
+package.preload["airead.lib.i18n"] = function() return { tr = function(text) return text end } end
+package.preload["airead.lib.plugin_util"] = function()
+    return {
+        tr = function(text) return text end,
+        T = function(text, ...)
+            local values = { ... }
+            return (text:gsub("%%(%d)", function(index) return tostring(values[tonumber(index)]) end))
+        end,
+        log_error = tostring,
+        display_error = function(err) return require("airead.lib.error_text").describe(err) end,
+        unpack_args = function(args) return unpack(args) end,
+    }
+end
+
+local Common = require("airead.ui.common")
+local values = { cookies = { wr_skey = "XXX-old", wr_vid = "1" } }
+local logins = {}
+local host = setmetatable({
+    settings = {
+        get = function(_self, key, default) if values[key] == nil then return default end return values[key] end,
+        set = function(_self, key, value) values[key] = value end,
+        flush = function() end,
+    },
+    qr_login = { start = function(_self, on_login) logins[#logins + 1] = on_login or true end },
+    showInfo = function(_self, text) infos[#infos + 1] = text end,
+    closeBusy = function() end,
+}, { __index = Common })
+
+local runs = 0
+local function action()
+    runs = runs + 1
+    if runs == 1 or runs == 3 then error("Cookie renewal response did not include succ=1", 0) end
+    return "已同步"
+end
+
+-- The login expired: one question instead of the raw error.
+host:runNetworkAction("同步", action)
+expect(#infos == 0 and #shown == 1, "asked, nothing raw shown")
+expect(shown[1].ok_text == "Scan again" and shown[1].cancel_text == "Later", "重新扫码 / 稍后")
+expect(shown[1].text:find("expired", 1, true) and not shown[1].text:find("succ=1", 1, true), shown[1].text)
+-- 重新扫码: the QR login starts; once logged in, the action runs again.
+shown[1].ok_callback()
+expect(#logins == 1 and type(logins[1]) == "function", "QR login started with what to resume")
+values.cookies = { wr_skey = "XXX-new", wr_vid = "1" }
+logins[1]()
+expect(runs == 2 and infos[#infos] == "已同步", "the interrupted action ran again")
+
+-- The new login expires too: asked again (a different login).
+host:runNetworkAction("同步", action)
+expect(#shown == 2, "a new expired login is asked about")
+-- 稍后, and it fails again with the same login: no second question, the plain sentence instead.
+runs = 2
+host:runNetworkAction("同步", action)
+expect(#shown == 2, "the same expired login is not asked about twice")
+expect(infos[#infos] == "同步 failed:\nYour WeRead login has expired. Scan the QR code again to log in.",
+    tostring(infos[#infos]))
+
+-- Other errors: shown in plain words, no question.
+host:runNetworkAction("书架", function() error("connection refused", 0) end)
+expect(#shown == 2 and infos[#infos] == "书架 failed:\nCould not reach WeRead. Check the network connection.",
+    tostring(infos[#infos]))
+
+-- runOnlineTask (the App's loads) asks the same way.
+values.cookies = { wr_skey = "XXX-third", wr_vid = "1" }
+host:runOnlineTask("书城", function() error("HTTP 401, error_code=-2012", 0) end)
+expect(#shown == 3, "an online task asks too")
+
+-- Logging in again does not need 清除账号数据 (which also drops the e-ink authorization): the
+-- account status offers 重新扫码 while logged in.
+host.settings.is_cookie_configured = function() return true end
+host.settings.is_api_configured = function() return true end
+host.settings.cache_dir = "/cache"
+values.account = { name = "读者", login_method = "qr", login_time = 5 }
+logins = {}
+host:showAccountStatus()
+local status = shown[#shown]
+expect(status.ok_text == "Scan again" and status.text:find("读者", 1, true), "account status offers 重新扫码")
+status.ok_callback()
+expect(#logins == 1, "QR login started without clearing the account")
+
+print(("relogin_spec: %d checks"):format(checks))

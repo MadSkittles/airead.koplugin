@@ -263,4 +263,24 @@ do -- Worker launch failure (reported synchronously) falls back to one in-proces
         "worker launch failure did not fall back to exactly one in-process poll")
 end
 
+do -- Logging in again after an expired login resumes what was interrupted (start(on_login)).
+    scheduled = {}
+    local host = new_host()
+    host.isNetworkOnline = function() return true end
+    host.refreshLoginMenu = function() end
+    local login = QRLogin:new(host, {}, {})
+    login._begin_protocol = function() return "uid-5" end
+    login._show_qr = function() end
+    local resumed = 0
+    login:start(function() resumed = resumed + 1 end)
+    login._complete_protocol = function() return { name = "读者" } end
+    login:_complete({ succeed = true }, login.generation)
+    for _i, callback in ipairs(scheduled) do callback() end
+    expect(resumed == 1 and host.infos[#host.infos]:find("successful", 1, true), "resumed once after logging in")
+    scheduled = {}
+    login:_complete({ succeed = true }, login.generation)
+    for _i, callback in ipairs(scheduled) do callback() end
+    expect(resumed == 1, "not resumed twice")
+end
+
 print("qr_login_spec: " .. checks .. " checks passed")

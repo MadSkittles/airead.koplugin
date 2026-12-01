@@ -20,13 +20,10 @@ function PluginUtil.log_error(err)
     return text
 end
 
+--- What to show the reader for an error (airead.lib.error_text): a short sentence for the
+--- usual network and login failures, else the first line without Lua locations.
 function PluginUtil.display_error(err)
-    local text = tostring(err)
-    text = text:match("^[^\r\n]+") or text
-    if #text > 300 then
-        return text:sub(1, 300) .. "..."
-    end
-    return text
+    return require("airead.lib.error_text").describe(err)
 end
 
 function PluginUtil.file_exists(path)

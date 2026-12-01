@@ -47,12 +47,7 @@ local function log_error(err)
 end
 
 local function display_error(err)
-    local text = tostring(err)
-    text = text:match("^[^\r\n]+") or text
-    if #text > 300 then
-        return text:sub(1, 300) .. "..."
-    end
-    return text
+    return require("airead.lib.error_text").describe(err)
 end
 
 local READER_BOOK_FIELDS = {
