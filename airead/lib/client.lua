@@ -8,6 +8,8 @@ local SafetyGuard = require("airead.lib.safety_guard")
 local RateLimit = require("airead.lib.rate_limit")
 local Keepalive = require("airead.lib.keepalive")
 local TrustedClock = require("airead.lib.trusted_clock")
+local Diagnostics = require("airead.lib.diagnostics")
+local ErrorText = require("airead.lib.error_text")
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then
@@ -98,9 +100,14 @@ local function log_error(err)
     return text
 end
 
+-- crash.log gets at most this much of an answer: a web page in full could carry the reader's
+-- own data into a shared log (problem reports attach airead.lib.diagnostics instead).
+local LOGGED_BODY_CHARS = 300
+
 local function log_response(label, context, text)
     context = context or {}
     text = text or ""
+    if #text > LOGGED_BODY_CHARS then text = text:sub(1, LOGGED_BODY_CHARS) .. "…" end
     logger.err(
         label,
         "method=", tostring(context.method or "unknown"),
@@ -191,9 +198,42 @@ local function clear_cross_origin_headers(headers)
     end
 end
 
+--- A short code naming the API of a request, for the diagnostics log: the gateway's api name
+--- ("/shelf/sync" -> "shelf.sync") or the last part of the path ("…/chapter/e_0" -> "e_0").
+-- WeRead's own hosts, whose paths name the API (others are named by their host only).
+local API_HOSTS = { ["weread.qq.com"] = true, ["i.weread.qq.com"] = true }
+
+--- A request's name for the diagnostics log: the gateway API ("shelf.sync"), or the words of a
+-- WeRead path ("web.book.chapter.e_0"). A reader id, an article id or a picture's file name
+-- would tell what was read, so only word segments are kept; its other hosts give the host only.
+local function api_code(url, diagnostic_api)
+    local name
+    if diagnostic_api then
+        name = tostring(diagnostic_api):gsub("/", ".")
+    else
+        local host, path = tostring(url or ""):match("^%a+://([^/?#:]+)[^/?#]*([^?#]*)")
+        if not host then return nil end
+        if API_HOSTS[host:lower()] then
+            local words = {}
+            for segment in path:gmatch("[^/]+") do
+                if #segment <= 24 and segment:match("^%a[%a_]*%d?$") then words[#words + 1] = segment end
+            end
+            name = table.concat(words, ".")
+        else
+            name = host:lower()
+        end
+    end
+    name = name:gsub("^%.+", ""):gsub("[^%w_%.%-]", "")
+    return name ~= "" and name:sub(1, 64) or nil
+end
+
 function Client:new(settings)
-    -- The shared cooldown lives next to the plugin's data (workers see it too).
-    if type(settings) == "table" and settings.data_dir then RateLimit.configure(settings.data_dir) end
+    -- The shared cooldown lives next to the plugin's data (workers see it too), as does the
+    -- diagnostics log.
+    if type(settings) == "table" and settings.data_dir then
+        RateLimit.configure(settings.data_dir)
+        Diagnostics.configure(settings.data_dir)
+    end
     return setmetatable({
         settings = settings,
     }, self)
@@ -344,6 +384,10 @@ function Client:request(opts)
             "api=", tostring(diagnostic_api or "unknown"),
             "error=", tostring(results[2])
         )
+        if to_weread then
+            Diagnostics.record("http_failed", { api = api_code(opts.url, diagnostic_api),
+                kind = ErrorText.kind(results[2]) or "error" })
+        end
         error(results[2])
     end
     local _, raw_code, resp_headers, status = results[2], results[3], results[4], results[5]
@@ -375,9 +419,17 @@ function Client:request(opts)
         local errcode = type(response) == "string" and #response < 4096
             and response:match('"err[Cc]ode"%s*:%s*(%-?%d+)') or nil
         if code == 429 or RateLimit.code(errcode) then
-            local ends = RateLimit.hit(header_value(resp_headers, "retry-after"))
+            local hit_at = RateLimit.now()
+            local ends = RateLimit.hit(header_value(resp_headers, "retry-after"), hit_at)
             logger.warn("WeRead rate limit: requests wait until", os.date("%H:%M:%S", ends),
                 "code=", tostring(code), "errcode=", tostring(errcode))
+            Diagnostics.record("rate_limited", { api = api_code(opts.url, diagnostic_api), status = code,
+                errcode = tonumber(errcode), seconds = ends - hit_at })
+        end
+        -- The diagnostics log keeps failed requests: the API, the status and WeRead's code only.
+        if not code or code >= 400 or (tonumber(errcode) and tonumber(errcode) ~= 0) then
+            Diagnostics.record("http_failed", { api = api_code(opts.url, diagnostic_api), status = code,
+                errcode = tonumber(errcode), kind = not code and (ErrorText.kind(raw_code) or "error") or nil })
         end
     end
     if code and code >= 400 then

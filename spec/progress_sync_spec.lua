@@ -1012,6 +1012,28 @@ test("page turns compare the page position instead of reading the page text", fu
     eq(f.sync:status().dirty, true, "page turn is a move")
 end)
 
+-- The diagnostics log keeps which side won and why (codes only, no book or position), so a
+-- "my progress jumped" report can be explained.
+test("the diagnostics log keeps each sync decision", function()
+    local Diagnostics = require("airead.lib.diagnostics")
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    Diagnostics.configure(dir)
+    local f = fixture({
+        bookId = "book", progress = 50, chapterUid = 33, chapterIdx = 3, chapterOffset = 100, updateTime = 10,
+    }, { book = { agreed_position = { percent = 50, chapter_uid = 33, chapter_offset = 100 } } })
+    f.sync:on_reader_ready()
+    f.drain()
+    local file = io.open(dir .. "/diagnostics.log", "rb")
+    local text = file and file:read("*a") or ""
+    if file then file:close() end
+    eq(text:match("progress_sync [^\n]*") or text,
+        "progress_sync outcome=local reason=only_local_moved", "the decision, as codes")
+    Diagnostics.configure(nil)
+    os.execute("rm -rf '" .. dir .. "'")
+end)
+
 print(string.format(
     "progress_sync_spec: %d checks, %d failure(s)", checks, failures))
 os.exit(failures == 0 and 0 or 1)

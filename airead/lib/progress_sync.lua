@@ -1,4 +1,5 @@
 local AccountData = require("airead.lib.account_data")
+local Diagnostics = require("airead.lib.diagnostics")
 local PositionMapper = require("airead.lib.position_mapper")
 local ReaderAnchor = require("airead.lib.reader_anchor")
 local SourcePosition = require("airead.lib.source_position")
@@ -773,6 +774,7 @@ function ProgressSync:_resolve(local_position, remote, context, options)
     local winner, why = self:_winner(local_position, remote, context.book_id)
     log("info", "progress differs:", "book=", context.book_id, "winner=", winner, "why=", why,
         "local=", tostring(local_position.percent), "remote=", tostring(remote.percent))
+    Diagnostics.record("progress_sync", { outcome = winner, reason = why })
     if winner == "remote" then
         local ok, reason = self:_apply_remote(remote, context, {
             manual = options.manual,
@@ -780,6 +782,7 @@ function ProgressSync:_resolve(local_position, remote, context, options)
         })
         if not ok then
             self.state = "error"
+            Diagnostics.record("progress_sync", { outcome = "jump_failed" })
             self.notify("jump_failed", { error = reason })
         end
     else

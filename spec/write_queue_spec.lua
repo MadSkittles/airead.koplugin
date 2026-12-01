@@ -75,4 +75,32 @@ queue:update("b2", id, function(op) op.payload.bookmarkId = "bm-1" end)
 expect(queue:pending("b2")[1].payload.bookmarkId == "bm-1", "update in place")
 queue:remove("b2", id)
 expect(#queue:pending("b2") == 0, "remove")
+
+-- The diagnostics log keeps how each flush that did something went (counts and why it stopped).
+local Diagnostics = require("airead.lib.diagnostics")
+local dir = os.tmpname()
+os.remove(dir)
+assert(os.execute("mkdir -p '" .. dir .. "'"))
+Diagnostics.configure(dir)
+local function logged()
+    local file = io.open(dir .. "/diagnostics.log", "rb")
+    if not file then return {} end
+    local lines = {}
+    for line in file:read("*a"):gmatch("[^\n]+") do lines[#lines + 1] = line:match("writes_flushed.*") end
+    file:close()
+    return lines
+end
+queue:flush("b3", function() error("not called") end)
+expect(#logged() == 0, "an empty queue: nothing logged")
+queue:enqueue("b3", { type = "add_bookmark", payload = {} })
+queue:enqueue("b3", { type = "add_review", payload = {} })
+queue:flush("b3", function(op)
+    if op.type == "add_review" then return { errCode = -2041 } end
+    return { succ = 1 }
+end)
+expect(logged()[1] == "writes_flushed done=1 failed=0 reason=captcha", tostring(logged()[1]))
+queue:flush("b3", function() return { succ = 1 } end)
+expect(logged()[2] == "writes_flushed done=1 failed=0", tostring(logged()[2]))
+Diagnostics.configure(nil)
+os.execute("rm -rf '" .. dir .. "'")
 print(("write_queue_spec: %d checks"):format(checks))

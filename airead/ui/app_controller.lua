@@ -1142,10 +1142,22 @@ function M:appLoginSubtitle()
     return table.concat({ name or _("Logged in"), method }, " · ")
 end
 
+--- 问题反馈: where to report, and 导出诊断信息 (airead.lib.diagnostics): the log of what the
+-- plugin did and how it went, with the versions and the device, saved in the download folder.
 function M:showAppFeedback()
-    UIManager:show(require("ui/widget/infomessage"):new{
-        text = T(_("Please report problems on the project page with a short description and the KOReader log (crash.log).\n\n%1"),
+    UIManager:show(require("ui/widget/confirmbox"):new{
+        text = T(_("Please report problems on the project page with a short description. Attaching the diagnostics helps: they record what aiRead did and how it went, without book titles, notes or account details.\n\n%1"),
             "https://github.com/MadSkittles/airead.koplugin/issues"),
+        ok_text = _("Export diagnostics"),
+        cancel_text = _("Close"),
+        ok_callback = function()
+            local Diagnostics = require("airead.lib.diagnostics")
+            local path, err = Diagnostics.export(self.settings.cache_dir, Diagnostics.environment(self.version))
+            UIManager:show(require("ui/widget/infomessage"):new{
+                text = path and T(_("Diagnostics saved to:\n%1"), path)
+                    or T(_("Could not export diagnostics:\n%1"), tostring(err)),
+            })
+        end,
     })
 end
 

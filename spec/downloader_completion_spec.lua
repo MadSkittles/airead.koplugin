@@ -70,6 +70,20 @@ end
 local Protocol = require("airead.lib.protocol")
 
 local Downloader = require("airead.lib.downloader")
+-- The diagnostics log keeps how each download ended (codes and counts only).
+local Diagnostics = require("airead.lib.diagnostics")
+local diagnostics_dir = os.tmpname()
+os.remove(diagnostics_dir)
+assert(os.execute("mkdir -p '" .. diagnostics_dir .. "'"))
+Diagnostics.configure(diagnostics_dir)
+local function download_lines()
+    local file = io.open(diagnostics_dir .. "/diagnostics.log", "rb")
+    if not file then return {} end
+    local lines = {}
+    for line in file:read("*a"):gmatch("[^\n]+") do lines[#lines + 1] = line:match("download_done.*") end
+    file:close()
+    return lines
+end
 
 local failures, checks = 0, 0
 local function eq(got, want, label)
@@ -227,6 +241,11 @@ eq(incomplete_full_completion_value, "incomplete_full_book",
     "incomplete full-book completion reason")
 eq(#info_messages, 1,
     "incomplete full-book failure was shown to the user")
+local lines = download_lines()
+eq(lines[1], "download_done chapters=1 failed=0 result=ok seconds=0 stage=chapter", "a finished chapter, logged")
+eq(lines[2], "download_done chapters=2 failed=0 result=ok seconds=0 stage=chapters", "a silent one too")
+eq(lines[3], "download_done chapters=1 failed=1 result=incomplete_full_book seconds=0 stage=full",
+    "a failure, with its reason code")
 
 local cover_base = "https://cdn.weread.qq.com/weread/cover/52/Example/"
 for _, token in ipairs({ "s", "t6", "t12", "t9" }) do
@@ -261,6 +280,14 @@ for _, url in ipairs({
 }) do
     eq(Protocol.normalize_cover_url(url), url, "unrelated URL preserved: " .. url)
 end
+
+-- A free-form error is logged as "error" with its kind, never its text (it may name a path).
+downloader:_notifyCompletion({ suffix = "chapter", selected = {}, failed = {} }, false,
+    "save failed: /mnt/us/books/Some Title.epub: No space left on device")
+eq(download_lines()[#download_lines()], "download_done chapters=0 failed=0 result=error stage=chapter",
+    "the text of an error is left out")
+Diagnostics.configure(nil)
+os.execute("rm -rf '" .. diagnostics_dir .. "'")
 
 print(string.format(
     "downloader_completion_spec: %d checks, %d failure(s)", checks, failures))

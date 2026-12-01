@@ -99,6 +99,9 @@ function WeReadPlugin:init()
     -- running in the previous instance (a chapter prefetched while reading, a book meanwhile).
     if not process_started then
         process_started = true
+        -- The diagnostics log (问题反馈 → 导出诊断信息) starts each session with what ran where.
+        local Diagnostics = require("airead.lib.diagnostics")
+        Diagnostics.record("plugin_start", Diagnostics.environment(self.version))
         Migrations.run(self.settings, self.client)
         -- Installs from before data owners were kept: the account logged in now owns what waits.
         require("airead.lib.account_data").adopt(self.settings)

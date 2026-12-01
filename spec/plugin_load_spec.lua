@@ -79,6 +79,14 @@ local adoptions = 0
 package.preload["airead.lib.account_data"] = function()
     return { adopt = function() adoptions = adoptions + 1 end, matches = function() return true end }
 end
+local diagnostic_records = {}
+package.preload["airead.lib.diagnostics"] = function()
+    return {
+        configure = function() end,
+        environment = function(version) return { version = version, device = "Emulator" } end,
+        record = function(event, fields) diagnostic_records[#diagnostic_records + 1] = { event, fields } end,
+    }
+end
 local cover_installs = {}
 package.preload["apps/filemanager/filemanagerbookinfo"] = function() return { name = "BookInfo" } end
 package.preload["airead.ui.book_cover_fallback"] = function()
@@ -265,5 +273,14 @@ expect(migration_runs == 1 and recoveries == 1,
 expect(adoptions == 1, "data owner adopted once per process: " .. adoptions)
 -- The lock screen's cover for chapter files: KOReader's cover lookup wrapped once per process.
 expect(#cover_installs == 1 and cover_installs[1].name == "BookInfo", "cover fallback installed once")
+-- The diagnostics log starts each KOReader session with the versions and the device.
+local starts = 0
+for _i, entry in ipairs(diagnostic_records) do
+    if entry[1] == "plugin_start" then
+        starts = starts + 1
+        expect(entry[2].version == Plugin.version and entry[2].device == "Emulator", "start line fields")
+    end
+end
+expect(starts == 1, "one start line per process: " .. starts)
 
 print(("plugin_load_spec: %d checks"):format(checks))

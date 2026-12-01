@@ -1000,8 +1000,11 @@ local zh = {
     ["Me"] = "我",
     ["WeRead asks for a verification, so syncing is paused. Open weread.qq.com in a browser, pass the check, then reopen the book."] =
         "微信读书要求验证，已暂停同步。请先在浏览器打开 weread.qq.com 完成验证，再重新打开这本书。",
-    ["Please report problems on the project page with a short description and the KOReader log (crash.log).\n\n%1"] =
-        "请在项目主页提交问题，附上简要描述和 KOReader 日志（crash.log）。\n\n%1",
+    ["Please report problems on the project page with a short description. Attaching the diagnostics helps: they record what aiRead did and how it went, without book titles, notes or account details.\n\n%1"] =
+        "遇到问题请在项目主页反馈，简单说明经过。附上诊断信息能更快查清原因：它只记录 aiRead 做了什么、结果如何，不含书名、笔记和账号信息。\n\n%1",
+    ["Export diagnostics"] = "导出诊断信息",
+    ["Diagnostics saved to:\n%1"] = "诊断信息已保存到：\n%1",
+    ["Could not export diagnostics:\n%1"] = "无法导出诊断信息：\n%1",
 }
 
 function I18n.language()

@@ -18,6 +18,8 @@ local time = require("ui/time")
 local T = require("ffi/util").template
 
 local Content = require("airead.lib.content")
+local Diagnostics = require("airead.lib.diagnostics")
+local ErrorText = require("airead.lib.error_text")
 local DownloadDialog = require("airead.ui.download_dialog")
 local Footnotes = require("airead.lib.footnotes")
 local I18n = require("airead.lib.i18n")
@@ -47,7 +49,7 @@ local function log_error(err)
 end
 
 local function display_error(err)
-    return require("airead.lib.error_text").describe(err)
+    return ErrorText.describe(err)
 end
 
 local READER_BOOK_FIELDS = {
@@ -194,9 +196,25 @@ function Downloader:_releaseStandby(dl)
     end
 end
 
+--- How a download ended, for the diagnostics log: a reason code ("cancelled", "rate_limited",
+-- ...) or "error" with its kind; an error's own text is left out (it may name a file).
+local function log_completion(dl, ok, value)
+    local code = ok and "ok" or (type(value) == "string" and value:match("^[%w_]+$")) or "error"
+    local elapsed = dl.started_at and tonumber(time.now() - dl.started_at)
+    Diagnostics.record("download_done", {
+        result = code,
+        kind = code == "error" and ErrorText.kind(value) or nil,
+        stage = dl.prefetch and "prefetch" or dl.suffix,
+        chapters = dl.selected and #dl.selected or dl.completed_count,
+        failed = dl.failed and #dl.failed or nil,
+        seconds = elapsed and math.floor(elapsed / 1e6 + 0.5) or nil,
+    })
+end
+
 function Downloader:_notifyCompletion(dl, ok, value)
     if not dl or dl.completion_notified then return end
     dl.completion_notified = true
+    log_completion(dl, ok, value)
     if type(dl.on_complete) ~= "function" then return end
     local called, err = pcall(dl.on_complete, ok == true, value)
     if not called then

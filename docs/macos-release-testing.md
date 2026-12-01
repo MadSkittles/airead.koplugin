@@ -180,6 +180,7 @@ AI 操作桌面时，通过 ComputerUse 选择已运行窗口，或使用指向�
 | E08 SimpleUI / ZenUI | 在独立配置安装所支持的实际版本，使用快捷入口、底栏及主页组件 | 原生菜单仍可用；入口打开正确书架；重复初始化不重复注册。未安装时记 N/A；相关集成代码改变时需准备环境执行 |
 | E09 非触屏/布局兼容 | 模拟器禁用触屏，用方向键、确认与返回操作书架、分组选择、章节多选、想法弹窗；补大屏/横屏 | 焦点可见，无不可达按钮、焦点陷阱或误触；尺寸改变后控件可达。这里只证明键盘路由，不证明 Kindle 实体键行为 |
 | E10 配置/数据库迁移与账号隔离 | 用上一正式版生成合成配置/缓存再升级；两个合成账号来回切换；含已关联本地书和旧注释 | 设置和旧可读文件保留；迁移可重复执行；书架/账号缓存不串用；共享注释数据与文件投影按代码约定复用；失败可从测试备份恢复 |
+| E11 诊断导出 | 制造一次失败请求、一次下载完成/取消、一次进度取舍后，在 我 → 问题反馈 点「导出诊断信息」；再导出一次空记录 | 提示的文件位于下载目录；抬头有插件/KOReader 版本、设备和可用内存；记录只有事件、接口名、状态码、错误码与计数，不含书名、书籍/文章 ID、文件路径或凭据；超过 256 KB 时只保留一个旧文件 |
 
 修改 mock 入口、Settings 或 Client 时，E10 还须覆盖环境切换：真实/mock 分别设置不同
 偏好、书架、下载和收藏夹；保存开关或地址后确认当前环境不变，重启后才切换，切回时
@@ -201,6 +202,7 @@ AI 操作桌面时，通过 ComputerUse 选择已运行窗口，或使用指向�
 | C12–C15、C19 | `airead/ui/annotation_sync_controller.lua`、`airead/ui/xpointer_overlay.lua`、`airead/ui/thought_popup/`、`airead/lib/annotation_chapters.lua`、`airead/lib/annotation_store.lua`、`airead/lib/reader_lifecycle.lua` | `annotation_chapters_spec.lua`、`annotation_sync_controller_spec.lua`、`annotation_locator_regressions_spec.lua`、`thought_popup_viewport_spec.lua`、`reader_lifecycle_highlight_spec.lua` |
 | C17–C18、E04–E05 | `airead/ui/reader_navigation.lua`、`airead/lib/chapter_prefetch_worker.lua`、`airead/lib/progress_sync.lua`、`airead/lib/position_mapper.lua`、`airead/lib/read_report.lua`、`airead/lib/read_stats.lua` | `end_of_book_dialog_spec.lua`、`prefetch_lifecycle_spec.lua`、`progress_sync_spec.lua`、`position_mapper_spec.lua`、`read_report_progress_spec.lua` |
 | E01、E06–E10 | `airead/lib/qr_login.lua`、`airead/lib/client.lua`、`airead/lib/updater.lua`、`airead/lib/migrations.lua`、`airead/ui/cache.lua`、`integrations/` | `qr_login_spec.lua`、`client_spec.lua`、`scan_spec.lua`、`updater_spec.lua`、`library_db_account_spec.lua`、`ui_integrations_spec.lua`、`focus_nav_spec.lua` |
+| E11 | `airead/lib/diagnostics.lua`、`airead/ui/app_controller.lua`（问题反馈） | `diagnostics_spec.lua`、`client_diagnostics_spec.lua`、`app_feedback_spec.lua`；模拟器场景 `mock-feedback-export` |
 
 ## 7. 发版前仍需保留的 Kindle 验证
 

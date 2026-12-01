@@ -63,6 +63,16 @@ function WriteQueue:update(book_id, id, mutate)
 end
 
 local never_left = require("airead.lib.net_errors").never_left
+local Diagnostics = require("airead.lib.diagnostics")
+
+-- A flush that did something leaves a line in the diagnostics log: counts and why it stopped.
+local function logged(report)
+    if #report.done > 0 or #report.failed > 0 or report.stopped then
+        Diagnostics.record("writes_flushed",
+            { done = #report.done, failed = #report.failed, reason = report.stopped })
+    end
+    return report
+end
 
 --- Send pending ops in order. Returns { done = { { op, response } }, failed = { op }, stopped }.
 -- verify(op), optional: for an op that may already be on WeRead (its answer was lost), the
@@ -75,7 +85,7 @@ function WriteQueue:flush(book_id, send, verify)
             local asked, found = pcall(verify, op)
             if not asked then
                 report.stopped = "network"
-                return report
+                return logged(report)
             end
             if found then ok, response = true, found end
         end
@@ -103,10 +113,10 @@ function WriteQueue:flush(book_id, send, verify)
             end
         else
             report.stopped = verdict
-            return report
+            return logged(report)
         end
     end
-    return report
+    return logged(report)
 end
 
 return WriteQueue

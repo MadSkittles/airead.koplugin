@@ -139,6 +139,10 @@ expect(terminated[204] and cancel_result and cancel_result.cancelled
 local launches_before = next_pid
 local low_result
 local low = new_worker(32 * 1024)
+-- A refusal for memory leaves a line in the diagnostics log (how much was free).
+local Diagnostics = require("airead.lib.diagnostics")
+os.remove(temp_dir .. "/diagnostics.log")
+Diagnostics.configure(temp_dir)
 local low_ok, low_err = low:start {
     task = function() return true end,
     on_done = function(value) low_result = value end,
@@ -147,6 +151,12 @@ expect(not low_ok and low_err == "low_memory" and next_pid == launches_before,
     "64 MB gate still attempted to fork")
 expect(low_result and low_result.available_kb == 32 * 1024,
     "low-memory result omitted available memory")
+local log_file = io.open(temp_dir .. "/diagnostics.log", "rb")
+local log_text = log_file and log_file:read("*a") or ""
+if log_file then log_file:close() end
+expect(log_text:match("worker_refused[^\n]*") == "worker_refused memory_kb=32768 reason=low_memory", log_text)
+Diagnostics.configure(nil)
+os.remove(temp_dir .. "/diagnostics.log")
 
 local annotation_result, chapter_result
 local annotation_ok = worker:start {

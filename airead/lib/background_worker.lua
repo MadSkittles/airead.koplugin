@@ -3,6 +3,7 @@
 -- The child communicates through atomic progress/result files. This avoids a
 -- pipe filling while KOReader is suspended and lets the parent remain the only
 -- process that mutates UI state and persistent LuaSettings.
+local Diagnostics = require("airead.lib.diagnostics")
 local FFIUtil = require("ffi/util")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
@@ -173,6 +174,7 @@ function Worker:_launch(request)
     collectgarbage("collect")
     local free_kb = self:availableMemoryKB()
     if free_kb and free_kb < self.min_available_kb then
+        Diagnostics.record("worker_refused", { reason = "low_memory", memory_kb = free_kb })
         self:_complete(request, {
             ok = false, error = "low_memory", available_kb = free_kb,
         })
