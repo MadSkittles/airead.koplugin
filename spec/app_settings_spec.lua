@@ -78,11 +78,12 @@ expect(stored.sync.pull_on_open == true and stored.sync.upload_on_close == true
 host:setProgressPull(false)
 expect(stored.sync.pull_on_open == false and stored.sync.upload_on_close == true, "pull off, upload kept")
 
--- 相邻章节预加载: off, or how many chapters ahead (1 / 10 / 50 / 100).
+-- 相邻章节预加载: off, or how many chapters ahead (10 / 20 / 50 / 100; 章节版 files read ahead ten
+-- chapters at a time at least).
 host:setPrefetch(false)
 expect(host:prefetchSubtitle() == "Off", host:prefetchSubtitle())
 host:setPrefetch(true)
-expect(host:prefetchCount() == 1 and host:prefetchSubtitle() == "Download the next chapter in the background",
+expect(host:prefetchCount() == 10 and host:prefetchSubtitle() == "Download the next 10 chapters in the background",
     host:prefetchSubtitle())
 host:setPrefetchCount(50)
 expect(stored.cache.prefetch_chapter_count == 50 and host:prefetchCount() == 50, "50 chapters ahead")
@@ -91,10 +92,10 @@ host:choosePrefetch(nil)
 local prefetch_dialog = dialogs[#dialogs]
 local prefetch_options = {}
 for _i, row in ipairs(prefetch_dialog.buttons) do prefetch_options[#prefetch_options + 1] = row[1].text end
-expect(table.concat(prefetch_options, ",") == "Off,1 chapter,10 chapters,✓ 50 chapters,100 chapters",
+expect(table.concat(prefetch_options, ",") == "Off,10 chapters,20 chapters,✓ 50 chapters,100 chapters",
     table.concat(prefetch_options, ","))
 prefetch_dialog.buttons[3][1].callback()
-expect(host:prefetchOn() and host:prefetchCount() == 10, "10 chosen")
+expect(host:prefetchOn() and host:prefetchCount() == 20, "20 chosen")
 host:choosePrefetch(nil)
 dialogs[#dialogs].buttons[1][1].callback()
 expect(not host:prefetchOn(), "off chosen")

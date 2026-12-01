@@ -233,6 +233,13 @@ function ReaderToolbar:progressPanel(width)
     local group = VerticalGroup:new{
         align = "left", stats, W.vspace(Theme.ref(29)), seek, W.vspace(Theme.ref(46)), interval, W.vspace(16), toggle,
     }
+    if state.download_chapters then
+        group[#group + 1] = W.vspace(10)
+        group[#group + 1] = W.pillButton(_("Download chapters") .. "  ›", function()
+            self:close()
+            self.host:chromeDownloadAhead()
+        end, { width = width, height = 42 })
+    end
     if state.last_chapter then
         group[#group + 1] = W.vspace(10)
         group[#group + 1] = W.pillButton(state.finished and _("Unmark as finished") or _("Mark as finished"),

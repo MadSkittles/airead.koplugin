@@ -37,9 +37,10 @@ local defaults = {
         download_mp_images = false,
         download_underlines_and_thoughts = false,
         prefetch_annotations = false,
-        auto_prefetch_next_chapter = false,
-        -- 相邻章节预加载: chapters kept downloaded after the one being read (1, 10, 50 or 100).
-        prefetch_chapter_count = 1,
+        -- 相邻章节预加载: the chapters after the one being read come into the same 章节版 file in
+        -- the background (airead.ui.range_reader), at least ten at a time.
+        auto_prefetch_next_chapter = true,
+        prefetch_chapter_count = 10,
         show_prefetch_notifications = true,
         show_annotations = true,
         -- When true, taps in the left/right edge zones never open thought popups
@@ -190,7 +191,15 @@ function Settings:new()
         cache_changed = true
     end
     if cache.auto_prefetch_next_chapter == nil then
-        cache.auto_prefetch_next_chapter = false
+        cache.auto_prefetch_next_chapter = true
+        cache_changed = true
+    end
+    -- 章节版: reading on inside one file needs 相邻章节预加载, which was off by default before;
+    -- it is turned on once for every install, ten chapters at a time at least.
+    if not obj.store:readSetting("read_ahead_on", nil) then
+        cache.auto_prefetch_next_chapter = true
+        if (tonumber(cache.prefetch_chapter_count) or 1) < 10 then cache.prefetch_chapter_count = 10 end
+        obj.store:saveSetting("read_ahead_on", true)
         cache_changed = true
     end
     if cache.show_prefetch_notifications == nil then
@@ -274,6 +283,16 @@ function Settings:get(key, default)
         books[book_id] = BookStore.load(self, book_id, index)
     end
     return books
+end
+
+--- One book's record (nil when there is none), without reading the others' record files.
+function Settings:get_book(book_id)
+    local indexes = self.store:readSetting("books", {}) or {}
+    local key = tostring(book_id or "")
+    if indexes[key] ~= nil then return BookStore.load(self, key, indexes[key]) end
+    local number = tonumber(key)
+    if number and indexes[number] ~= nil then return BookStore.load(self, number, indexes[number]) end
+    return nil
 end
 
 --- Each book's folder from the index alone, without reading the record files: { [book_id] = dir }.

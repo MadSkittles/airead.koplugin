@@ -10,8 +10,8 @@ from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
 
 from fetch_weread_epub import decode_content_shards, decode_style_shard, weread_e
-from mock_weread import (BOOK_ID, CHAPTERS, QUOTE, STORE_BOOK_ID, TXT_BOOK_ID, MockServer, annotation, chapter_html,
-                         chapter_text, shards)
+from mock_weread import (BOOK_ID, CHAPTERS, LONG_BOOK_ID, QUOTE, STORE_BOOK_ID, TXT_BOOK_ID, MockServer, annotation,
+                         chapter_html, chapter_text, shards)
 
 
 class MockTests(unittest.TestCase):
@@ -49,7 +49,22 @@ class MockTests(unittest.TestCase):
         self.request("/__control", dict(delay=0, match="", status=503, times=0,
                                         empty_shelf=False, empty_annotations=False, captcha=False,
                                         mp_shelf=False, eink_expire=0, eink_decline=False, mp_verify=False,
-                                        eink_revoked=False))
+                                        eink_revoked=False, long_book=False))
+
+    def test_long_serial_has_its_own_chapters(self):
+        # 章节版 tests: a 120-chapter book, on the shelf with the long_book control.
+        ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]
+        self.assertNotIn(LONG_BOOK_ID, ids)
+        self.request("/__control", dict(long_book=True))
+        ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]
+        self.assertIn(LONG_BOOK_ID, ids)
+        _, infos = self.request("/web/book/chapterInfos", dict(bookIds=[LONG_BOOK_ID]))
+        chapters = infos["data"][0]["updated"]
+        self.assertEqual(len(chapters), 120)
+        self.assertEqual(chapters[0]["chapterUid"], 1001)
+        params = dict(b=weread_e(LONG_BOOK_ID), c=weread_e(1050))
+        parts = [self.request("/web/book/chapter/" + part, params)[1].decode() for part in ("e_0", "e_1", "e_3")]
+        self.assertEqual(decode_content_shards(*parts), chapter_html(1050))
 
     def test_public_account_entries_only_with_mp_shelf(self):
         ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]

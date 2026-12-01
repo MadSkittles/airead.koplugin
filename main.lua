@@ -76,10 +76,17 @@ function WeReadPlugin:init()
         -- normally consumes far less than this on a 512 MB Kindle.
         min_available_kb = 64 * 1024,
     }
+    -- 章节版 downloads (airead.lib.range_worker) run in their own worker: a chapter or
+    -- annotation prefetch waiting in the shared one must not replace them.
+    self.range_worker = BackgroundWorker:new{
+        temp_dir = self.settings.data_dir .. "/workers",
+        min_available_kb = 64 * 1024,
+    }
     self.downloader = Downloader:new{
         client = self.client,
         settings = self.settings,
         background_worker = self.prefetch_worker,
+        range_worker = self.range_worker,
         show_info       = function(text) self:showInfo(text) end,
         show_transient  = function(text, timeout) self:showTransientInfo(text, timeout) end,
         refresh_ui      = function() self:refreshUI() end,
@@ -303,6 +310,7 @@ Mixin.apply(WeReadPlugin, {
     (require("airead.ui.cache")),
     (require("airead.ui.read_report")),
     (require("airead.ui.library")),
+    (require("airead.ui.range_reader")),
     (require("airead.ui.annotations_controller")),
     (require("airead.ui.xpointer_overlay_controller")),
     (require("airead.ui.annotation_sync_controller")),

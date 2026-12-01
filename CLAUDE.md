@@ -25,6 +25,9 @@ airead/lib/footnotes.lua      Network-free book-footnote scanning, indexing, con
 airead/lib/cookie.lua         Cookie header parsing and merging
 airead/lib/crypto.lua         SHA-256, MD5 (pure Lua)
 airead/lib/downloader.lua     Book/chapter download engine (state machine + standby guard)
+airead/lib/range_plan.lua     章节版 files: which chapters go into which file (pure)
+airead/lib/range_worker.lua   章节版 download in a background process (fetch into the workspace, pack)
+airead/lib/range_files.lua    章节版 files in place; a new version of the open file waits for the reader
 airead/lib/i18n.lua           Chinese translations (zh table, _() wrapper)
 airead/lib/position_mapper.lua Pure KOReader ↔ WeRead chapter/offset mapping
 airead/lib/external_annotations_db.lua Per-local-book SQLite annotation storage and migration
@@ -37,6 +40,7 @@ airead/ui/menu.lua            Main menu and settings menu composition
 airead/ui/common.lua          Shared dialog, network-task, and account UI helpers
 airead/ui/cache.lua           Cache settings, directory selection, scan, and cleanup flows
 airead/ui/library.lua         Bookshelf, book, chapter, public-account, and search flows
+airead/ui/range_reader.lua    Reading 章节版 files: open a chapter, read on, read ahead, 下载章节范围
 airead/ui/read_report.lua     Reading-report settings, target picker, and statistics flow
 airead/ui/annotations_controller.lua Annotation visibility and thought-link interaction
 airead/ui/reader_navigation.lua End-of-book navigation integration

@@ -4,6 +4,7 @@ local Diagnostics = require("airead.lib.diagnostics")
 local logger = require("airead.lib.logger").scoped("Prefetch")
 local UIManager = require("ui/uimanager")
 local PluginUtil = require("airead.lib.plugin_util")
+local RangePlan = require("airead.lib.range_plan")
 local WeRead = require("airead.lib.protocol")
 local _ = PluginUtil.tr
 local T = PluginUtil.T
@@ -12,6 +13,9 @@ local file_exists = PluginUtil.file_exists
 local log_error = PluginUtil.log_error
 
 local M = {}
+
+-- Seconds after a 章节版 file opens before the chapters after it are fetched.
+local READ_AHEAD_AFTER_OPEN = 3
 
 -- KOReader v2026.03 assumes ReaderHighlight's visible box cache has already
 -- been populated when a tap arrives. During a fast document switch there is a
@@ -76,6 +80,9 @@ function M:handleEndOfBook(status_self)
     if not book_id then
         return self._orig_onEndOfBook(status_self)
     end
+
+    -- The end of a 章节版 file is not the end of the book: read on in the next chapter.
+    if self.rangeContinue and self:rangeContinue() then return true end
 
     local books = self.settings:get("books", {})
     local book = books[book_id]
@@ -168,6 +175,8 @@ function M:onReaderReady()
     if self.onUnifiedAnnotationsReady then self:onUnifiedAnnotationsReady() end
 
     local annotations_ready = perf("annotations_ready", opened)
+    -- A 章节版 file opened for one of its chapters goes there before progress sync looks.
+    if self.onRangeReaderReady then self:onRangeReaderReady() end
     self.progress_sync:on_reader_ready()
     local prefetch_session_gen = self._reader_session_gen
     UIManager:scheduleIn(0.2, function()
@@ -188,6 +197,7 @@ end
 
 function M:onPageUpdate()
     self.progress_sync:on_page_update()
+    if self.maybeReadAhead then self:maybeReadAhead() end
     if self._refreshAnnotationOverlay then self:_refreshAnnotationOverlay() end
 end
 
@@ -198,6 +208,7 @@ end
 function M:onCloseDocument()
     -- Remembered for the App opened next (how long the whole way back took).
     local started = Diagnostics.mark("close")
+    local closing_file = self.ui and self.ui.document and self.ui.document.file
     if self.teardownWeReadReaderChrome then self:teardownWeReadReaderChrome() end
     -- Capture the immutable local position while the document is still alive.
     -- The network upload is scheduled; stopping ReadReport below also frees any
@@ -219,6 +230,11 @@ function M:onCloseDocument()
     end
 
     self.read_report:on_close_document()
+    -- KOReader has saved the file's settings: a new version of a 章节版 file goes in place.
+    if self.onRangeCloseDocument then
+        local ok, err = pcall(self.onRangeCloseDocument, self, closing_file)
+        if not ok then logger.warn("range file release failed:", log_error(err)) end
+    end
     Diagnostics.record("reader_close", { ms = Diagnostics.now_ms() - started })
 end
 
@@ -230,6 +246,16 @@ function M:showPrefetchNotice(text, timeout)
 end
 
 function M:maybePrefetchNextChapter(book_id)
+    -- 章节版 files read ahead into the same file (airead.ui.range_reader), a little after the
+    -- open: its background process writes into the databases the open is reading.
+    if self.rangeDocument and self:rangeDocument() then
+        self.downloader:cancelPrefetch("range_document")
+        local file = self.ui.document and self.ui.document.file
+        UIManager:scheduleIn(READ_AHEAD_AFTER_OPEN, function()
+            if self.ui and self.ui.document and self.ui.document.file == file then self:maybeReadAhead() end
+        end)
+        return true
+    end
     local cache = self.settings:get("cache")
     if cache.auto_prefetch_next_chapter ~= true or not book_id then
         self.downloader:cancelPrefetch("prefetch_not_applicable")
@@ -271,6 +297,13 @@ function M:maybePrefetchNextChapter(book_id)
     end
     if downloaded(immediate) and self.prefetchChapterAnnotations then
         self:prefetchChapterAnnotations(book, immediate)
+    end
+    -- The chapters after it come into a 章节版 file (airead.ui.range_reader), not one file
+    -- each; the single-chapter prefetch below is left for hosts without it.
+    if self.readAheadAfter then
+        self.downloader:cancelPrefetch("range_read_ahead")
+        self:readAheadAfter(book, chapters, current_index)
+        return true
     end
     if not next_chapter then
         if not self.downloader:isPrefetching(book, immediate) then
@@ -511,6 +544,7 @@ end
 --   current_idx (number or nil): The index of the current chapter within book.chapters, if it's a single chapter file.
 --   current_ch (table or nil): The chapter object of the current chapter, if it's a single chapter file.
 --   is_full_book (boolean): True if the file maps to multiple chapters (e.g. a combined EPUB), false otherwise.
+--   range (table or nil): for a 章节版 file, its range (airead.lib.range_plan: first, last, ...).
 function M:getChapterInfoFromFile(book, file_path)
     if not book or not file_path or not book.chapters then
         return nil, nil, false
@@ -531,6 +565,10 @@ function M:getChapterInfoFromFile(book, file_path)
     end
 
     local is_full_book = (mapped_count > 1)
+    if is_full_book and type(book.cached_ranges) == "table" then
+        local range = RangePlan.for_path(book, book.chapters, file_path, file_exists)
+        if range then return nil, nil, true, range end
+    end
 
     if mapped_count == 1 and current_uid then
         for i, ch in ipairs(book.chapters) do

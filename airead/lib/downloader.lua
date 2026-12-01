@@ -23,6 +23,7 @@ local ErrorText = require("airead.lib.error_text")
 local DownloadDialog = require("airead.ui.download_dialog")
 local Footnotes = require("airead.lib.footnotes")
 local I18n = require("airead.lib.i18n")
+local RangeFiles = require("airead.lib.range_files")
 local RateLimit = require("airead.lib.rate_limit")
 local StandbyGuard = require("airead.lib.standby_guard")
 local WeRead = require("airead.lib.protocol")
@@ -73,6 +74,9 @@ end
 local Downloader = {}
 Downloader.__index = Downloader
 local RESUME_SKIP_BATCH_SIZE = 25
+-- 章节版 downloads running, by book id: one per book in this KOReader process, whichever
+-- plugin instance (file manager, reader) started it.
+local running_ranges = {}
 -- Footnote pass: chapters per step, and how long one step may run.
 local FOOTNOTE_BATCH_SIZE = 25
 local FOOTNOTE_STEP_SECONDS = 0.25
@@ -218,9 +222,10 @@ local function log_completion(dl, ok, value)
     Diagnostics.record("download_done", {
         result = code,
         kind = code == "error" and ErrorText.kind(value) or nil,
-        stage = dl.prefetch and "prefetch" or dl.suffix,
-        chapters = dl.selected and #dl.selected or dl.completed_count,
-        failed = dl.failed and #dl.failed or nil,
+        stage = dl.kind == "range" and (dl.silent and "range_ahead" or "range")
+            or dl.prefetch and "prefetch" or dl.suffix,
+        chapters = dl.kind == "range" and dl.fetched or dl.selected and #dl.selected or dl.completed_count,
+        failed = type(dl.failed) == "table" and #dl.failed or tonumber(dl.failed),
         seconds = elapsed and math.floor(elapsed / 1e6 + 0.5) or nil,
     })
 end
@@ -249,7 +254,11 @@ function Downloader:_finishJob(dl)
         UIManager:scheduleIn(0.1, function()
             if self._scheduled_start ~= scheduled then return end
             self._scheduled_start = nil
-            self:start(pending.book, pending.chapters, pending.suffix, pending.options)
+            if pending.range then
+                self:startRange(pending.book, pending.chapters, pending.range, pending.options)
+            else
+                self:start(pending.book, pending.chapters, pending.suffix, pending.options)
+            end
         end)
     end
 end
@@ -356,7 +365,9 @@ function Downloader:_ensureProgressDialog(dl)
                 text = _("Cancel download"),
                 callback = function()
                     local dismiss = dl.progress_dialog and dl.progress_dialog.dismiss_callback
-                    if dl.prefetch then
+                    if dl.kind == "range" then
+                        self:cancelRange(dl, "cancelled")
+                    elseif dl.prefetch then
                         self:cancelPrefetch("cancelled")
                     else
                         dl.cancelled = true
@@ -649,8 +660,12 @@ function Downloader:start(book, chapters, suffix, options)
             end
             return false
         end
-        if active.prefetch then
-            self:cancelPrefetch("manual_download")
+        if active.prefetch or (active.kind == "range" and active.silent) then
+            if active.kind == "range" then
+                self:cancelRange(active, "manual_download")
+            else
+                self:cancelPrefetch("manual_download")
+            end
             self._pending_start = {
                 book = book,
                 chapters = chapters,
@@ -811,6 +826,262 @@ function Downloader:start(book, chapters, suffix, options)
         self:_finishJob(dl)
     end
     return started ~= false
+end
+
+------------------------------------------------------------------------------
+-- 章节版 downloads (airead.lib.range_plan): a background process fetches and packs
+-- (airead.lib.range_worker), and the files are put in place here (airead.lib.range_files).
+
+--- The 章节版 download running for the book, or nil.
+function Downloader.rangeJob(book_id)
+    return running_ranges[tostring(book_id or "")]
+end
+
+-- The book file open in KOReader's reader (whichever plugin instance shows it).
+local function open_document_path()
+    local ok, ReaderUI = pcall(require, "apps/reader/readerui")
+    local reader = ok and type(ReaderUI) == "table" and ReaderUI.instance or nil
+    return reader and reader.document and reader.document.file or nil
+end
+
+--- Fetch and pack `plan` (RangePlan.plan) of `book` (`chapters`: its catalogue). options:
+-- silent (chapters read ahead: no dialog, no message, gives way to any other download),
+-- on_complete(ok, value) (value: { files = { { path, waiting, first, last } }, fetched,
+-- failed } or the reason). Returns whether it started (or waits for a download it stopped).
+function Downloader:startRange(book, chapters, plan, options)
+    options = options or {}
+    local book_id = tostring(book.book_id or book.bookId or "")
+    local function refuse(reason)
+        if type(options.on_complete) == "function" then pcall(options.on_complete, false, reason) end
+        return false
+    end
+    if type(plan) ~= "table" or type(plan.files) ~= "table" then return refuse("no_plan") end
+    if #plan.files == 0 then
+        if type(options.on_complete) == "function" then
+            pcall(options.on_complete, true, { files = {}, fetched = 0, failed = 0 })
+        end
+        return true
+    end
+    if #plan.fetch > 0 then
+        if options.silent then
+            if self.is_connected and not self.is_connected() then return refuse("offline") end
+            if self.settings.is_cookie_configured and not self.settings:is_cookie_configured() then
+                return refuse("authentication_required")
+            end
+        elseif not self.require_login(true, false) then
+            return refuse("authentication_required")
+        end
+    end
+    local running = running_ranges[book_id]
+    local active = self._active_job
+    if running or active or self._scheduled_start then
+        if options.silent then return refuse("busy") end
+        local other = running or active
+        local stoppable = other and (other.prefetch or (other.kind == "range" and other.silent))
+        if not stoppable then
+            self.show_transient(_("Another download is already in progress."), 1)
+            return refuse("busy")
+        end
+        -- The chapters read ahead give way; this download starts when they have stopped.
+        if other.kind == "range" then
+            other.waiters[#other.waiters + 1] = function()
+                UIManager:scheduleIn(0.1, function() self:startRange(book, chapters, plan, options) end)
+            end
+            local owner = other.owner or self
+            owner:cancelRange(other, "manual_download")
+        else
+            self:cancelPrefetch("manual_download")
+            self._pending_start = { range = plan, book = book, chapters = chapters, options = options }
+        end
+        return true
+    end
+
+    local dl = {
+        kind = "range",
+        range = plan,
+        book = book,
+        book_id = book_id,
+        chapters = chapters,
+        silent = options.silent == true,
+        total = math.max(1, #plan.fetch),
+        on_complete = options.on_complete,
+        started_at = time.now(),
+        auth_fingerprint = WorkerSettings.fingerprint(self.settings),
+        owner = self,
+        waiters = {},
+    }
+    local worker = self.range_worker or self.background_worker
+    if not worker or not worker:available() then
+        self._active_job = dl
+        self:_applyRangeResult(dl, { ok = false, error = "worker_unavailable" })
+        return false
+    end
+    dl.worker = worker
+    running_ranges[book_id] = dl
+    self._active_job = dl
+    if not dl.silent then
+        dl.stage_title = T(_("Downloading: %1"), book.title or "")
+        self:_ensureProgressDialog(dl)
+    end
+    local RangeWorker = require("airead.lib.range_worker")
+    local started, handle = worker:start{
+        kind = "range",
+        queue = true,
+        timeout = 240,
+        task = function(context)
+            return RangeWorker.run(self.settings, self.client, book, plan, context,
+                { interval = Downloader.chapter_interval })
+        end,
+        on_launch = function(pid, available_kb)
+            self:_beginStandby()
+            dl.standby_guard = true
+            logger.info("range download started:", "pid=", tostring(pid), "book_id=", book_id,
+                "fetch=", tostring(#plan.fetch), "files=", tostring(#plan.files),
+                "available_kb=", tostring(available_kb or "unknown"))
+        end,
+        on_progress = function(state) self:_rangeStage(dl, state) end,
+        on_done = function(result) self:_applyRangeResult(dl, result) end,
+    }
+    if started then dl.worker_handle = handle end
+    return started == true
+end
+
+--- The reader waits for the download running for the book: show its progress (and what goes
+--- wrong) and call `waiter(ok, value)` when it ends. False when none is running.
+function Downloader:promoteRange(book_id, waiter)
+    local job = running_ranges[tostring(book_id or "")]
+    if not job or job.cancelled then return false end
+    job.silent = false
+    if waiter then job.waiters[#job.waiters + 1] = waiter end
+    local owner = job.owner or self
+    job.stage_title = job.stage_title or T(_("Downloading: %1"), job.book.title or "")
+    owner:_ensureProgressDialog(job)
+    return true
+end
+
+function Downloader:cancelRange(job, reason)
+    job = job or (self._active_job and self._active_job.kind == "range" and self._active_job) or nil
+    if not job or job.cancelled then return false end
+    job.cancelled = true
+    job.cancel_reason = reason or "cancelled"
+    if job.worker_handle and job.worker then job.worker:cancel(job.worker_handle, job.cancel_reason) end
+    if job.progress_dialog then
+        job.progress_dialog:close()
+        job.progress_dialog = nil
+    end
+    return true
+end
+
+function Downloader:_rangeStage(dl, state)
+    local stage = type(state) == "table" and state.stage
+    local title, progress
+    if stage == "reader" then
+        title = _("Connecting to WeRead...")
+    elseif stage == "chapter" then
+        dl.current = tonumber(state.current) or dl.current or 1
+        local attempt = tonumber(state.attempt) or 1
+        if attempt > 1 then
+            title = T(_("Retrying chapter %1/%2 · attempt %3"), tostring(dl.current), tostring(dl.total),
+                tostring(attempt - 1))
+        else
+            title = T(_("Downloading chapter %1/%2: %3"), tostring(dl.current), tostring(dl.total),
+                tostring(state.title or ""))
+        end
+        progress = dl.current - 1
+    elseif stage == "images" then
+        title = T(_("Downloading images · chapter %1/%2"), tostring(dl.current or 1), tostring(dl.total))
+    elseif stage == "epub" then
+        title = _("Building EPUB...")
+        progress = dl.total
+    end
+    if title then self:_setStage(dl, title, progress) end
+end
+
+--- A range download ended: its files in place (or waiting for the reader), the book record
+--- saved, then the callbacks.
+function Downloader:_applyRangeResult(dl, result)
+    self:_releaseStandby(dl)
+    dl.worker_handle = nil
+    if dl.progress_dialog then
+        dl.progress_dialog:close()
+        dl.progress_dialog = nil
+    end
+    if running_ranges[dl.book_id] == dl then running_ranges[dl.book_id] = nil end
+    local function done(ok, value)
+        self:_notifyCompletion(dl, ok, value)
+        self:_finishJob(dl)
+        for _i, waiter in ipairs(dl.waiters) do
+            local called, err = pcall(waiter, ok, value)
+            if not called then logger.warn("range download waiter failed:", log_error(err)) end
+        end
+    end
+    if dl.cancelled or (type(result) == "table" and result.cancelled) then
+        if not dl.silent and dl.cancel_reason ~= "manual_download" then self.show_transient(cancel_notice(dl)) end
+        return done(false, dl.cancel_reason or "cancelled")
+    end
+    local value = type(result) == "table" and result.ok == true and type(result.value) == "table" and result.value or nil
+    if not value then
+        local reason = type(result) == "table" and result.error or "worker_no_result"
+        logger.warn("range download failed:", "book_id=", dl.book_id, "reason=", log_error(reason))
+        if not dl.silent then self.show_info(T(_("Download failed:\n%1"), display_error(reason))) end
+        return done(false, reason)
+    end
+    if value.auth and not WorkerSettings.merge(self.settings, dl.auth_fingerprint, value.auth) then
+        logger.info("skip worker auth write-back: parent auth changed")
+    end
+    dl.fetched, dl.failed = tonumber(value.fetched) or 0, tonumber(value.failed) or 0
+    local books = self.settings:get("books", {})
+    local record = books[dl.book_id] or books[tonumber(dl.book_id)]
+    if type(record) ~= "table" then
+        record = {}
+        for key, item in pairs(dl.book) do record[key] = item end
+    end
+    record.book_id = record.book_id or dl.book.book_id or dl.book.bookId
+    record.cache_dir = value.cache_dir or record.cache_dir
+    record.reader_url = record.reader_url or value.reader_url
+    local is_open = self.is_open or function(path) return path == open_document_path() end
+    local RangeWorker = require("airead.lib.range_worker")
+    local files, install_error = {}, nil
+    for _i, built in ipairs(type(value.files) == "table" and value.files or {}) do
+        local file = dl.range.files[tonumber(built.index) or 0]
+        if file and tonumber(built.last) and tonumber(built.last) < file.last then
+            file = RangeWorker.trimmed(file, tonumber(built.last) + 1)
+        end
+        if file then
+            local ok, state = pcall(RangeFiles.install, record, dl.book_id, file, built, { is_open = is_open })
+            if ok then
+                files[#files + 1] = { path = built.path, waiting = state == "waiting", first = file.first, last = file.last }
+            else
+                install_error = state
+                logger.warn("range file not put in place:", log_error(state))
+            end
+        end
+    end
+    books[dl.book_id] = record
+    self.settings:set("books", books)
+    self.settings:flush()
+    for _i, key in ipairs({ "cached_ranges", "cached_chapters", "annotation_documents", "cache_dir", "reader_url" }) do
+        dl.book[key] = record[key]
+    end
+    self.refresh_shelf()
+    if #files == 0 then
+        local reason = install_error or (value.rate_limited and "rate_limited") or "no_chapters_downloaded"
+        if not dl.silent then
+            if reason == "rate_limited" then
+                self.show_info(_("WeRead asked to slow down. The download stopped and continues from here next time."))
+            else
+                self.show_info(T(_("Download failed:\n%1"), display_error(reason)))
+            end
+        end
+        return done(false, reason)
+    end
+    logger.info("range download completed:", "book_id=", dl.book_id, "fetched=", tostring(dl.fetched),
+        "failed=", tostring(dl.failed), "files=", tostring(#files))
+    if not dl.silent and dl.failed > 0 then
+        self.show_info(T(_("Downloaded %1 chapters; %2 could not be downloaded and were left out."),
+            tostring(dl.fetched), tostring(dl.failed)))
+    end
+    return done(true, { files = files, fetched = dl.fetched, failed = dl.failed })
 end
 
 function Downloader:_setStage(dl, title, progress)

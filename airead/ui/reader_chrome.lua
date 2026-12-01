@@ -664,6 +664,15 @@ function M:uninstallWeReadFooter()
     end
 end
 
+-- The book percentage's chapter fields in `ctx` (airead.lib.app.reading_model.book_percent).
+local function chapter_fields(ctx, chapter)
+    if not chapter then return end
+    ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
+    if chapter.range then
+        ctx.range_first, ctx.range_count = chapter.range.first, chapter.range.last - chapter.range.first + 1
+    end
+end
+
 -- The chapter context of the footer's percent, worked out once per document (false: none, e.g.
 -- a local book: its own pages count).
 function M:chromeFooterChapter()
@@ -680,10 +689,7 @@ function M:chromeFooterRightText(page, count, status)
     if status.page then parts[#parts + 1] = string.format("%d / %d", page, count) end
     if status.percent then
         local ctx = { page = page, page_count = count }
-        local chapter = self:chromeFooterChapter()
-        if chapter then
-            ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
-        end
+        chapter_fields(ctx, self:chromeFooterChapter())
         parts[#parts + 1] = ReadingModel.percent_text(ReadingModel.book_percent(ctx))
     end
     return table.concat(parts, "  ")
@@ -796,6 +802,7 @@ end
 
 function M:chromeBook()
     if not self._chrome_book_id then return nil end
+    if self.settings.get_book then return self.settings:get_book(self._chrome_book_id) end
     return self.settings:get("books", {})[tostring(self._chrome_book_id)]
 end
 
@@ -826,20 +833,29 @@ function M:chromeChapterContext()
     if not (book and doc) then return nil end
     local chapters = self:ensureChaptersLoaded(book)
     if type(chapters) ~= "table" or #chapters == 0 then return nil end
-    local index, _chapter, full_book = self:getChapterInfoFromFile(book, doc.file)
-    return { index = index, count = #chapters, full_book = full_book, chapters = chapters, book = book }
+    local index, _chapter, full_book, range = self:getChapterInfoFromFile(book, doc.file)
+    if range and self.rangeCurrentIndex then
+        -- A 章节版 file: the chapter at the top of the page, as for one chapter per file.
+        index = self:rangeCurrentIndex({ range = range })
+        full_book = false
+    end
+    return { index = index, count = #chapters, full_book = full_book, chapters = chapters, book = book,
+        range = range }
 end
+
 
 function M:chromeState()
     local doc = self.ui.document
     local page, page_count = self.ui:getCurrentPage() or 1, doc:getPageCount() or 1
     local ctx = { page = page, page_count = page_count }
     local chapter = self:chromeChapterContext()
-    if chapter then
-        ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
-    end
+    chapter_fields(ctx, chapter)
     local percent = ReadingModel.book_percent(ctx)
     local total_pages = (ctx.full_book or not ctx.chapter_count) and page_count or page_count * ctx.chapter_count
+    if ctx.range_count and ctx.chapter_count then
+        -- A 章节版 file: its pages are those of range_count chapters.
+        total_pages = math.floor(page_count / ctx.range_count * ctx.chapter_count)
+    end
     local speed = self.ui.statistics and tonumber(self.ui.statistics.avg_time)
     local info = self._chrome_readinfo or {}
     local settings = chrome_settings(self)
@@ -856,6 +872,8 @@ function M:chromeState()
             or ((not chapter or chapter.full_book) and percent >= 95) or false,
         finished = self._chrome_local and self:chromeLocalFinished()
             or (not self._chrome_local and self:chromeWeReadFinished()),
+        -- 下载章节 for a WeRead book read chapter by chapter (a full book has them all).
+        download_chapters = not self._chrome_local and chapter ~= nil and not chapter.full_book or false,
     }
 end
 
@@ -906,6 +924,7 @@ function M:chromeAdjacentChapter(delta)
         self:showTransientInfo(delta > 0 and _("Already the last chapter") or _("Already the first chapter"), 2)
         return
     end
+    -- Inside a 章节版 file this goes to the chapter in it; past its ends, to the next file.
     self:appOpenChapterNow(chapter.book, target)
 end
 

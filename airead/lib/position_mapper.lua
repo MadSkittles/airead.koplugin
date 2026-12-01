@@ -82,6 +82,21 @@ function PositionMapper.catalog(chapters)
     return catalog(chapters)
 end
 
+-- The open file's chapters when it holds some of the book's, in order (a 章节版 file; uids in
+-- `document`): { items, total (words), before = { [uid] = words before it in the file } }.
+local function part_of(map, document)
+    if type(document) ~= "table" or #document == 0 or #document >= #map.chapters then return nil end
+    local part = { items = {}, total = 0, before = {} }
+    for _i, uid in ipairs(document) do
+        local item = map.by_uid[tostring(uid)]
+        if not item then return nil end
+        part.before[tostring(uid)] = part.total
+        part.items[#part.items + 1] = item
+        part.total = part.total + item.words
+    end
+    return part
+end
+
 function PositionMapper.normalize_remote(value, book_id, source, _chapters)
     local node = find_progress_node(value, book_id)
     if not node then return nil, "progress_not_found" end
@@ -179,7 +194,19 @@ function PositionMapper.local_to_remote(chapters, fraction, options)
     local selected
     local offset
     local overall_fraction
-    if options.is_full_book then
+    local part = options.is_full_book and part_of(map, options.document_chapters)
+    if part then
+        -- A file with some of the chapters: the fraction is of its own text.
+        local target, before = fraction * part.total, 0
+        selected = part.items[1]
+        for index, item in ipairs(part.items) do
+            selected = item
+            if target < before + item.words or index == #part.items then break end
+            before = before + item.words
+        end
+        offset = clamp(math.floor(target - before), 0, selected.words)
+        overall_fraction = (selected.before + offset) / map.total_words
+    elseif options.is_full_book then
         local target = fraction * map.total_words
         -- Cumulative word counts are nondecreasing. The first end strictly
         -- after the target also skips empty chapters at a boundary.
@@ -227,7 +254,8 @@ end
 --- Where a cloud position is in a local file. options.within is the share of the chapter's
 -- text before the position, found in the chapter source; without the source it is estimated
 -- from the cloud percent (its lower bound, so the reader lands at or before the position).
--- fraction: of the book for full-book files, of the chapter for single-chapter files.
+-- fraction: of the book for full-book files, of the chapter for single-chapter files, of the
+-- file for a file with some of the chapters (options.document_chapters, their uids in order).
 function PositionMapper.remote_to_local(chapters, remote, options)
     options = options or {}
     if type(remote) ~= "table" then return nil, "remote_invalid" end
@@ -246,6 +274,30 @@ function PositionMapper.remote_to_local(chapters, remote, options)
         overall_fraction = (target.before + target.words * within) / map.total_words
     end
 
+    local part = options.is_full_book and part_of(map, options.document_chapters)
+    if part then
+        -- A file with some of the chapters: the place in it, or the chapter to open.
+        if not target then return nil, "remote_chapter_not_found" end
+        local before = part.before[tostring(target.uid)]
+        if before == nil then
+            return {
+                fraction = within,
+                overall_fraction = clamp(overall_fraction, 0, 1),
+                within = within,
+                chapter = target.source,
+                same_chapter = false,
+                requires_chapter_open = true,
+            }
+        end
+        return {
+            fraction = part.total > 0 and clamp((before + target.words * within) / part.total, 0, 1) or 0,
+            overall_fraction = clamp(overall_fraction, 0, 1),
+            within = within,
+            chapter = target.source,
+            same_chapter = false,
+            requires_chapter_open = false,
+        }
+    end
     if options.is_full_book then
         return {
             fraction = clamp(overall_fraction, 0, 1),

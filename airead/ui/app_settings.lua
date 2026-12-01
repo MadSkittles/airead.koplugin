@@ -113,16 +113,17 @@ function M:progressUploadOn() return sync_settings(self).upload_on_close == true
 function M:setProgressUpload(on) set_sync(self, "upload_on_close", on) end
 
 -- 相邻章节预加载: how many chapters after the one being read are kept downloaded.
-local PREFETCH_COUNTS = { 1, 10, 50, 100 }
+local PREFETCH_COUNTS = { 10, 20, 50, 100 }
 
 local function prefetch_count_label(count)
-    return count == 1 and _("1 chapter") or T(_("%1 chapters"), count)
+    return T(_("%1 chapters"), count)
 end
 
 function M:prefetchCount()
     local cache = self.settings:get("cache", {})
     local count = type(cache) == "table" and tonumber(cache.prefetch_chapter_count) or nil
-    return math.max(1, math.floor(count or 1))
+    -- 章节版 files read ahead ten chapters at a time at least.
+    return math.max(10, math.floor(count or 10))
 end
 
 function M:setPrefetchCount(count)
@@ -136,11 +137,10 @@ end
 function M:prefetchSubtitle()
     if not self:prefetchOn() then return _("Off") end
     local count = self:prefetchCount()
-    if count == 1 then return _("Download the next chapter in the background") end
     return T(_("Download the next %1 chapters in the background"), count)
 end
 
---- 相邻章节预加载 chooser: off, or 1 / 10 / 50 / 100 chapters ahead (turning it on asks first,
+--- 相邻章节预加载 chooser: off, or 10 / 20 / 50 / 100 chapters ahead (turning it on asks first,
 --- as the switch did: it uses a background process, network and storage).
 function M:choosePrefetch(shell)
     local on, current = self:prefetchOn(), self:prefetchCount()

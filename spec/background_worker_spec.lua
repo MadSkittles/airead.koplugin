@@ -15,8 +15,11 @@ package.preload["json"] = function()
         decode = function(key) return encoded[key] end,
     }
 end
+local slept_us = 0
 package.preload["ffi/util"] = function()
-    return { isAndroid = function() return false end }
+    -- usleep as on Linux: callable, but not a Lua function (an FFI C function there).
+    local usleep = setmetatable({}, { __call = function(_self, usec) slept_us = slept_us + usec end })
+    return { isAndroid = function() return false end, usleep = usleep }
 end
 package.preload["ui/uimanager"] = function()
     return { scheduleIn = function() end }
@@ -233,5 +236,11 @@ expect(legacy_replacement_result and legacy_replacement_result.ok
         and legacy_replacement_result.value == "legacy replacement"
         and not worker:busy(),
     "kind-less replacement did not run")
+
+-- context.sleep waits with KOReader's usleep (WeRead's pace between chapters, retries).
+local sleeper = new_worker(256 * 1024)
+sleeper:start { task = function(context) context.sleep(0.25) return "slept" end, on_done = function() end }
+callbacks[next_pid]()
+expect(math.abs(slept_us - 250000) <= 1, "context.sleep did not wait: " .. tostring(slept_us))
 
 print(("background_worker_spec: %d checks"):format(checks))

@@ -42,7 +42,12 @@ BOOKS = [dict(bookId=str(900001 + i), title=("山谷来信 · 离线测试" if i
 # Store-only books: found by search and readable, on the shelf only after 加入书架.
 STORE_BOOK_ID = "900101"
 STORE_BOOKS = [dict(BOOKS[1], bookId=STORE_BOOK_ID, title="书城新书 · 加入书架测试", updateTime=1700000101)]
-ALL_BOOKS = BOOKS + STORE_BOOKS
+# A long serial for 章节版 (chapter-range) files: 120 chapters of its own, on the shelf when the
+# long_book control is on.
+LONG_BOOK_ID = "900201"
+LONG_BOOKS = [dict(BOOKS[0], bookId=LONG_BOOK_ID, title="长篇连载 · 章节版测试", intro="自写合成长篇，用于章节版下载测试。",
+                   wordCount=312000, totalChapter=120, updateTime=1700000401)]
+ALL_BOOKS = BOOKS + STORE_BOOKS + LONG_BOOKS
 # 账户 page: the synthetic account's coins (shared with the Android app).
 MOCK_ANDROID_COINS = 12.5
 # Category ids of the mock books' `category` (for 分类内搜索); sub-categories (300001) count
@@ -160,10 +165,22 @@ FOLLOWED_IDS = {acc["bookId"] for acc in FOLLOWED_ACCOUNTS}
 # Chapters 4 and 5 are sub-chapters of chapter 3 (nested 目录).
 CHAPTERS = [dict(chapterUid=i, chapterIdx=i, title=f"第{i}章 {title}", level=2 if i in (4, 5) else 1,
                  wordCount=1800) for i, title in enumerate(TITLES, 1)]
+# The long serial's chapters (uids 1001..1120, so no uid belongs to two books).
+LONG_CHAPTERS = [dict(chapterUid=1000 + i, chapterIdx=i, title=f"第{i}章 长路之{i}", level=1, wordCount=2600)
+                 for i in range(1, 121)]
+ALL_CHAPTERS = CHAPTERS + LONG_CHAPTERS
+
+
+def chapters_of(book_id):
+    return LONG_CHAPTERS if str(book_id) == LONG_BOOK_ID else CHAPTERS
+
+
+def chapter_of(uid):
+    return next(c for c in ALL_CHAPTERS if c["chapterUid"] == uid)
 
 
 def chapter_html(uid):
-    heading = CHAPTERS[uid - 1]["title"]
+    heading = chapter_of(uid)["title"]
     paragraphs = [f"<p>{QUOTE}这是第{uid}章的第{i}段。我们沿着小路慢慢前行，"
                   "记下沿途的灯光、溪水和陌生人的问候。每一次翻页，都能看见新的文字。</p>"
                   for i in range(1, 19)]
@@ -391,7 +408,8 @@ class MockServer(ThreadingHTTPServer):
         self.last_reading_report = None
         self.control = dict(delay=0, match="", status=503, times=0,
                             empty_shelf=False, empty_annotations=False, captcha=False, mp_shelf=False,
-                            eink_expire=0, eink_decline=False, mp_verify=False, eink_revoked=False)
+                            eink_expire=0, eink_decline=False, mp_verify=False, eink_revoked=False,
+                            long_book=False)
         self.bookmarks = {}
         self.reviews = {}
         self.finished = set()
@@ -617,6 +635,7 @@ class MockServer(ThreadingHTTPServer):
                     shelf = [b for b in BOOKS if b["bookId"] not in self.shelf_removed]
                     shelf += [b for b in STORE_BOOKS if b["bookId"] in self.shelf_added]
                     shelf += MP_BOOKS if control["mp_shelf"] else []
+                    shelf += LONG_BOOKS if control["long_book"] else []
                     books = [dict(b, finishReading=1 if b["bookId"] in self.finished else 0) for b in shelf]
                 return 200, dict(books=[] if control["empty_shelf"] else books, archive=[
                     dict(archiveId=1, name="旅途", bookIds=[b["bookId"] for b in BOOKS[:15]]),
@@ -666,9 +685,10 @@ class MockServer(ThreadingHTTPServer):
                 return 200, dict(reviewsCnt=len(reviews), reviewsHasMore=0, reviews=reviews)
             if api in {"/book/underlines", "/book/readreviews"}:
                 uid = int(data["chapterUid"])
-                if not 1 <= uid <= len(CHAPTERS):
+                if not any(c["chapterUid"] == uid for c in ALL_CHAPTERS):
                     raise ValueError("unknown chapterUid")
-                marks = annotations(book_id, uid)
+                # The long serial has no underlines or thoughts.
+                marks = [] if book_id == LONG_BOOK_ID else annotations(book_id, uid)
                 if api == "/book/underlines":
                     return 200, dict(chapterUid=uid, underlines=[] if control["empty_annotations"] else marks)
                 if control["empty_annotations"]:
@@ -685,7 +705,8 @@ class MockServer(ThreadingHTTPServer):
         if path.startswith("/web/reader/") and method == "GET":
             encoded = path.rsplit("/", 1)[1].split("k")
             book = next(b for b in READABLE_BOOKS if weread_e(b["bookId"]) == encoded[0])
-            chapter = next((c for c in CHAPTERS if len(encoded) > 1 and weread_e(c["chapterUid"]) == encoded[1]), CHAPTERS[0])
+            first = chapters_of(book["bookId"])[0]
+            chapter = next((c for c in ALL_CHAPTERS if len(encoded) > 1 and weread_e(c["chapterUid"]) == encoded[1]), first)
             state = dict(reader=dict(bookInfo=book, psvts="mock-session", pclts="mock-clock",
                                      currentChapter=chapter, progress=self.get_progress(book["bookId"])))
             return 200, "<script>window.__INITIAL_STATE__=" + json.dumps(state, ensure_ascii=False) + ";(function(){})();</script>"
@@ -694,11 +715,11 @@ class MockServer(ThreadingHTTPServer):
                 not any(b["bookId"] == str(book_id) for b in READABLE_BOOKS) for book_id in data["bookIds"]
             ):
                 raise ValueError("missing or unknown bookIds")
-            return 200, dict(data=[dict(bookId=str(b), updated=CHAPTERS) for b in data["bookIds"]])
+            return 200, dict(data=[dict(bookId=str(b), updated=chapters_of(b)) for b in data["bookIds"]])
         if path.startswith("/web/book/chapter/") and method == "POST":
             if not any(weread_e(b["bookId"]) == data.get("b") for b in READABLE_BOOKS):
                 raise ValueError("unknown encoded book")
-            uid = next(c["chapterUid"] for c in CHAPTERS if weread_e(c["chapterUid"]) == data["c"])
+            uid = next(c["chapterUid"] for c in ALL_CHAPTERS if weread_e(c["chapterUid"]) == data["c"])
             part = path.rsplit("/", 1)[1]
             if part == "e_2":
                 return 200, shards("p { line-height: 1.5; } img { max-width: 100%; }", 1)[0]
@@ -721,7 +742,7 @@ class MockServer(ThreadingHTTPServer):
             return 200, self.get_progress(book_id)
         if path == "/web/book/read" and method == "POST":
             book_id = next(b["bookId"] for b in READABLE_BOOKS if weread_e(b["bookId"]) == data["b"])
-            uid = next(c["chapterUid"] for c in CHAPTERS if weread_e(c["chapterUid"]) == data["c"])
+            uid = next(c["chapterUid"] for c in ALL_CHAPTERS if weread_e(c["chapterUid"]) == data["c"])
             check = position_check(uid, int(data["co"]), data.get("sm", ""), book_id)
             with self.lock:
                 self.progress[book_id] = dict(chapterUid=uid, chapterIdx=data["ci"],
@@ -858,7 +879,8 @@ class MockServer(ThreadingHTTPServer):
 
     def get_progress(self, book_id):
         with self.lock:
-            return dict(book=self.progress.get(book_id, dict(chapterUid=1, chapterIdx=1,
+            first = chapters_of(book_id)[0]["chapterUid"]
+            return dict(book=self.progress.get(book_id, dict(chapterUid=first, chapterIdx=1,
                                                              chapterOffset=0, progress=0, summary="" )).copy())
 
 

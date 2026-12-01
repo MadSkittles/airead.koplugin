@@ -207,6 +207,9 @@ end
 package.preload["airead.ui.annotations_controller"] = function()
     return {}
 end
+package.preload["airead.ui.range_reader"] = function()
+    return {}
+end
 package.preload["airead.ui.reader_navigation"] = function()
     return {
         detectWeReadBook = function() return nil end,

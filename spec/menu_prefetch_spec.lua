@@ -377,7 +377,7 @@ expect(prefetch_items[2] and prefetch_items[2].text_func() == "Chapters to prefe
 local count_items = prefetch_items[2].sub_item_table_func()
 local count_labels = {}
 for _i, item in ipairs(count_items) do count_labels[#count_labels + 1] = item.text end
-expect(table.concat(count_labels, ",") == "1 chapter,%1 chapters,%1 chapters,%1 chapters",
+expect(table.concat(count_labels, ",") == "%1 chapters,%1 chapters,%1 chapters,%1 chapters",
     table.concat(count_labels, ","))
 count_items[3].callback()
 expect(cache.prefetch_chapter_count == 50 and count_items[3].checked_func(), "50 chapters chosen")

@@ -49,6 +49,10 @@ function M:showEndOfBookDialog(book_id)
     if chapters then
         local chapter_info = { self:getChapterInfoFromFile(book, file_path) }
         current_idx, is_full_book = chapter_info[1], chapter_info[3]
+        if chapter_info[4] and self.rangeCurrentIndex then
+            -- A 章节版 file: the chapter being read in it.
+            current_idx, is_full_book = self:rangeCurrentIndex({ range = chapter_info[4] }), false
+        end
     end
     -- The chapter-nav row is shown only for single downloaded chapters (a mapped
     -- current chapter that is not part of a full-book EPUB); "next chapter"

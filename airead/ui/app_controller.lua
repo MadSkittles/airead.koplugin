@@ -524,13 +524,11 @@ function M:appStartReading(book)
     end)
 end
 
---- Open `chapter` of `book` now: the cached file, or download it and open it when done
--- (no confirmation, like the reference App).
-function M:appOpenChapterNow(book, chapter)
-    local cached = book.cached_chapters
-        and book.cached_chapters[tostring(chapter.chapterUid or chapter.chapterId or 1)]
-    if cached and PluginUtil.file_exists(cached) then return self:openFile(cached) end
-    self.downloader:start(book, { chapter }, "chapter", { single_chapter = true, open_on_complete = true })
+--- Open `chapter` of `book` now: in the file holding it, or download it (into a 章节版 file,
+-- airead.ui.range_reader) and open it when done (no confirmation, like the reference App).
+-- opts: remember (a jump the reader may come back from).
+function M:appOpenChapterNow(book, chapter, opts)
+    return self:openWeReadChapter(book, chapter, opts)
 end
 
 --- 书评 of `book`: the App page in `shell` (filter: "all" | "good" | "fair" | "poor"), or the

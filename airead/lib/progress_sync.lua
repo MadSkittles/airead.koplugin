@@ -271,6 +271,7 @@ function ProgressSync:capture_local()
     local chapters
     local current_chapter
     local is_full_book
+    local range
     if cached and cached.book_id == book_id and cached.path == path then
         book = cached.book
         chapters = cached.chapters
@@ -284,7 +285,7 @@ function ProgressSync:capture_local()
             return nil, "catalog_unavailable"
         end
         local _index
-        _index, current_chapter, is_full_book =
+        _index, current_chapter, is_full_book, range =
             self.get_file_context(book, path)
         self.document_context = {
             book_id = book_id,
@@ -295,6 +296,8 @@ function ProgressSync:capture_local()
             is_full_book = is_full_book == true,
             document_chapters = document_chapter_uids(
                 book, path, chapters, current_chapter, is_full_book == true),
+            -- A 章节版 file (some chapters of the book): positions are of its own text.
+            is_range = range ~= nil,
             path = path,
         }
         cached = self.document_context
@@ -312,6 +315,7 @@ function ProgressSync:capture_local()
             {
                 catalog = cached.position_catalog,
                 is_full_book = is_full_book == true,
+                document_chapters = cached.is_range and cached.document_chapters or nil,
                 current_chapter_uid = uid_of(current_chapter),
                 summary = book.summary or book.title or "",
             }
@@ -329,6 +333,7 @@ function ProgressSync:capture_local()
         current_chapter = current_chapter,
         is_full_book = is_full_book == true,
         document_chapters = cached.document_chapters,
+        is_range = cached.is_range,
         path = path,
     }
 end
@@ -560,6 +565,7 @@ function ProgressSync:_apply_remote(remote, context, options)
         remote,
         {
             is_full_book = context.is_full_book,
+            document_chapters = context.is_range and context.document_chapters or nil,
             current_chapter_uid = uid_of(context.current_chapter),
             within = jump.within,
         }
@@ -1114,11 +1120,16 @@ function ProgressSync:_apply_pending_jump(book_id)
         return false
     end
     local local_position, _reason, context = self:capture_local()
-    if not context or not context.current_chapter
-        or tostring(context.current_chapter.chapterUid or context.current_chapter.chapterId)
-            ~= tostring(pending.chapter_uid) then
-        return false
+    local opened = context and context.current_chapter
+        and tostring(context.current_chapter.chapterUid or context.current_chapter.chapterId)
+            == tostring(pending.chapter_uid)
+    -- A file with several chapters (章节版) opened for one of them.
+    if context and not opened and context.is_range then
+        for _i, uid in ipairs(context.document_chapters or {}) do
+            if tostring(uid) == tostring(pending.chapter_uid) then opened = true end
+        end
     end
+    if not opened then return false end
     self.pending_store.jump = nil
     local jump = pending.jump or { fraction = pending.fraction }
     if pending.remote then
@@ -1126,6 +1137,8 @@ function ProgressSync:_apply_pending_jump(book_id)
         local fresh = self:_jump_for(pending.remote, context.book)
         if fresh.located then
             local target = PositionMapper.remote_to_local(context.chapters, pending.remote, {
+                is_full_book = context.is_full_book,
+                document_chapters = context.is_range and context.document_chapters or nil,
                 current_chapter_uid = uid_of(context.current_chapter),
                 within = fresh.within,
             })
