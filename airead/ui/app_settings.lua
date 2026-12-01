@@ -449,7 +449,8 @@ function M:appSettingsPage()
     local TogglePage = require("airead.ui.app.toggle_page")
     local shell = self.app_shell
     local account = self.settings:get("account", {})
-    local name = type(account) == "table" and account.name or nil
+    -- Logged out, the stored name is empty: the row then says what it is for.
+    local name = type(account) == "table" and account.name ~= "" and account.name or nil
     return TogglePage:new(_("Settings"), {
         { title = _("Reading settings"), subtitle = _("Cover, status bar, gestures and reading preferences"),
             link = function() shell:push(TogglePage:new(_("Reading settings"), self:readingSettingsRows(shell))) end },

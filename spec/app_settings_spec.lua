@@ -171,4 +171,27 @@ start_row.set(true)
 expect(stored.open_app_on_start == true and start_row.get() == true and host:openOnStartOn(), "turned on and saved")
 start_row.set(false)
 expect(stored.open_app_on_start == false and start_row.get() == false, "turned off again")
+
+-- 设置 page: its rows in order; the account row names the account, or says what it is for
+-- while logged out (the stored name is then empty).
+package.preload["airead.ui.app.toggle_page"] = function()
+    return { new = function(_self, title, page_rows) return { title = title, rows = page_rows } end }
+end
+local function settings_rows()
+    local page = host:appSettingsPage()
+    local page_titles, account = {}, nil
+    for _i, row in ipairs(page.rows) do
+        page_titles[#page_titles + 1] = row.title
+        if row.title == "Account" then account = row.subtitle end
+    end
+    return table.concat(page_titles, ","), account
+end
+stored.account = { name = "" }
+local page_titles, account_subtitle = settings_rows()
+expect(page_titles == "Reading settings,System settings,Font size,Open aiRead on startup,Clear cache,Account,"
+    .. "Version update,More settings", page_titles)
+expect(account_subtitle == "Login status and account", tostring(account_subtitle))
+stored.account = { name = "书友" }
+account_subtitle = select(2, settings_rows())
+expect(account_subtitle == "Current account: 书友", tostring(account_subtitle))
 print(("app_settings_spec: %d checks"):format(checks))
