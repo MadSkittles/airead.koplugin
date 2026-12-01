@@ -11,8 +11,22 @@ end
 package.preload["ui/event"] = function()
     return { new = function(_self, name, arg) return { name = name, arg = arg } end }
 end
+local scheduled, events = {}, {}
+-- Run what is waiting (the pause after the last tap).
+local function settle()
+    local list = scheduled
+    scheduled = {}
+    for _i, item in ipairs(list) do item.fn() end
+    return #list
+end
 package.preload["ui/uimanager"] = function()
-    return { scheduleIn = function() end, setDirty = function() end, show = function() end, close = function() end }
+    return {
+        scheduleIn = function(_self, delay, fn) scheduled[#scheduled + 1] = { delay = delay, fn = fn } end,
+        unschedule = function(_self, fn)
+            for index = #scheduled, 1, -1 do if scheduled[index].fn == fn then table.remove(scheduled, index) end end
+        end,
+        setDirty = function() end, show = function() end, close = function() end,
+    }
 end
 package.preload["airead.lib.plugin_util"] = function()
     return { tr = function(text) return text end, T = function(text) return text end }
@@ -37,6 +51,7 @@ local function new_host()
                 saveSetting = function(_self, key, value) doc[key] = value end,
             },
             document = { configurable = { font_size = 22 } },
+            handleEvent = function(_self, event) events[#events + 1] = event end,
         },
         applyAnnotationVisibility = function() applied = applied + 1 end,
     }, { __index = Chrome })
@@ -59,9 +74,35 @@ for _i, row in ipairs(host:chromeTypesetRows()) do
 end
 expect(spacing and spacing.label == "Paragraph spacing" and spacing.value_text == "0.25", "spacing row default")
 host:chromeAdjustTypeset("paragraph_spacing", 1)
+-- Applied (and saved) a moment after the last tap; meanwhile the row shows the new value.
+expect(doc.airead_typeset == nil and applied == 0, "not applied at once")
+for _i, row in ipairs(host:chromeTypesetRows()) do
+    if row.key == "paragraph_spacing" then spacing = row end
+end
+expect(spacing.value_text == "0.5", "the row shows it: " .. spacing.value_text)
+expect(settle() == 1, "one apply waiting")
 expect(doc.airead_typeset.paragraph_spacing == 0.5 and applied == 1, "spacing saved and applied")
 expect(styletweak:getCssText():find("p + p { margin-top: 0.5em !important; }", 1, true), "spacing css")
 expect(stored.reader_chrome.typeset_defaults.paragraph_spacing == 0.5, "new books follow")
+
+-- 字号 +/−: taps in quick succession make one relayout with the last value (as 觅阅 does).
+for _i = 1, 3 do host:chromeAdjustTypeset("font_size", 1) end
+expect(#events == 0 and #scheduled == 1, "nothing laid out yet, one apply waiting")
+local size_row
+for _i, row in ipairs(host:chromeTypesetRows()) do
+    if row.key == "font_size" then size_row = row end
+end
+expect(size_row.value_text == "25", "the row counts the taps: " .. size_row.value_text)
+expect(scheduled[1].delay >= 0.3 and scheduled[1].delay <= 0.6, "about half a second after the last tap")
+settle()
+expect(#events == 1 and events[1].name == "SetFontSize" and events[1].arg == 25, "one relayout, the last value")
+-- Gone before it was applied (the book closed): nothing is sent to a closed reader.
+host:chromeAdjustTypeset("font_size", -1)
+local document = host.ui.document
+host.ui.document = nil
+settle()
+host.ui.document = document
+expect(#events == 1, "nothing applied after the book closed")
 
 -- 首行缩进 switch.
 host:chromeToggleIndent()

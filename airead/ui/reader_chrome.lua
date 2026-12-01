@@ -1059,11 +1059,16 @@ local function typeset_value(conf, spec, host)
     return conf[spec.key] or (spec.key == "font_base_weight" and 0 or spec.min)
 end
 
+-- +/− taps are applied this long after the last one, so a few taps make one relayout and one
+-- settings write (觅阅 waits 0.42 s); the rows show the value at once.
+local TYPESET_SETTLE_SECONDS = 0.42
+
 function M:chromeTypesetRows()
     local conf = self.ui.document.configurable or {}
+    local pending = self._typeset_pending or {}
     local rows = {}
     for _i, spec in ipairs(TYPESET) do
-        local value = tonumber(typeset_value(conf, spec, self)) or spec.min
+        local value = pending[spec.key] or tonumber(typeset_value(conf, spec, self)) or spec.min
         local text = spec.css and string.format("%g", value)
             or (string.format(spec.step < 1 and "%.1f" or "%d", value):gsub("%.0$", ""))
         rows[#rows + 1] = {
@@ -1080,19 +1085,39 @@ function M:chromeAdjustTypeset(key, direction)
     local conf = self.ui.document.configurable or {}
     for _i, spec in ipairs(TYPESET) do
         if spec.key == key then
-            local value = ReadingModel.step(tonumber(typeset_value(conf, spec, self)), direction * spec.step,
-                spec.min, spec.max)
+            local pending = self._typeset_pending or {}
+            self._typeset_pending = pending
+            local current = pending[key] or tonumber(typeset_value(conf, spec, self))
+            pending[key] = ReadingModel.step(current, direction * spec.step, spec.min, spec.max)
+            if self._typeset_apply then UIManager:unschedule(self._typeset_apply) end
+            self._typeset_apply = function()
+                self._typeset_apply = nil
+                self:chromeApplyPendingTypeset()
+            end
+            UIManager:scheduleIn(TYPESET_SETTLE_SECONDS, self._typeset_apply)
+            return
+        end
+    end
+end
+
+--- Apply the values the +/− taps left (once, after the pause); nothing when the book closed.
+function M:chromeApplyPendingTypeset()
+    local pending = self._typeset_pending
+    self._typeset_pending = nil
+    if not pending or not (self.ui and self.ui.document) then return end
+    for _i, spec in ipairs(TYPESET) do
+        local value = pending[spec.key]
+        if value ~= nil then
             if spec.css then
-                self:chromeSetTypesetValue(key, value)
-            elseif key == "h_margins" then
+                self:chromeSetTypesetValue(spec.key, value)
+            elseif spec.key == "h_margins" then
                 self.ui:handleEvent(Event:new("SetPageHorizMargins", { value, value }))
-            elseif key == "v_margins" then
+            elseif spec.key == "v_margins" then
                 self.ui:handleEvent(Event:new("SetPageTopMargin", value))
                 self.ui:handleEvent(Event:new("SetPageBottomMargin", value))
             else
                 self.ui:handleEvent(Event:new(spec.event, value))
             end
-            return
         end
     end
 end
