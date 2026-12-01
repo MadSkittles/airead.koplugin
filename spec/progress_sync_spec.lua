@@ -1029,7 +1029,76 @@ test("the diagnostics log keeps each sync decision", function()
     local text = file and file:read("*a") or ""
     if file then file:close() end
     eq(text:match("progress_sync [^\n]*") or text,
-        "progress_sync outcome=local reason=only_local_moved", "the decision, as codes")
+        "progress_sync local_percent=25 outcome=local reason=only_local_moved remote_percent=50 trigger=open",
+        "the decision, as codes")
+    Diagnostics.configure(nil)
+    os.execute("rm -rf '" .. dir .. "'")
+end)
+
+-- Every way a progress check ends leaves one line (codes and percents, never a title or an id),
+-- so an exported log tells why a book did not go to its cloud position.
+test("the diagnostics log tells where each progress check stopped", function()
+    local Diagnostics = require("airead.lib.diagnostics")
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    Diagnostics.configure(dir)
+    local function last_pull()
+        local file = io.open(dir .. "/diagnostics.log", "rb")
+        local text = file and file:read("*a") or ""
+        if file then file:close() end
+        local line
+        for found in text:gmatch("progress_pull[^\n]*") do line = found end
+        return line
+    end
+    local remote = { bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150,
+        updateTime = 10 }
+
+    local f = fixture(remote)
+    f.sync.detect_book = function() return nil end
+    f.sync:on_reader_ready()
+    eq(last_pull(), "progress_pull outcome=scheduled trigger=open", "the open was seen")
+    f.drain()
+    eq(last_pull(), "progress_pull outcome=skipped reason=not_weread trigger=open", "not a WeRead book")
+
+    f = fixture(remote, { is_online = function() return false end })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(last_pull(), "progress_pull outcome=offline reason=link trigger=open", "no Wi-Fi link")
+    f.step()
+    eq(last_pull(), "progress_pull attempt=1 outcome=offline reason=link trigger=retry", "a retry, counted")
+    f.step()
+    f.step()
+    eq(last_pull(), "progress_pull attempt=3 outcome=gave_up trigger=retry", "retries used up")
+
+    f = fixture(remote, { run_online = function() return false end })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(last_pull(), "progress_pull outcome=offline reason=online_check trigger=open", "the online check failed")
+
+    f = fixture(remote)
+    f.sync.client = {
+        get_progress = function() error("WeRead API HTTP 502 for /book/getprogress") end,
+        get_web_progress = function() error("WeRead API HTTP 502 for /web/book/getProgress") end,
+    }
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(last_pull(), "progress_pull outcome=failed reason=server trigger=open", "the cloud could not be read")
+
+    f = fixture(remote)
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(last_pull(), "progress_pull local_percent=25 outcome=same remote_percent=25 trigger=open", "already in step")
+    f.sync.pulling = true
+    f.sync:sync_now()
+    eq(last_pull(), "progress_pull outcome=skipped reason=busy trigger=manual", "a check still running")
+
+    f = fixture(remote, { book = { pending_upload_position = { percent = 40, chapter_uid = 33, chapter_offset = 10,
+        captured_at = 20 } } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(last_pull(), "progress_pull local_percent=25 outcome=resent_pending remote_percent=25 trigger=open",
+        "a position left waiting went up instead")
     Diagnostics.configure(nil)
     os.execute("rm -rf '" .. dir .. "'")
 end)

@@ -1,5 +1,6 @@
 local AccountData = require("airead.lib.account_data")
 local Diagnostics = require("airead.lib.diagnostics")
+local ErrorText = require("airead.lib.error_text")
 local PositionMapper = require("airead.lib.position_mapper")
 local ReaderAnchor = require("airead.lib.reader_anchor")
 local SourcePosition = require("airead.lib.source_position")
@@ -45,6 +46,38 @@ local function copy(value)
     local result = {}
     for key, item in pairs(value) do result[key] = copy(item) end
     return result
+end
+
+--- An error as a code for the diagnostics log: a code stays, other text becomes its kind
+--- (airead.lib.error_text), an HTTP status or "error"; its own text may name a book or a path.
+local function error_code(err)
+    if err == nil then return nil end
+    local text = tostring(err)
+    if #text <= 40 and text:match("^[%w_]+$") then return text end
+    local kind = ErrorText.kind(text)
+    if kind then return kind end
+    local status = text:match("HTTP (%d%d%d)")
+    return status and ("http_" .. status) or "error"
+end
+
+local function percents(local_position, remote, fields)
+    fields = fields or {}
+    fields.local_percent = type(local_position) == "table" and tonumber(local_position.percent) or nil
+    fields.remote_percent = type(remote) == "table" and tonumber(remote.percent) or nil
+    return fields
+end
+
+--- One line per progress check in the diagnostics log: what started it (trigger: open, resume,
+--- retry, manual, network), how it ended (outcome) and why (a code).
+local function trace(trigger, outcome, reason, fields)
+    local record = { trigger = trigger, outcome = outcome, reason = reason }
+    for key, value in pairs(fields or {}) do record[key] = value end
+    Diagnostics.record("progress_pull", record)
+end
+
+local function trigger_of(options)
+    options = options or {}
+    return options.trigger or (options.manual and "manual") or "open"
 end
 
 -- Seconds since the epoch (WeRead sometimes answers in milliseconds).
@@ -757,6 +790,7 @@ function ProgressSync:_resolve(local_position, remote, context, options)
     )
 
     if comparison == "same" then
+        trace(trigger_of(options), "same", nil, percents(local_position, remote))
         self.dirty = false
         self:_mark_verified(
             context.book_id,
@@ -774,7 +808,8 @@ function ProgressSync:_resolve(local_position, remote, context, options)
     local winner, why = self:_winner(local_position, remote, context.book_id)
     log("info", "progress differs:", "book=", context.book_id, "winner=", winner, "why=", why,
         "local=", tostring(local_position.percent), "remote=", tostring(remote.percent))
-    Diagnostics.record("progress_sync", { outcome = winner, reason = why })
+    Diagnostics.record("progress_sync", percents(local_position, remote,
+        { outcome = winner, reason = why, trigger = trigger_of(options) }))
     if winner == "remote" then
         local ok, reason = self:_apply_remote(remote, context, {
             manual = options.manual,
@@ -800,6 +835,7 @@ function ProgressSync:_schedule_pull_retry(options, retry_token)
     if attempt > PULL_MAX_RETRIES then
         log("warn", "pull retries exhausted:",
             "book=", tostring(self.current_book_id))
+        trace(trigger_of(options), "gave_up", nil, { attempt = options.retry })
         return false
     end
     local generation = self.generation
@@ -809,6 +845,7 @@ function ProgressSync:_schedule_pull_retry(options, retry_token)
         if self.verified or self.pulling then return end
         self:_pull({
             manual = false,
+            trigger = "retry",
             retry = attempt,
             retry_token = retry_token,
         })
@@ -822,7 +859,11 @@ end
 
 function ProgressSync:_pull(options)
     options = options or {}
-    if self.pulling then return false end
+    local trigger = trigger_of(options)
+    if self.pulling then
+        trace(trigger, "skipped", "busy")
+        return false
+    end
     local retry_token = options.retry_token
     if retry_token == nil then
         self.pull_retry_token = self.pull_retry_token + 1
@@ -835,6 +876,7 @@ function ProgressSync:_pull(options)
         if not (options.manual == true
             and reason == "catalog_unavailable"
             and type(self.refresh_catalog) == "function") then
+            trace(trigger, "skipped", error_code(reason), { attempt = options.retry })
             if options.manual then
                 self.notify("local_unavailable", { error = reason })
             end
@@ -843,10 +885,12 @@ function ProgressSync:_pull(options)
     end
     if not self.settings:is_api_configured()
         and not self.settings:is_cookie_configured() then
+        trace(trigger, "skipped", "not_logged_in")
         if options.manual then self.notify("authentication_required", {}) end
         return false
     end
     if not self.is_online() then
+        trace(trigger, "offline", "link", { attempt = options.retry })
         self.state = "offline"
         if options.manual then
             self.notify("offline", {})
@@ -873,6 +917,7 @@ function ProgressSync:_pull(options)
             if not local_position then
                 self.pulling = false
                 self.state = "error"
+                trace(trigger, "failed", error_code(refresh_error or reason))
                 self.notify("local_unavailable", {
                     error = refresh_error or reason,
                 })
@@ -889,9 +934,11 @@ function ProgressSync:_pull(options)
         self.pulling = false
         if generation ~= self.generation
             or tostring(self.detect_book() or "") ~= context.book_id then
+            trace(trigger, "skipped", "book_changed")
             return
         end
         if not remote then
+            trace(trigger, "failed", error_code(pull_error))
             self.state = "error"
             self:_persist(context.book_id, {
                 last_pull_at = self.now(),
@@ -913,6 +960,7 @@ function ProgressSync:_pull(options)
         self:_resolve(local_position, remote, context, options)
     end, { silent_offline = true })
     if not started then
+        trace(trigger, "offline", "online_check", { attempt = options.retry })
         self.pulling = false
         self.state = "offline"
         if options.manual then
@@ -945,6 +993,7 @@ function ProgressSync:_resend_pending(local_position, remote, context, options)
         log("info", "pending progress replaced by a newer cloud position:", "book=", context.book_id)
         return false
     end
+    trace(trigger_of(options), "resent_pending", nil, percents(local_position, remote))
     self:_mark_verified(context.book_id, "pending_upload", local_position, remote)
     self.dirty = true
     self:_upload_snapshot(local_position, "pending_upload", options and options.manual == true)
@@ -1087,9 +1136,11 @@ function ProgressSync:_apply_pending_jump(book_id)
     local ok, err = self:_goto(jump, context)
     if not ok then
         self.state = "error"
+        trace("open", "pending_jump", "jump_failed")
         self.notify("jump_failed", { error = err })
         return true
     end
+    trace("open", "pending_jump", "applied", percents(local_position, pending.remote))
     self:_note_own_position()
     self.dirty = false
     self:_mark_verified(
@@ -1139,12 +1190,14 @@ function ProgressSync:on_reader_ready()
     self.moved_at = nil
     self.own_xpointer, self.own_fraction = nil, nil
     self.state = "waiting"
+    trace("open", "scheduled")
 
     self.scheduler:scheduleIn(OPEN_DELAY_SECONDS, function()
         if generation ~= self.generation then return end
         local book_id = self.detect_book()
         if not book_id or is_mp_book(book_id) then
             self.state = "unsupported"
+            trace("open", "skipped", book_id and "mp_book" or "not_weread")
             return
         end
         book_id = tostring(book_id)
@@ -1155,15 +1208,17 @@ function ProgressSync:on_reader_ready()
         if not local_position then
             self.state = "unsafe"
             log("warn", "local position unavailable:", tostring(reason))
+            trace("open", "skipped", error_code(reason))
             return
         end
         self.local_position = local_position
         self:_persist(book_id, { last_local_position = local_position })
         if self:_config().pull_on_open ~= true then
             self.state = "unverified"
+            trace("open", "skipped", "pull_off")
             return
         end
-        self:_pull({ manual = false })
+        self:_pull({ manual = false, trigger = "open" })
     end)
 end
 
@@ -1261,7 +1316,7 @@ function ProgressSync:on_resume()
     if slept >= RESUME_RECHECK_SECONDS
         and self:_config().pull_on_open == true then
         self:_clear_verified("resume_recheck")
-        self:_pull({ manual = false })
+        self:_pull({ manual = false, trigger = "resume" })
     end
 end
 
@@ -1274,7 +1329,7 @@ end
 function ProgressSync:recheck_if_unverified()
     if not self.current_book_id or self.verified or self.pulling then return false end
     if self:_config().pull_on_open ~= true then return false end
-    return self:_pull({ manual = false }) == true
+    return self:_pull({ manual = false, trigger = "network" }) == true
 end
 
 function ProgressSync:position_for_report(book_id)

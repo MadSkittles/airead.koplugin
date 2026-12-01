@@ -8,6 +8,7 @@ local UIManager = require("ui/uimanager")
 local PluginUtil = require("airead.lib.plugin_util")
 local AccountModel = require("airead.lib.app.account_model")
 local ArticlesModel = require("airead.lib.app.articles_model")
+local Diagnostics = require("airead.lib.diagnostics")
 local FinishState = require("airead.lib.app.finish_state")
 local Content = require("airead.lib.content")
 local ProfileModel = require("airead.lib.app.profile_model")
@@ -658,6 +659,12 @@ local function article_list(eink, kind, state)
     end
     local response = eink:request("GET", "/mp/list", ArticlesModel.list_query(kind, state and state.cursor, show_wx))
     local merged, err = ArticlesModel.merge(state, response, kind)
+    -- What WeRead answered (counts and field names only), for when a list stays empty.
+    local shape = ArticlesModel.shape(response)
+    Diagnostics.record("articles_loaded", {
+        kind = kind, stage = state and state.cursor and "more" or "first", show_wx = show_wx,
+        count = shape.count, fields = shape.fields, more = merged and merged.more, result = merged and "ok" or err,
+    })
     if not merged then error("article list: " .. tostring(err), 0) end
     merged.show_wx = show_wx
     return merged
@@ -1151,7 +1158,6 @@ function M:showAppFeedback()
         ok_text = _("Export diagnostics"),
         cancel_text = _("Close"),
         ok_callback = function()
-            local Diagnostics = require("airead.lib.diagnostics")
             local path, err = Diagnostics.export(self.settings.cache_dir, Diagnostics.environment(self.version))
             UIManager:show(require("ui/widget/infomessage"):new{
                 text = path and T(_("Diagnostics saved to:\n%1"), path)

@@ -69,6 +69,29 @@ local function newest_first(list)
     return reversed
 end
 
+--- What a /mp/list response held, for the diagnostics log: { count = articles in its list
+-- fields, fields = its field names joined by "." (letters first, whole names, at most 64
+-- characters; "none" for none) }. Never a value.
+function ArticlesModel.shape(response)
+    local count, names = 0, {}
+    if type(response) == "table" then
+        for _i, field in ipairs(LIST_FIELDS) do
+            if type(response[field]) == "table" then count = count + #response[field] end
+        end
+        for key in pairs(response) do
+            if type(key) == "string" and key:match("^%a[%w_]*$") then names[#names + 1] = key end
+        end
+        table.sort(names)
+    end
+    local joined = ""
+    for _i, name in ipairs(names) do
+        local next_value = joined == "" and name or (joined .. "." .. name)
+        if #next_value > 64 then break end
+        joined = next_value
+    end
+    return { count = count, fields = joined ~= "" and joined or "none" }
+end
+
 --- Merge one /mp/list response into the list state (nil for the first page).
 -- state = { rows = { { review_id, idx, title, account, key } }, cursor, more }, newest first.
 -- Returns the new state, or nil and "invalid" | "other_list".

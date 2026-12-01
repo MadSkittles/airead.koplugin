@@ -73,6 +73,19 @@ expect(guessed.more == true and guessed.cursor == 101 and #guessed.rows == 50, "
 local stuck = Articles.merge(guessed, { data = { item("f1", 101) }, continueFlag = 1 }, Articles.FLOATING)
 expect(stuck.more == false, "cursor did not move")
 
+-- What a list response held, for the diagnostics log: how many articles, and its field names
+-- (names only, letters first; never more than 64 characters).
+local shape = Articles.shape({ lists = { {}, {} }, synckey = 3, removed = {}, removedKeys = {} })
+expect(shape.count == 2 and shape.fields == "lists.removed.removedKeys.synckey", tostring(shape.fields))
+shape = Articles.shape({ ["odd key"] = 1, data = { {} }, updated = { {} } })
+expect(shape.count == 2 and shape.fields == "data.updated", "odd names left out: " .. tostring(shape.fields))
+local wide = {}
+for index = 1, 20 do wide["field" .. string.format("%02d", index)] = true end
+shape = Articles.shape(wide)
+expect(#shape.fields <= 64 and shape.fields:sub(1, 16) == "field01.field02." and not shape.fields:find("%.$"),
+    "whole names, at most 64 characters: " .. shape.fields)
+expect(Articles.shape(nil).count == 0 and Articles.shape(nil).fields == "none", "no response")
+
 -- Malformed responses are errors, not empty lists.
 local bad, err = Articles.merge(nil, { synckey = 1 }, Articles.FAVORITES)
 expect(bad == nil and err == "invalid", "no list field")

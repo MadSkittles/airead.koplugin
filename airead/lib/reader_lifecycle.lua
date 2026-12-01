@@ -1,5 +1,6 @@
 -- KOReader event lifecycle and reader-state orchestration.
 local Content = require("airead.lib.content")
+local Diagnostics = require("airead.lib.diagnostics")
 local logger = require("airead.lib.logger").scoped("Prefetch")
 local UIManager = require("ui/uimanager")
 local PluginUtil = require("airead.lib.plugin_util")
@@ -111,6 +112,8 @@ function M:onReaderReady()
     self:_installReaderHighlightTapGuard()
 
     local weread_book_id = self:detectWeReadBook()
+    -- First, so an open whose later steps fail still shows in the diagnostics log.
+    Diagnostics.record("reader_open", { kind = weread_book_id and "weread" or "other" })
     self._app_local_reader = nil
     -- Cache it so the per-tap handler (_onThoughtTap) does not have to re-scan
     -- the whole book table on every screen tap.
@@ -374,6 +377,7 @@ function M:stopReadReport(reason)
 end
 
 function M:onSuspend()
+    Diagnostics.record("suspend")
     if self._cancelUnifiedAnnotationSync then self:_cancelUnifiedAnnotationSync() end
     self._annotation_pending_prefetch = nil
     self.progress_sync:on_suspend()
@@ -381,6 +385,7 @@ function M:onSuspend()
 end
 
 function M:onResume()
+    Diagnostics.record("resume")
     self.progress_sync:on_resume()
     self.read_report:on_resume()
 end

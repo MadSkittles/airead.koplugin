@@ -16,6 +16,10 @@ local FIELDS = {
     chapters = true, failed = true, done = true, count = true, reason = true, outcome = true,
     stage = true, connections = true, reused = true, result = true,
     version = true, koreader = true, device = true, memory_kb = true,
+    -- Progress checks: what started one, how many tries, both positions as percents.
+    trigger = true, attempt = true, local_percent = true, remote_percent = true,
+    -- Online checks and the tasks that waited on them; WeChat article lists.
+    task = true, show_wx = true, fields = true, more = true,
 }
 
 local path

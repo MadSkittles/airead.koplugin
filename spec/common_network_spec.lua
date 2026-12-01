@@ -21,9 +21,10 @@ package.preload["ui/uimanager"] = function()
         scheduleIn = function(_self, _delay, callback) callback() end,
     }
 end
+local online_now = false
 package.preload["ui/network/manager"] = function()
     return {
-        isOnline = function() return false end,
+        isOnline = function() return online_now end,
     }
 end
 package.preload["airead.lib.logger"] = function()
@@ -47,13 +48,44 @@ local host = setmetatable({
     end,
 }, { __index = Common })
 
+-- The diagnostics log keeps failed or slow online checks (a name lookup on KOReader's own
+-- thread: a woken Kindle can wait there for many seconds) and each offline notice shown.
+local Diagnostics = require("airead.lib.diagnostics")
+local dir = os.tmpname()
+os.remove(dir)
+assert(os.execute("mkdir -p '" .. dir .. "'"))
+Diagnostics.configure(dir)
+
 eq(host:runOnlineTask("automatic", function() end, nil, {
-    silent_offline = true,
+    silent_offline = true, task = "progress_pull",
 }), false, "silent offline task does not start")
 eq(offline_notices, 0, "silent offline task does not show a notice")
 
 eq(host:runOnlineTask("manual", function() end), false,
     "regular offline task does not start")
 eq(offline_notices, 1, "regular offline task still shows a notice")
+
+local file = io.open(dir .. "/diagnostics.log", "rb")
+local log = file and file:read("*a") or ""
+if file then file:close() end
+local lines = {}
+for line in log:gmatch("[^\n]+") do lines[#lines + 1] = line:match("^%S+ (.*)$") end
+eq(lines[1], "online_check result=false seconds=0 task=progress_pull", "a failed check, with its task")
+eq(lines[2], "online_check result=false seconds=0", "a check without a task code")
+eq(lines[3], "offline_notice", "the notice shown")
+
+-- A task that fails once started: its code and the kind of error (never the text).
+online_now = true
+host.closeBusy = function() end
+host.showNetworkFailure = function() end
+eq(host:runOnlineTask("automatic", function() error("Lua state broke at /mnt/us/books/x.epub") end, nil,
+    { silent_offline = true, task = "progress_pull" }), true, "the task started")
+file = io.open(dir .. "/diagnostics.log", "rb")
+log = file and file:read("*a") or ""
+if file then file:close() end
+eq(log:match("task_failed[^\n]*"), "task_failed kind=error task=progress_pull", "the failure, as codes")
+eq(log:find("/mnt/us", 1, true), nil, "no path from the error text")
+Diagnostics.configure(nil)
+os.execute("rm -rf '" .. dir .. "'")
 
 print(string.format("common_network_spec: %d checks", checks))
