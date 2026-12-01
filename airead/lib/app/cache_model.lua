@@ -4,16 +4,32 @@
   mp      public-account articles
   stale   books not read for 30 days (books with an unknown read time are kept)
   books   every downloaded book (public accounts have their own row)
-Books whose notes are not synced to WeRead yet are left out of stale / books (clearing a
-book also drops its queued writes); `skipped` counts them.
+Books with something not on WeRead yet (queued notes, or a reading position waiting to be sent)
+are left out of stale / books (clearing a book drops those); `skipped` counts them.
 ]]
 
 local CacheModel = {}
 
 CacheModel.STALE_DAYS = 30
 
+--- Book ids with something not on WeRead yet: queued writes (pending_write_books) or a
+--- reading position waiting to be sent. Clearing such a book would lose it.
+function CacheModel.unsynced(books, pending_write_books)
+    local ids = {}
+    for book_id in pairs(type(pending_write_books) == "table" and pending_write_books or {}) do
+        ids[tostring(book_id)] = true
+    end
+    for book_id, book in pairs(type(books) == "table" and books or {}) do
+        if type(book) == "table" and type(book.pending_upload_position) == "table" then
+            ids[tostring(book_id)] = true
+        end
+    end
+    return ids
+end
+
 --- entries: { book_id, size, is_mp, last_read (epoch seconds or nil) }; protected: set of
--- book ids with unsynced notes. Returns { { key, size, ids, skipped } } in page order.
+-- book ids with something unsynced (CacheModel.unsynced). Returns { { key, size, ids, skipped } }
+-- in page order.
 function CacheModel.categories(entries, cover_bytes, now, protected)
     protected = protected or {}
     local images = { key = "images", size = tonumber(cover_bytes) or 0, ids = {}, skipped = 0 }

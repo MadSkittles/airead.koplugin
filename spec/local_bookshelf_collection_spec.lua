@@ -267,12 +267,13 @@ package.loaded["airead.lib.content"] = nil
 package.loaded["airead.lib.protocol"] = nil
 local Cache = require("airead.ui.cache")
 
-local function make_cache_host(books)
+local function make_cache_host(books, values)
     local stored = books
     local host = {
         settings = {
             get = function(_self, key, default)
                 if key == "books" then return stored end
+                if values and values[key] ~= nil then return values[key] end
                 return default
             end,
             set = function(_self, key, value)
@@ -332,6 +333,26 @@ do
     eq(coll_removes[1] and coll_removes[1].no_write, true, "clearAllCache deferred write")
     eq(coll_writes >= 1 and true or false, true, "clearAllCache batch write")
     eq(#annotation_clears, 2, "clearAllCache removes every annotation database")
+end
+
+-- Books with something not on WeRead yet (queued notes, an unsent reading position) are kept:
+-- clearing them would lose it.
+coll_adds, coll_removes, coll_writes = {}, {}, 0
+annotation_clears, legacy_annotation_clears = {}, {}
+do
+    local host = make_cache_host({
+        a = { cached_file = "/cache/a/full.epub", cached_full_book = "/cache/a/full.epub" },
+        p = { cached_file = "/cache/p/full.epub", pending_upload_position = { percent = 40 } },
+        w = { cached_file = "/cache/w/full.epub" },
+    }, { pending_write_books = { w = true } })
+    eq(host:clearBookCache("p"), false, "a book with an unsent reading position is not cleared")
+    eq(host:clearBookCache("w"), false, "a book with queued notes is not cleared")
+    eq(#annotation_clears + #coll_removes, 0, "nothing of theirs removed")
+    eq(host:clearAllCache(), 2, "clearing everything keeps both")
+    local stored = host.settings:get("books")
+    eq(stored.a == nil and stored.p ~= nil and stored.w ~= nil, true, "only the synced book is gone")
+    eq(#annotation_clears == 1 and annotation_clears[1] == "a", true, "only its annotations removed")
+    eq(#coll_removes == 1 and coll_removes[1].path == "/cache/a/full.epub", true, "only it leaves the collection")
 end
 
 -- clearAllMPCache only removes MP books.

@@ -78,8 +78,7 @@ end
 
 --- Categories for the page; `now` (epoch seconds) defaults to the current time.
 function M:appCacheCategories(now)
-    local protected = {}
-    for book_id in pairs(self.settings:get("pending_write_books", {}) or {}) do protected[tostring(book_id)] = true end
+    local protected = CacheModel.unsynced(self.settings:get("books", {}), self.settings:get("pending_write_books", {}))
     local cover_bytes = 0
     pcall(function() cover_bytes = self:getShelfCoverCache():size() end)
     pcall(function() cover_bytes = cover_bytes + self:appLocalCoversSize() end)
@@ -97,7 +96,8 @@ function M:clearAppCacheCategory(category)
         for _i, book_id in ipairs(category.ids) do self:clearBookCache(book_id) end
     end
     if (category.skipped or 0) > 0 then
-        require("airead.ui.app.widgets").toast(T(_("%1 books with unsynced notes were kept"), category.skipped))
+        require("airead.ui.app.widgets").toast(T(_("%1 books with unsynced notes or reading progress were kept"),
+            category.skipped))
     end
 end
 

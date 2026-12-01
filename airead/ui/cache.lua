@@ -1,5 +1,6 @@
 -- Cache settings, directory selection, scanning, and cleanup UI.
 local ButtonDialog = require("ui/widget/buttondialog")
+local CacheModel = require("airead.lib.app.cache_model")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Content = require("airead.lib.content")
 local Fs = require("airead.lib.fs")
@@ -519,8 +520,10 @@ function M:showCacheManagement()
                 text = _("Clear all cache? Downloaded books and articles, underlines, thoughts, and matching progress will be deleted."),
                 ok_text = _("Clear"),
                 ok_callback = function()
-                    self:clearAllCache()
-                    self:refreshCacheManagement(_("Cache cleared"))
+                    local kept = self:clearAllCache()
+                    self:refreshCacheManagement((kept or 0) > 0
+                        and T(_("Cache cleared. %1 books with unsynced notes or reading progress were kept."), kept)
+                        or _("Cache cleared"))
                 end,
             })
         end),
@@ -664,6 +667,10 @@ function M:offerScanNewDir(new_dir, base_message)
 end
 
 function M:confirmClearBookCache(book_id, title, on_cleared)
+    if self:unsyncedBookIds()[tostring(book_id)] then
+        self:showInfo(_("This book has notes or reading progress not synced yet, so its downloads were kept."))
+        return
+    end
     UIManager:show(ConfirmBox:new{
         text = T(_("Clear cache for \"%1\"?\nDownloaded files, underlines, thoughts, and matching progress will be deleted."), title),
         ok_text = _("Clear"),
@@ -735,7 +742,17 @@ function M:clearBookAnnotationData(book_id, book)
     return true
 end
 
+--- Book ids with something not on WeRead yet (queued notes or an unsent reading position).
+function M:unsyncedBookIds()
+    return CacheModel.unsynced(self.settings:get("books", {}), self.settings:get("pending_write_books", {}))
+end
+
+--- Clear a book's downloads and data; false (nothing removed) while it has something unsynced.
 function M:clearBookCache(book_id)
+    if self:unsyncedBookIds()[tostring(book_id)] then
+        logger.info("book cache kept: notes or reading progress not synced yet", "book=", tostring(book_id))
+        return false
+    end
     local books = self.settings:get("books", {})
     local book = books[book_id]
     local path_to_remove = book and (book.cached_full_book or book.cached_file)
@@ -758,6 +775,7 @@ function M:clearBookCache(book_id)
         end)
     end
     self:refreshShelfCacheIndicators()
+    return true
 end
 
 function M:clearAllMPCache()
@@ -792,16 +810,26 @@ function M:clearAllMPCache()
     self:refreshShelfCacheIndicators()
 end
 
+--- Clear every book but those with something unsynced; returns how many were kept.
 function M:clearAllCache()
     local books = self.settings:get("books", {})
+    local unsynced = self:unsyncedBookIds()
+    local kept = {}
+    local kept_count = 0
+    for book_id, book in pairs(books) do
+        if unsynced[tostring(book_id)] then
+            kept[book_id] = book
+            kept_count = kept_count + 1
+        end
+    end
     pcall(function()
         local ReadCollection = require("readcollection")
         local name = self.settings.collection_name or "airead"
         if not ReadCollection.coll then
             ReadCollection:_read()
         end
-        for _id, book in pairs(books) do
-            if book then
+        for book_id, book in pairs(books) do
+            if book and not kept[book_id] then
                 local path = book.cached_full_book or book.cached_file
                 if path then
                     ReadCollection:removeItem(path, name, true)
@@ -811,12 +839,18 @@ function M:clearAllCache()
         ReadCollection:write({ [name] = true })
     end)
     for book_id, book in pairs(books) do
-        self:clearBookAnnotationData(book_id, book)
-        os.execute("rm -rf " .. string.format("%q", Content.book_resolved_dir(self.settings, book_id, book)))
+        if not kept[book_id] then
+            self:clearBookAnnotationData(book_id, book)
+            os.execute("rm -rf " .. string.format("%q", Content.book_resolved_dir(self.settings, book_id, book)))
+        end
     end
-    self.settings:set("books", {})
+    self.settings:set("books", kept)
     self.settings:flush()
     self:refreshShelfCacheIndicators()
+    if kept_count > 0 then
+        logger.info("cache cleared; books kept with notes or reading progress not synced yet:", kept_count)
+    end
+    return kept_count
 end
 
 return M

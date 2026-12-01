@@ -11,6 +11,7 @@ end
 local tree = {
     ["/books/1"] = { ["book.epub"] = 1000, sub = { ["img.png"] = 24 } },
     ["/books/2"] = { ["book.epub"] = 2000 },
+    ["/books/3"] = { ["book.epub"] = 700 },
     ["/books/MP_WXS_1"] = { ["a.html"] = 500 },
     ["/books/empty"] = {},
 }
@@ -66,6 +67,8 @@ local stored = {
     books = {
         ["1"] = { title = "一" },
         ["2"] = { title = "二", cached_full_book = "/books/2/book.epub" },
+        -- Only a reading position waits to be sent: protected as well.
+        ["3"] = { title = "三", pending_upload_position = { percent = 40 } },
         ["MP_WXS_1"] = { title = "号" },
         ["empty"] = { title = "空" },
     },
@@ -87,8 +90,8 @@ local host = setmetatable({
 local entries = host:appCacheEntries()
 local by_id = {}
 for _i, entry in ipairs(entries) do by_id[entry.book_id] = entry end
-expect(#entries == 3 and by_id["1"].size == 1024 and by_id["2"].size == 2000 and by_id["MP_WXS_1"].size == 500,
-    "folder sizes (empty folders left out)")
+expect(#entries == 4 and by_id["1"].size == 1024 and by_id["2"].size == 2000 and by_id["MP_WXS_1"].size == 500
+    and by_id["3"].size == 700, "folder sizes (empty folders left out)")
 expect(by_id["MP_WXS_1"].is_mp and not by_id["1"].is_mp, "public accounts marked")
 expect(by_id["1"].last_read == 100 and by_id["2"].last_read == 5000, "last read: shelf time or KOReader history")
 
@@ -101,13 +104,15 @@ for _i, category in ipairs(categories) do
     if category.key == "mp" then mp = category end
 end
 expect(images.size == 325 and mp.size == 500, "cover (shelf + 本机书籍 thumbnails) and public-account sizes")
-expect(table.concat(stale.ids, ",") == "1" and books.skipped == 1, "book 2 has unsynced notes: protected")
+expect(table.concat(stale.ids, ",") == "1" and books.skipped == 2,
+    "book 2 (unsynced notes) and book 3 (unsent reading position) are protected")
 
 host:clearAppCacheCategory(images)
 expect(pruned == 0 and local_cleared == 1, "images: every cover removed, local thumbnails too")
 host:clearAppCacheCategory(mp)
 expect(mp_cleared == 1, "public accounts cleared")
 host:clearAppCacheCategory(books)
-expect(table.concat(cleared, ",") == "1" and toasts[#toasts] == "1 books with unsynced notes were kept",
-    "books cleared one by one, protected ones reported")
+expect(table.concat(cleared, ",") == "1"
+    and toasts[#toasts] == "2 books with unsynced notes or reading progress were kept",
+    "books cleared one by one, protected ones reported: " .. tostring(toasts[#toasts]))
 print(("app_cache_spec: %d checks"):format(checks))
