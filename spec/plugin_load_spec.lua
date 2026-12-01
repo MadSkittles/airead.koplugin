@@ -79,6 +79,11 @@ local adoptions = 0
 package.preload["airead.lib.account_data"] = function()
     return { adopt = function() adoptions = adoptions + 1 end, matches = function() return true end }
 end
+local cover_installs = {}
+package.preload["apps/filemanager/filemanagerbookinfo"] = function() return { name = "BookInfo" } end
+package.preload["airead.ui.book_cover_fallback"] = function()
+    return { install = function(target) cover_installs[#cover_installs + 1] = target return true end }
+end
 package.preload["airead.lib.background_worker"] = function()
     return { new = function(_self, options) return { options = options } end }
 end
@@ -258,5 +263,7 @@ expect(migration_runs == 1 and recoveries == 1,
     "startup work once per process: " .. migration_runs .. " migrations, " .. recoveries .. " recoveries")
 -- Installs from before data owners were kept: the account logged in at start owns what waits.
 expect(adoptions == 1, "data owner adopted once per process: " .. adoptions)
+-- The lock screen's cover for chapter files: KOReader's cover lookup wrapped once per process.
+expect(#cover_installs == 1 and cover_installs[1].name == "BookInfo", "cover fallback installed once")
 
 print(("plugin_load_spec: %d checks"):format(checks))

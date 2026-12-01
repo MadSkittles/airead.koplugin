@@ -79,6 +79,9 @@ function M.run(settings, client, book, chapter, context)
         context.emit { stage = "epub" }
         local path = Content.save_chapter_epub(settings, book, chapter,
             finalized, assets, state.css)
+        -- The chapter file carries no cover: the book keeps one in its folder for the lock
+        -- screen (airead.ui.book_cover_fallback), fetched once.
+        if Content.ensure_book_cover then pcall(Content.ensure_book_cover, client, settings, book) end
         local descriptor = book.annotation_documents
             and book.annotation_documents[path] or nil
         return {

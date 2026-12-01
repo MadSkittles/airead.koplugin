@@ -1202,6 +1202,15 @@ function Downloader:_step(dl)
         self:_setStage(dl, _("Building EPUB..."), dl.total)
         local save_started = time.now()
         local ok, path, chapter_paths = pcall(function()
+            if (dl.single_chapter or dl.separate_chapters) and Content.ensure_book_cover
+                and not (Content.book_cover_path and Content.book_cover_path(self.settings, dl.book)) then
+                -- Chapter files carry no cover: the book keeps one in its folder for the lock
+                -- screen (airead.ui.book_cover_fallback), fetched once in a worker.
+                pcall(self._runInterruptible, self, dl, function()
+                    return Content.ensure_book_cover(self.client, self.settings, dl.book)
+                end)
+                if dl.cancelled then return end
+            end
             if dl.single_chapter then
                 local chapter = dl.selected[1]
                 local uid = tostring(chapter.chapterUid or 1)

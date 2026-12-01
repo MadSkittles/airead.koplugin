@@ -3,6 +3,7 @@ package.path = "./?.lua;" .. package.path
 local calls = {}
 -- Whether each WeRead step ran with the shared connection (Client:with_keepalive).
 local shared, in_keepalive = {}, false
+local covers = 0
 package.preload["airead.lib.content"] = function()
     return {
         ensure_reader_state = function(_client, book)
@@ -25,6 +26,7 @@ package.preload["airead.lib.content"] = function()
             calls[#calls + 1] = "images"
             return "<p>final</p>", {}
         end,
+        ensure_book_cover = function() covers = covers + 1 return "/tmp/cache/book/.airead-cover.jpg" end,
         save_chapter_epub = function(_settings, book, _chapter, _body, _assets, css)
             assert(css == "\nstandard-footnote-css",
                 "legacy popup preference must not override standard footnote CSS")
@@ -81,6 +83,7 @@ local result = Worker.run(settings, {}, { book_id = "book" },
     { chapterUid = "2", title = "Two" }, context)
 
 assert(result.path == "/tmp/book-chapter.epub")
+assert(covers == 1, "the book's cover fetched for the lock screen")
 assert(result.chapter_uid == "2" and result.cache_dir == "/tmp/cache/book")
 assert(result.annotation_document and result.annotation_document.clean)
 assert(result.auth and result.auth.wr_ticket == "renewed")

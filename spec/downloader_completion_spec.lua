@@ -44,9 +44,12 @@ package.preload["ffi/util"] = function()
     }
 end
 local full_book_save_count = 0
+local cover_fetches = 0
 local saved_cover_data
 package.preload["airead.lib.content"] = function()
     return {
+        -- The book's cover kept once in its folder, for the lock screen.
+        ensure_book_cover = function() cover_fetches = cover_fetches + 1 return "/cache/book/.airead-cover.jpg" end,
         save_chapter_epub = function(_settings, _book, chapter)
             return "/cache/book/chapter-" .. tostring(chapter.chapterUid) .. ".epub"
         end,
@@ -141,6 +144,7 @@ eq(completion_ok, true, "completion success")
 eq(completion_path, "/cache/book/chapter-22.epub", "completion path")
 eq(opened, "/cache/book/chapter-22.epub", "automatically opened path")
 eq(#shown, 0, "no redundant read-now dialog")
+eq(cover_fetches, 1, "the book's cover fetched for the lock screen")
 eq(stored_books.book.cached_chapters["22"],
     "/cache/book/chapter-22.epub", "target chapter persisted")
 eq(stored_books.book.progress, 88,

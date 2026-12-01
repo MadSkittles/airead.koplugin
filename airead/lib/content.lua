@@ -236,6 +236,50 @@ local function write_file(path, data)
     file:close()
 end
 
+------------------------------------------------------------------------------
+-- The book's cover, kept once in its folder for KOReader's lock screen and Book information
+-- (airead.ui.book_cover_fallback): a book read one chapter file at a time has no cover in
+-- those files.
+
+local COVER_NAME = ".airead-cover"
+local COVER_EXTENSIONS = { ".jpg", ".png", ".webp", ".gif" }
+
+--- The cover image kept in the folder of `path` (a downloaded book's file), or nil.
+function Content.book_cover_for_file(path)
+    local dir = type(path) == "string" and path:match("^(.*)/[^/]+$") or nil
+    if not dir then return nil end
+    local lfs = require("libs/libkoreader-lfs")
+    for _i, extension in ipairs(COVER_EXTENSIONS) do
+        local cover = dir .. "/" .. COVER_NAME .. extension
+        if lfs.attributes(cover, "mode") == "file" then return cover end
+    end
+    return nil
+end
+
+--- The cover already kept for the book, or nil.
+function Content.book_cover_path(settings, book)
+    local dir = Content.book_resolved_dir(settings, book.book_id or book.bookId, book)
+    return Content.book_cover_for_file(dir .. "/x")
+end
+
+--- The book's full-size cover in its folder: fetched once (one request per book), then kept
+--- with its files (and cleared with them). The path, or nil when there is none.
+function Content.ensure_book_cover(client, settings, book)
+    local existing = Content.book_cover_path(settings, book)
+    if existing then return existing end
+    local dir = Content.book_resolved_dir(settings, book.book_id or book.bookId, book)
+    local url = WeRead.normalize_cover_url and WeRead.normalize_cover_url(book.cover) or book.cover
+    if type(url) ~= "string" or url == "" then return nil end
+    local data = client:get_binary(url)
+    if type(data) ~= "string" or #data < 16 then return nil end
+    local extension = media_type_for(data)
+    if extension == ".bin" then return nil end
+    Fs.make_dir(dir)
+    local path = dir .. "/" .. COVER_NAME .. extension
+    write_file(path, data)
+    return path
+end
+
 local function make_path(path)
     local ok, util = pcall(require, "util")
     if ok and util and util.makePath then

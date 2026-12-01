@@ -102,6 +102,10 @@ function WeReadPlugin:init()
         Migrations.run(self.settings, self.client)
         -- Installs from before data owners were kept: the account logged in now owns what waits.
         require("airead.lib.account_data").adopt(self.settings)
+        -- The lock screen's cover for chapter files (they carry none): KOReader's cover lookup
+        -- falls back to the book's cover kept in its folder.
+        local ok_info, BookInfo = pcall(require, "apps/filemanager/filemanagerbookinfo")
+        if ok_info then pcall(require("airead.ui.book_cover_fallback").install, BookInfo) end
         self.external_annotations_db:migrateLegacySettings()
         if self.downloader.recover then
             self.downloader:recover()
