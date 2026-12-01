@@ -25,7 +25,13 @@ end
 
 -- KOReader's lfs, backed by the real file system (the spec's own shell calls are not counted).
 local real_execute = os.execute
-local function is_dir(path) return real_execute("test -d " .. string.format("%q", path)) == 0 end
+-- KOReader's LuaJIT answers the exit status; one built with Lua 5.2 compatibility (Ubuntu's,
+-- used by CI) answers true / nil.
+local function succeeded(command)
+    local result = real_execute(command)
+    return result == 0 or result == true
+end
+local function is_dir(path) return succeeded("test -d " .. string.format("%q", path)) end
 package.preload["libs/libkoreader-lfs"] = function()
     return {
         attributes = function(path, field)
@@ -38,7 +44,7 @@ package.preload["libs/libkoreader-lfs"] = function()
             if field == "size" then return size end
             return { mode = "file", size = size }
         end,
-        mkdir = function(path) return real_execute("mkdir " .. string.format("%q", path)) == 0 end,
+        mkdir = function(path) return succeeded("mkdir " .. string.format("%q", path)) end,
     }
 end
 local forks = 0
