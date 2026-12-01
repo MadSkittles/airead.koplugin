@@ -1,5 +1,5 @@
 --[[--
-笔记 page model: the book's KOReader annotations as closed-source note rows, in book
+笔记 page model: the book's KOReader annotations as reference note rows, in book
 order: chapter, type label (书签 / 划线 / 私密想法 / 公开想法), text, quoted passage for
 thoughts, and the position to jump to. Labels are i18n keys (translated by the page).
 ]]

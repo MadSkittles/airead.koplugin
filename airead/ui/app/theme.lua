@@ -51,7 +51,7 @@ function Theme.px(units)
     return Screen:scaleBySize(units)
 end
 
--- The closed-source screenshots are 1072 px wide (600 design units -> 1.7867 px per unit).
+-- The reference screenshots are 1072 px wide (600 design units -> 1.7867 px per unit).
 local REFERENCE_SCALE = 1072 / 600
 
 --- Design units for a size measured in pixels on the 1072 px reference screenshots:

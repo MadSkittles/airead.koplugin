@@ -24,7 +24,7 @@ expect(tab:data() == tab:data(), "model kept while the snapshot is unchanged")
 snapshot = { books = { { bookId = "1", title = "A" }, { bookId = "2", title = "B" } }, archives = {} }
 expect(#tab:data().tiles == 2, "a refreshed snapshot rebuilds the tiles")
 
--- A tap on a book opens it for reading (closed-source App); a long press shows its details.
+-- A tap on a book opens it for reading (reference App); a long press shows its details.
 require("airead.ui.app.book_widgets").coverTile = function(opts) return opts end
 local calls = {}
 local reading = ShelfTab:new({

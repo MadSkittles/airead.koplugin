@@ -6,7 +6,7 @@ local function expect(condition, message)
 end
 local Thoughts = require("airead.lib.app.thoughts_model")
 
--- Avatar initials and dates as shown in the closed-source lists.
+-- Avatar initials and dates as shown in the reference lists.
 expect(Thoughts.initial("TOM WOO") == "T" and Thoughts.initial("tom") == "T", "latin initial is upper case")
 expect(Thoughts.initial("防草Artemis") == "防" and Thoughts.initial("") == "?" and Thoughts.initial(nil) == "?",
     "CJK / empty initial")

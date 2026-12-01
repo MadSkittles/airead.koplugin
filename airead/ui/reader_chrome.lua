@@ -1,6 +1,6 @@
 --[[--
 App-style reader chrome for WeRead books (plugin mixin): a tap in the middle of the
-page, or where KOReader would open its menus (top and bottom), opens the closed-source
+page, or where KOReader would open its menus (top and bottom), opens the reference
 style toolbar (airead.ui.app.reader_toolbar) with the progress, typesetting and device
 panels, chapter navigation and auto page turn. Taps on highlights and links keep their own
 behaviour; left/right taps still turn pages; swipes still open KOReader's menus.
@@ -122,7 +122,7 @@ function M:installWeReadSelectionPopup()
         if index ~= nil or not hl.selected_text then return original(hl, index, ...) end
         return self:showWeReadSelectionPopup(hl)
     end
-    -- KOReader looks single words up directly on hold release; the closed-source App
+    -- KOReader looks single words up directly on hold release; the reference App
     -- shows the same popup (with 查询) for one word too.
     local original_lookup = highlight.lookupDictWord
     highlight.lookupDictWord = function(hl, ...)
@@ -174,7 +174,7 @@ function M:chromeSelectionActions(hl, text)
             hl:onClose(true)
             toast(_("Copied"))
         end },
-        -- The closed-source popup shows the 听 glyph itself (gray) for this action.
+        -- The reference popup shows the 听 glyph itself (gray) for this action.
         { glyph = "听", label = _("Listen"), disabled = true },
     }
 end
@@ -208,7 +208,7 @@ function M:chromeThoughtButtons(save, cancel)
     }
 end
 
---- 写想法 (closed-source dialog): "写想法 · 默认私密" with 取消 / 保存私密 / 公开发布. The
+--- 写想法 (reference dialog): "写想法 · 默认私密" with 取消 / 保存私密 / 公开发布. The
 -- thought is saved as a KOReader note on the highlight, then queued for WeRead.
 function M:showWeReadThoughtDialog(hl)
     local dialog
@@ -381,7 +381,7 @@ function M:chromeToggleFinished()
 end
 
 ------------------------------------------------------------------------------
--- The text being selected shows inverted (black with white text), as in the closed-source
+-- The text being selected shows inverted (black with white text), as in the reference
 -- App. crengine draws the selection of reflowable books itself in a light gray, and a black
 -- selection color would hide the text: draw no crengine color and invert the boxes instead.
 
@@ -535,7 +535,7 @@ function M:chromeSetStatus(key, value)
     if self.ui and self.ui.dialog then UIManager:setDirty(self.ui.dialog, "ui") end
 end
 
--- Closed-source top bar height (design units). crengine sizes its header from the header
+-- Reference top bar height (design units). crengine sizes its header from the header
 -- font size (about 1.39 px per step plus 3.5 px, measured), so that font size sets the room.
 local TOPBAR_UNITS = 42
 
@@ -644,7 +644,7 @@ function M:paintWeReadTopBar(bb, x, y)
 end
 
 ------------------------------------------------------------------------------
--- Footer: time on the left, page numbers on the right (closed-source style), painted
+-- Footer: time on the left, page numbers on the right (reference style), painted
 -- into the area KOReader already reserves for its footer. Session-only, per document.
 
 function M:installWeReadFooter()
@@ -1227,7 +1227,7 @@ function M:onSetRotationMode()
 end
 
 ------------------------------------------------------------------------------
--- Fonts and 阅读状态栏 pages (closed-source page template, no status bar)
+-- Fonts and 阅读状态栏 pages (reference page template, no status bar)
 
 --- Show `view` as a full-screen secondary page over the book ("←" closes it).
 function M:chromeShowPage(view)
@@ -1291,7 +1291,7 @@ function M:statusSettingsPage()
         row.get = function() return self:chromeStatus()[key] end
         row.set = function(value) self:chromeSetStatus(key, value) end
     end
-    -- The closed-source page starts its rows 10 px higher than the other settings pages.
+    -- The reference page starts its rows 10 px higher than the other settings pages.
     return require("airead.ui.app.toggle_page"):new(_("Reading status bar"), rows,
         { header_h = require("airead.ui.app.theme").ref(112) })
 end

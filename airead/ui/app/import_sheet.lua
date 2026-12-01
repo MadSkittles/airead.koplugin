@@ -1,5 +1,5 @@
 --[[--
-Bottom sheet in the closed-source style (1.0.0 video, z23: the reward choice): a white panel
+Bottom sheet in the reference style (1.0.0 video, z23: the reward choice): a white panel
 over the lower part of the screen with a centred bold title, rows with a label (and an
 optional line below it) and a black pill on the right, and a full-width 取消 button. A tap
 above the panel or Back closes it.

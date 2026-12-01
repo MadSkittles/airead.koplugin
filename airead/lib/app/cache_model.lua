@@ -58,7 +58,7 @@ function CacheModel.categories(entries, cover_bytes, now, protected)
     return { images, mp, stale, books }
 end
 
---- "1.04M", "273.41K", "0.00M" (as the closed-source page shows sizes).
+--- "1.04M", "273.41K", "0.00M" (as the reference page shows sizes).
 function CacheModel.size_text(bytes)
     bytes = tonumber(bytes) or 0
     if bytes <= 0 then return "0.00M" end

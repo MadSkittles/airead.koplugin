@@ -265,7 +265,7 @@ for index, item in ipairs(about_items or {}) do
         "about item " .. index .. " keeps the menu open")
 end
 expect(about_items[1] and about_items[1].text == "Version %1",
-    "version is the first about item (no edition promotion)")
+    "version is the first about item")
 expect(about_items[2] and about_items[2].text == "Author: %1",
     "author follows the version")
 expect(about_items[3] and about_items[3].text == "Check for updates"
@@ -283,7 +283,7 @@ expect(shown_widget and shown_widget.text:find("Disclaimer", 1, true),
     "version item preserves the previous about dialog behavior")
 expect(shown_widget.text:find("https://github.com/MadSkittles/airead.koplugin", 1, true)
         and shown_widget.text:find("finlater/weread.koplugin", 1, true),
-    "about links this project and credits the original plugin")
+    "about links this project and keeps its license notice")
 about_items[2].callback()
 expect(shown_widget and shown_widget.text:find("MadSkittles", 1, true)
         and not shown_widget.text:find("https://github.com/finlater\n", 1, true),
@@ -296,9 +296,7 @@ host.openWeReaderApp = function() opened_app = true end
 expect(main_items[1].text == "WeRead App", "the App entry is first in the file-manager menu")
 main_items[1].callback({ closeMenu = function() closed_menu = true end })
 expect(opened_app and closed_menu, "the App entry closes the menu and opens the App")
-expect(host.showClosedSourceInfo == nil, "the closed-source edition promotion is gone")
 for _, item in ipairs(main_items) do
-    expect(item.text ~= "Upgrade to a fuller WeRead experience?", "no edition promotion in the main menu")
     if item.text == "Search" or item.text == "Reading statistics" then
         expect(item.keep_menu_open == true,
             item.text .. " keeps the main menu open while its dialog is shown")
@@ -318,12 +316,6 @@ expect(menu_has(main_items, "aiRead favorites"),
 host.ui.document = { file = "/books/local.epub" }
 host.detectWeReadBook = function() return nil end
 local local_reader_items = host:getMainMenuItems()
-expect(not menu_has(local_reader_items, "Upgrade to a fuller WeRead experience?"),
-    "no edition promotion while reading a local book")
-for _, item in ipairs(local_reader_items) do
-    expect(not (item.text and item.text:find("(closed-source)", 1, true)),
-        "reader menu does not include separate feature promotions")
-end
 expect(not menu_has(local_reader_items, "Sync progress now")
         and not menu_has(local_reader_items, "Book details")
         and menu_has(local_reader_items, "Underlines and thoughts management"),

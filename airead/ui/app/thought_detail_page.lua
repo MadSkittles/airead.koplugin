@@ -1,8 +1,8 @@
 --[[--
-想法详情 (closed-source style): author, the thought (three lines; tap for the full text),
+想法详情 (reference style): author, the thought (three lines; tap for the full text),
 the quoted passage, the book (cover, title), the date, the 评论 N | 赞 N tabs, then the
 comments, paged. After "←" the bottom bar has 定位原文, ♡ N and 💬. Sizes from the
-closed-source video (1.0.0).
+reference video (1.0.0).
 
 item = airead.lib.app.thoughts_model item (shown until the detail is loaded);
 host: loadThoughtDetail(view), showThoughtFullText(text)

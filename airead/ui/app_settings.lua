@@ -1,5 +1,5 @@
 --[[--
-App 设置 and 阅读设置 pages (plugin mixin), closed-source style. Switches are backed by
+App 设置 and 阅读设置 pages (plugin mixin), reference style. Switches are backed by
 KOReader settings (封面壁纸 = cover screensaver, 默认划线样式 = highlight drawer) and the
 plugin's reader settings (左侧点击下一页, 正文首行缩进 default, 相邻章节预加载, 四角长按).
 Everything else stays reachable through 更多设置 (the full plugin menu).
@@ -290,7 +290,7 @@ function M:readingSettingsRows(shell)
         { title = _("Corner long-press"), subtitle = _("Shortcut actions for a 1-second hold on a corner"),
             link = function()
                 if not shell then return end
-                -- Tighter than the other settings pages (closed-source video): 142 px rows.
+                -- Tighter than the other settings pages (reference video): 142 px rows.
                 local Theme = require("airead.ui.app.theme")
                 shell:push(require("airead.ui.app.toggle_page"):new(_("Corner long-press"), self:cornerSettingsRows(shell), {
                     description = _("Hold a corner of the page for 1 second, then let go. Dragging or letting go early cancels; elsewhere a long press still selects text."),
@@ -462,7 +462,7 @@ function M:appSettingsPage()
                 end
                 shell:push(TogglePage:new(_("System settings"), rows))
             end },
-        -- Order and texts of the closed-source page (1.0.0 video); the chooser marks the
+        -- Order and texts of the reference page (1.0.0 video); the chooser marks the
         -- current size.
         { title = _("Font size"), subtitle = _("Interface text; reading typesetting is set while reading"),
             link = function() self:chooseAppFontScale(shell) end },

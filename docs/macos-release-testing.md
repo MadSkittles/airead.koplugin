@@ -1,7 +1,6 @@
 # macOS 模拟器发版前测试
 
-沿用上游 [finlater/weread.koplugin#145](https://github.com/finlater/weread.koplugin/issues/145) 的做法。从下一次发版开始，
-发布负责人或 AI 先按本文执行，再进入 [发布流程](releasing.md)。
+从下一次发版开始，发布负责人或 AI 先按本文执行，再进入 [发布流程](releasing.md)。
 
 这里的“模拟测试”是在 Mac 上运行真实 KOReader、插件和排版引擎，使用 SDL 窗口
 代替阅读器屏幕。它可以覆盖界面与软件流程；Kindle 硬件验证见文末。

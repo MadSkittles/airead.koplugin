@@ -1,6 +1,6 @@
 -- Scenario (MOCK profile): the book detail page with preset details (the book of the demo
 -- video; no cover, so the placeholder shows, as in the video), for comparing against the
--- closed-source frame.
+-- reference frame.
 local dev = ...
 assert(dev.plugin().settings.mock_endpoint, "mock-book-fidelity must run in the mock profile")
 

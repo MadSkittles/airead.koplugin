@@ -13,7 +13,7 @@ cd $KOREADER_DEV_HOME/dist
 curl -LO https://github.com/koreader/koreader/releases/download/v2026.07.1/koreader-linux-x86_64-v2026.07.1.tar.xz
 tar -xJf koreader-linux-x86_64-v2026.07.1.tar.xz -C ../koreader      # 自带 SDL3，WSLg 可直接开窗口
 
-# 可选：原作者的 spec/koreader/*.lua 与 mock 冒烟需要 KOReader 的测试辅助文件（只取 spec/）
+# 可选：spec/koreader/*.lua 与 mock 冒烟需要 KOReader 的测试辅助文件（只取 spec/）
 git clone -q --depth 1 --branch v2026.07.1 --filter=blob:none --sparse \
     https://github.com/koreader/koreader.git $KOREADER_DEV_HOME/koreader-src
 git -C $KOREADER_DEV_HOME/koreader-src sparse-checkout set spec
@@ -31,7 +31,7 @@ printf 'return { language = "zh_CN", color_rendering = false }\n' > $KOREADER_DE
 
 ```bash
 bash tools/emulator/run-emu.sh -p /mnt/c/Users/<you>/Desktop/WeReader -n airead            # 600×800
-bash tools/emulator/run-emu.sh -p ... -n airead -W 1072 -H 1448 -D 300                     # 与闭源截图同尺寸
+bash tools/emulator/run-emu.sh -p ... -n airead -W 1072 -H 1448 -D 300                     # 与参考截图同尺寸
 ```
 
 - 插件以软链接方式挂到 `$KO_HOME/plugins/airead.koplugin`，改代码后在 KOReader 菜单「重启」

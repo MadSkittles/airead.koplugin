@@ -1,5 +1,5 @@
 -- Scenario (MOCK profile): a category list, a ranking list and search results with six preset
--- books each, for comparing against the closed-source frames (books as in the demo video; no
+-- books each, for comparing against the reference frames (books as in the demo video; no
 -- covers, so the placeholder covers show, as in the video).
 local dev = ...
 assert(dev.plugin().settings.mock_endpoint, "mock-category-fidelity must run in the mock profile")

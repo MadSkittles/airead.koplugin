@@ -1,7 +1,7 @@
 --[[--
-清理缓存 (closed-source style): centred title, then one row per category (图片 / 公众号 /
+清理缓存 (reference style): centred title, then one row per category (图片 / 公众号 /
 30天未读书籍 / 全部书籍) with its size and a 「清理」 pill, gray when there is nothing to
-clear. 清理 asks first, then clears and measures again. Sizes from the closed-source video
+clear. 清理 asks first, then clears and measures again. Sizes from the reference video
 (1.0.0): content 32 px from the screen edges, rows 170 px apart, 30 px sizes, 142x78 px
 pills.
 
@@ -31,7 +31,7 @@ function CachePage:new(host)
     return setmetatable({ host = host }, self)
 end
 
--- A single page: the page pill shows with both arrows gray, as on the closed-source page.
+-- A single page: the page pill shows with both arrows gray, as on the reference page.
 function CachePage:pageCount() return 1 end
 function CachePage:setPage() end
 

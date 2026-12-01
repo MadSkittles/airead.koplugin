@@ -124,7 +124,7 @@ end
 function StoreTab:renderHome(width, height)
     local host = self.host
     local inner = width - 2 * px(Theme.margin)
-    -- Sizes measured on the closed-source store screenshot.
+    -- Sizes measured on the reference store screenshot.
     local gap = px(Theme.ref(31))
     local body = VerticalGroup:new{ align = "left", W.vspace(5) }
     body[#body + 1] = W.searchBar(inner, nil, function() host:showAppSearch() end, { placeholder = _("Search") })

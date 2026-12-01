@@ -1,6 +1,6 @@
 --[[--
 Book detail page of the App-style UI (secondary page, no bottom bar), a rounded card as
-in the closed-source video (1.0.0): cover, title, author, 微信读书推荐值 with
+in the reference video (1.0.0): cover, title, author, 微信读书推荐值 with
 推荐/一般/不行 bars and pills, reading count / access / word count, and "← 左滑开始阅读"
 (swipe left or tap to read).
 「⊕ 加入书架」 in the title row adds the book to the shelf (「✓ 已在书架」 once it is there).
@@ -182,7 +182,7 @@ function BookPage:ratingBlock(inner, info, book)
     return group
 end
 
--- Closed-source 1.0.0: a rounded card with the back circle in its corner, a big cover,
+-- Reference 1.0.0: a rounded card with the back circle in its corner, a big cover,
 -- title, author, 推荐值 block, reading / access / word count and "← 左滑开始阅读".
 function BookPage:render(width, height)
     local line = Theme.hairline()

@@ -32,7 +32,7 @@ table.sort(by_key.books.ids)
 expect(by_key.books.size == 7000 and table.concat(by_key.books.ids, ",") == "1,2,3", "all books except unsynced")
 expect(by_key.books.skipped == 1 and by_key.stale.skipped == 1, "skipped books counted")
 
--- Sizes as the closed-source page shows them.
+-- Sizes as the reference page shows them.
 expect(Cache.size_text(0) == "0.00M" and Cache.size_text(nil) == "0.00M", "empty")
 expect(Cache.size_text(279971) == "273.41K", "kilobytes")
 expect(Cache.size_text(1090519) == "1.04M", "megabytes")

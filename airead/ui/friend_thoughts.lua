@@ -1,5 +1,5 @@
 --[[--
-Friend thoughts and popular highlights for WeRead books (plugin mixin), closed-source
+Friend thoughts and popular highlights for WeRead books (plugin mixin), reference
 style: the reader toolbar's compass opens a "书友互动" hub with 本章书友想法, 热门划线,
 书评 and 书籍详情. All requests are reads: /book/underlines + /book/readreviews,
 /web/review/single and /book/bestbookmarks. Pages: airead.ui.app.*_page.
@@ -378,7 +378,7 @@ function M:friendThoughtsShown()
     return type(cache) ~= "table" or cache.show_annotations ~= false
 end
 
---- Flip the setting, return to the text and confirm with a toast (closed-source behaviour).
+--- Flip the setting, return to the text and confirm with a toast (reference behaviour).
 function M:toggleFriendThoughts(shell)
     local was_shown = self:friendThoughtsShown()
     local cache = self.settings:get("cache", {})

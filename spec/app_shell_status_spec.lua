@@ -1,4 +1,4 @@
--- App shell status bar: only the main tabs show it (closed-source secondary pages start with
+-- App shell status bar: only the main tabs show it (reference secondary pages start with
 -- their title at the top), and 每分钟自动刷新 repaints it at each minute boundary.
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local checks = 0

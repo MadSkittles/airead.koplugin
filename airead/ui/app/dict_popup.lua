@@ -1,5 +1,5 @@
 --[[--
-WeRead dictionary / encyclopedia result (closed-source "查询"), drawn as the 1.0.0 百科 page:
+WeRead dictionary / encyclopedia result (reference "查询"), drawn as the 1.0.0 百科 page:
 "百科" (or "字典") with × on top, the word, then each section ("字典" meanings, "百科" summary)
 below its label; 修改查询 (and AI 问书) at the bottom left, "1 / 2" with ∧ | ∨ at the bottom
 right. Full screen; swipe or the arrows turn pages, × or Back closes.

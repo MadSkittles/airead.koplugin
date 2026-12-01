@@ -1,5 +1,5 @@
 --[[--
-书评 (closed-source style, 1.0.0 video): "书评" with the 全部 / 推荐 / 一般 / 不行 filters (the
+书评 (reference style, 1.0.0 video): "书评" with the 全部 / 推荐 / 一般 / 不行 filters (the
 active one black), then three reviews per page: avatar, name, date, two lines of the review,
 💬 and ♡ counts, a rule. Tap a review for its full text; ↻ in the bottom bar reloads.
 

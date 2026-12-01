@@ -79,7 +79,7 @@ function ShelfTab:selectAll()
     if self.shell then self.shell:refresh("ui") end
 end
 
---- Multi-select bar: 下载 / 移出书架 / 私密阅读 icons in the tab cells (closed-source layout).
+--- Multi-select bar: 下载 / 移出书架 / 私密阅读 icons in the tab cells (reference layout).
 -- 移出书架 goes through the e-ink protocol (after the 墨水屏客户端授权 and a confirmation);
 -- 私密阅读 stays gray (read-only by the owner's choice).
 function ShelfTab:bottomOverride(_width)
@@ -231,7 +231,7 @@ function ShelfTab:editKeyword()
     }
 end
 
--- Grid geometry for the content area, after the closed-source shelf (1072 px wide: columns
+-- Grid geometry for the content area, after the reference shelf (1072 px wide: columns
 -- 255 px apart from the left margin, 191 x 275 covers at the left of their column, titles up
 -- to ~216 px, rows sharing the grid height evenly).
 function ShelfTab:geometry(width, grid_h)
@@ -269,7 +269,7 @@ function ShelfTab:buildTile(tile, g)
             -- Downloaded books: where they were left (finished ones show their mark instead).
             progress = not on_select and not (book.finishReading == 1 or book.finishReading == true)
                 and tonumber(book.localPercent) or nil,
-            -- Tap: read (closed-source App); long press: the details page.
+            -- Tap: read (reference App); long press: the details page.
             callback = on_select or function() host:appReadBook(book) end,
             hold_callback = not on_select and function() host:appOpenBook(book) end or nil,
         }
@@ -310,7 +310,7 @@ function ShelfTab:render(width, height)
     local margin = px(Theme.margin)
     local items, folder = self:items()
     local inner = width - 2 * margin
-    -- Search bar on every level (also inside a group, as in the closed-source App).
+    -- Search bar on every level (also inside a group, as in the reference App).
     local header = VerticalGroup:new{
         align = "left",
         W.vspace(5),
@@ -370,7 +370,7 @@ function ShelfTab:render(width, height)
     header[#header + 1] = W.vspace(6.7)
 
     local model = self:data()
-    -- The whole shelf's counts, also inside a group and for a search (closed-source App).
+    -- The whole shelf's counts, also inside a group and for a search (reference App).
     local footer_text = self.selecting and T(_("%1 selected"), #self:selectedBooks())
         or folder and folder.kind == "local" and T(_("%1 local books"), #folder.books)
         or T(_("%1 public · %2 private"), model.public, model.private)

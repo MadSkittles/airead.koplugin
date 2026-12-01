@@ -1,5 +1,5 @@
 --[[--
-Settings page (closed-source style, e.g. 设置 / 阅读状态栏): centred bold title and rows,
+Settings page (reference style, e.g. 设置 / 阅读状态栏): centred bold title and rows,
 paged. Switch rows: { title, subtitle, get() -> bool, set(bool) }; link rows (chevron):
 { title, subtitle | subtitle_func(), link() }. opts.description: gray text under the title
 (e.g. how 四角长按 works).
@@ -32,7 +32,7 @@ function TogglePage:render(width, height)
     local inner = width - 2 * px(Theme.margin)
     local header = VerticalGroup:new{ align = "left", W.pageTitle(inner, self.title, self.header_h) }
     if self.description then
-        -- Closed-source 四角长按: black 29 px text, lines 40 px apart.
+        -- Reference 四角长按: black 29 px text, lines 40 px apart.
         header[#header + 1] = TextBoxWidget:new{
             text = self.description, face = Theme.face(Theme.ref(29)), width = inner, line_height = 0.38,
         }

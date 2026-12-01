@@ -1,5 +1,5 @@
 --[[--
-目录 (closed-source style): the book title with 「↓ 去底部」, a 搜索目录 box, then one row per
+目录 (reference style): the book title with 「↓ 去底部」, a 搜索目录 box, then one row per
 chapter, indented by level, with ∨ / › in front of chapters that have sub-chapters
 (tap to collapse / expand) and ● on the current chapter. Paged; it opens on the page
 that shows the current chapter. The bottom bar adds a bookmark icon (bookmarks list).
@@ -23,7 +23,7 @@ local _ = PluginUtil.tr
 local T = PluginUtil.T
 local px = Theme.px
 
--- Design units; proportions from the closed-source video (z01-toc, scaled to 1072 px).
+-- Design units; proportions from the reference video (z01-toc, scaled to 1072 px).
 local ROW_H = Theme.ref(95)  -- rows 97 px apart with the 2 px rule
 local SEARCH_H = Theme.ref(78)
 local GUTTER = Theme.ref(94) -- chevron column: top-level titles start 94 px in

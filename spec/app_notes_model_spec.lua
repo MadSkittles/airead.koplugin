@@ -1,4 +1,4 @@
--- 笔记 page model: KOReader annotations of the book as closed-source note rows.
+-- 笔记 page model: KOReader annotations of the book as reference note rows.
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local checks = 0
 local function expect(condition, message)

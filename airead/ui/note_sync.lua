@@ -1,5 +1,5 @@
 --[[--
-Sync of local notes to WeRead (plugin mixin), closed-source style: 划线 and 写想法 made in
+Sync of local notes to WeRead (plugin mixin), reference style: 划线 and 写想法 made in
 a WeRead book are saved in KOReader at once and queued for WeRead; deleting a synced
 highlight removes it there too; likes and comments on friends' thoughts are queued the
 same way. The queue (airead.lib.write_queue) survives offline periods and restarts.

@@ -44,7 +44,7 @@ expect(Updater.RELEASE_PREFIX == "https://github.com/MadSkittles/airead.koplugin
 -- Release archives hold exactly one top-level folder, airead.koplugin/.
 expect(Updater.safe_archive_path("airead.koplugin/main.lua"), "plugin files are extracted")
 expect(Updater.safe_archive_path("airead.koplugin/airead/lib/client.lua"), "nested plugin files are extracted")
-expect(not Updater.safe_archive_path("weread.koplugin/main.lua"),
+expect(not Updater.safe_archive_path("other.koplugin/main.lua"),
     "another plugin's folder must not be extracted")
 for _i, path in ipairs({ "", "/airead.koplugin/main.lua", "airead.koplugin/../main.lua",
         "airead.koplugin/a/..", "airead.koplugin\\main.lua", "main.lua" }) do
@@ -131,16 +131,16 @@ local foreign = Updater.parse_release({
 })
 expect(foreign == nil, "foreign download URL should be rejected")
 
-local upstream_prefix = "https://github.com/finlater/weread.koplugin/releases/download/v0.7.0/"
-local upstream = Updater.parse_release({
+local other_prefix = "https://github.com/example/other.koplugin/releases/download/v0.7.0/"
+local other = Updater.parse_release({
     tag_name = "v0.7.0",
     assets = {
-        { name = "airead.koplugin-v0.7.0.zip", browser_download_url = upstream_prefix .. "airead.koplugin-v0.7.0.zip" },
+        { name = "airead.koplugin-v0.7.0.zip", browser_download_url = other_prefix .. "airead.koplugin-v0.7.0.zip" },
         { name = "airead.koplugin-v0.7.0.zip.sha256",
-            browser_download_url = upstream_prefix .. "airead.koplugin-v0.7.0.zip.sha256" },
+            browser_download_url = other_prefix .. "airead.koplugin-v0.7.0.zip.sha256" },
     },
 })
-expect(upstream == nil, "the original project's packages are not updates of this plugin")
+expect(other == nil, "another project's packages are not updates of this plugin")
 
 package.loaded["ltn12"] = {
     sink = {

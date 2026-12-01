@@ -1,7 +1,7 @@
 --[[--
 Shared widgets of the App-style UI: tappable wrapper, status bar, bottom
 navigation with the page pill, search bar, page/section titles, pill buttons,
-entry rows and a black toast. Layout follows the closed-source edition's screenshots; sizes come from
+entry rows and a black toast. Layout follows the reference screenshots; sizes come from
 airead.ui.app.theme.
 ]]
 
@@ -115,7 +115,7 @@ function Battery:getSize()
     return Geom:new{ w = self.width, h = self.height }
 end
 
--- Upright battery as the closed-source status bar draws it: a small cap on top of a solid
+-- Upright battery as the reference status bar draws it: a small cap on top of a solid
 -- body; the part that is used up shows as a white band at the top of the body.
 function Battery:paintTo(bb, x, y)
     local w, h = self.width, self.height
@@ -147,7 +147,7 @@ local function wifi_on()
     return ok_on and on
 end
 
---- Battery glyph + percentage, then the Wi-Fi icon (when Wi-Fi is on), in the closed-source
+--- Battery glyph + percentage, then the Wi-Fi icon (when Wi-Fi is on), in the reference
 -- order. opts = { wifi = bool, battery = bool } (both shown when nil).
 function W.deviceStatus(opts)
     opts = opts or {}
@@ -211,7 +211,7 @@ end
 function W.navBar(width, tabs, active, on_tab, pager, extra)
     local h = px(Theme.nav_h)
     local left = HorizontalGroup:new{ align = "center" }
-    -- Closed-source spacing: tab icons 96 units apart, the first centred 48 units in.
+    -- Reference spacing: tab icons 96 units apart, the first centred 48 units in.
     for index, tab in ipairs(tabs) do
         if index > 1 then left[#left + 1] = W.hspace(Theme.nav_gap) end
         local icon = W.icon(tab.icon .. (tab.name == active and "-filled" or ""), Theme.nav_icon)
@@ -338,14 +338,14 @@ function W.titleRow(width, title, actions, opts)
         if index > 1 then right[#right + 1] = W.hspace(opts.action_gap or 26) end
         right[#right + 1] = action
     end
-    -- The closed-source actions stop short of the page margin (23 px on a 1072 px screen).
+    -- The reference actions stop short of the page margin (23 px on a 1072 px screen).
     if #right > 0 then right[#right + 1] = W.hspace(opts.right_pad or 11.9) end
     local h = math.max(title_widget:getSize().h, right:getSize().h) + px(opts.padding or 16)
     return W.spread(width, title_widget, right, h)
 end
 
 --- Section title with a 2 px light rule below (e.g. "最近阅读", "猜你喜欢 [换一批]"): page-title
--- size and the action flush with the margin, as on the closed-source store.
+-- size and the action flush with the margin, as on the reference store.
 -- opts: { padding = row padding, after = space below the rule } (design units)
 function W.sectionTitle(width, title, action, opts)
     opts = opts or {}
@@ -361,7 +361,7 @@ end
 
 --- Profile entry row: icon, bold title, gray subtitle, chevron, separator below.
 function W.entryRow(width, icon, title, subtitle, callback)
-    -- Closed-source profile rows: 154 px apart (with the 2 px rule) on a 1072 px screen, text
+    -- Reference profile rows: 154 px apart (with the 2 px rule) on a 1072 px screen, text
     -- 22 px after the icon cell, the chevron 24 px in from the margin.
     local h = px(Theme.ref(154))
     local icon_box = CenterContainer:new{ dimen = Geom:new{ w = px(44), h = h }, W.icon(icon, 30) }
@@ -404,9 +404,9 @@ function W.listRow(width, title, subtitle, callback, opts)
     return W.tappable(row, callback)
 end
 
---- Toggle switch (closed-source style): black track with a white knob on the right when
+--- Toggle switch (reference style): black track with a white knob on the right when
 -- on; outline track with a black knob on the left when off.
--- Sizes from the closed-source video: 99x53 px on the settings rows, 86x45 px in the
+-- Sizes from the reference video: 99x53 px on the settings rows, 86x45 px in the
 -- typesetting panel (opts.small); a 4 px ring, the knob 6 px inside it.
 function W.switch(on, opts)
     local small = opts and opts.small
@@ -428,7 +428,7 @@ function W.switch(on, opts)
 end
 
 --- Centred bold title band at the top of secondary pages (设置, 阅读设置, 账户, ...): the
--- closed-source pages have no status bar, the title's ink is centred 60 px down in a 122 px
+-- reference pages have no status bar, the title's ink is centred 60 px down in a 122 px
 -- band.
 -- `height` (design units) overrides the band for pages laid out tighter (阅读状态栏, 四角长按).
 function W.pageTitle(width, title, height)
@@ -442,7 +442,7 @@ function W.pageTitle(width, title, height)
     }
 end
 
--- Settings rows (closed-source 1.0.0 video): 152 px apart with the 2 px rule, the bold
+-- Settings rows (reference 1.0.0 video): 152 px apart with the 2 px rule, the bold
 -- title's ink 20 px below the row top and the subtitle under it; the switch or chevron is
 -- centred vertically.
 local SETTING_ROW_H = Theme.ref(150)
@@ -487,7 +487,7 @@ function W.linkRow(width, title, subtitle, callback, opts)
 end
 
 ------------------------------------------------------------------------------
---- Black toast with white text near the bottom (closed-source feedback style).
+--- Black toast with white text near the bottom (reference feedback style).
 function W.toast(text, timeout)
     local Screen = Device.screen
     -- 1.0.0 video: a square black box 91 px high, 32 px white text with 20 px on the sides,
