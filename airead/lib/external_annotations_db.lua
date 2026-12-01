@@ -40,6 +40,23 @@ local function close_statement(stmt)
     if stmt then pcall(function() stmt:close() end) end
 end
 
+--- Copy a file in chunks (a database can be several MB).
+local function copy_file(from, to)
+    local source = io.open(from, "rb")
+    if not source then return false end
+    local target = io.open(to, "wb")
+    if not target then source:close() return false end
+    while true do
+        local chunk = source:read(65536)
+        if not chunk then break end
+        target:write(chunk)
+    end
+    source:close()
+    target:close()
+    return true
+end
+
+--- options (for tests): remove_file(path), move_file(from, to), copy_file(from, to).
 function ExternalAnnotationsDB:new(settings, options)
     options = options or {}
     local data_dir = settings.data_dir or settings.cache_dir or "."
@@ -47,7 +64,121 @@ function ExternalAnnotationsDB:new(settings, options)
         settings = settings,
         data_dir = data_dir .. "/external-annotations",
         remove_file = options.remove_file or os.remove,
+        move_file = options.move_file or os.rename,
+        copy_file = options.copy_file or copy_file,
+        relink_checked = {},
+        identity_known = {},
     }, self)
+end
+
+------------------------------------------------------------------------------
+-- A moved or renamed local book keeps its WeRead match and downloaded thoughts. Its data is
+-- in a database named after the file's path; bound books are also remembered by content (as
+-- 觅阅 does: the size and the first and last 8 KB), so when one turns up under a new path
+-- without data, its database moves over, or is copied when the old file is still there.
+
+local FINGERPRINT_BYTES = 8192
+
+--- "<size>-<hash of the first and last 8 KB>" of a file, nil when it cannot be read.
+function ExternalAnnotationsDB.fingerprint(path)
+    local lfs = require("libs/libkoreader-lfs")
+    if lfs.attributes(path, "mode") ~= "file" then return nil end
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local size = file:seek("end") or 0
+    file:seek("set", 0)
+    local head = file:read(FINGERPRINT_BYTES) or ""
+    local tail = ""
+    if size > FINGERPRINT_BYTES then
+        file:seek("set", math.max(FINGERPRINT_BYTES, size - FINGERPRINT_BYTES))
+        tail = file:read(FINGERPRINT_BYTES) or ""
+    end
+    file:close()
+    return string.format("%d-%08x", size, Crypto.fnv1a32(tail, Crypto.fnv1a32(head)) % 4294967296)
+end
+
+function ExternalAnnotationsDB:identityPath()
+    return self.data_dir .. "/moved-books.json"
+end
+
+-- fingerprint -> path of the bound book's data (loaded once).
+function ExternalAnnotationsDB:_identities()
+    if not self.identities then
+        local file = io.open(self:identityPath(), "rb")
+        local text = file and file:read("*a") or nil
+        if file then file:close() end
+        self.identities = decode(text) or {}
+    end
+    return self.identities
+end
+
+function ExternalAnnotationsDB:_saveIdentities()
+    local lfs = require("libs/libkoreader-lfs")
+    if not lfs.attributes(self.data_dir, "mode") then lfs.mkdir(self.data_dir) end
+    local text = encode(self.identities or {})
+    local file = text and io.open(self:identityPath(), "wb")
+    if not file then
+        logger.warn("moved-book index not saved:", self:identityPath())
+        return false
+    end
+    file:write(text)
+    file:close()
+    return true
+end
+
+--- Remember a bound book by content (once per path and session unless forced).
+function ExternalAnnotationsDB:rememberIdentity(path, force)
+    if self.identity_known[path] and not force then return end
+    self.identity_known[path] = true
+    local fingerprint = ExternalAnnotationsDB.fingerprint(path)
+    if not fingerprint then return end
+    local index = self:_identities()
+    if index[fingerprint] ~= path then
+        index[fingerprint] = path
+        self:_saveIdentities()
+    end
+end
+
+--- A bound book under a new path without data of its own: its data follows it (moved, or
+--- copied when the old file still has the same content). True when it was relinked.
+function ExternalAnnotationsDB:relink(path)
+    if self.relink_checked[path] then return false end
+    self.relink_checked[path] = true
+    local fingerprint = ExternalAnnotationsDB.fingerprint(path)
+    local old = fingerprint and self:_identities()[fingerprint]
+    if not old or old == path then return false end
+    local lfs = require("libs/libkoreader-lfs")
+    local from, to = self:databasePath(old), self:databasePath(path)
+    if not lfs.attributes(from, "mode") or lfs.attributes(to, "mode") then return false end
+    local keep_old = ExternalAnnotationsDB.fingerprint(old) == fingerprint
+    for _i, suffix in ipairs({ "", "-wal", "-shm" }) do
+        if lfs.attributes(from .. suffix, "mode") then
+            local done = keep_old and self.copy_file(from .. suffix, to .. suffix)
+                or (not keep_old and self.move_file(from .. suffix, to .. suffix))
+            if not done then
+                logger.warn("moved book: its data could not follow it")
+                return false
+            end
+        end
+    end
+    local db = self:open(path, false)
+    if db then
+        local stmt
+        local ok, err = pcall(function()
+            stmt = db:prepare("UPDATE documents SET document_path=? WHERE document_path=?")
+            stmt:reset():bind(path, old):step()
+        end)
+        close_statement(stmt)
+        pcall(function() db:close() end)
+        if not ok then logger.warn("moved book: document path not updated:", tostring(err)) end
+    end
+    if not keep_old then
+        self:_identities()[fingerprint] = path
+        self:_saveIdentities()
+    end
+    logger.info("local book found again by content; its WeRead match follows it:",
+        keep_old and "copied" or "moved")
+    return true
 end
 
 local function safe_basename(path)
@@ -138,6 +269,13 @@ end
 function ExternalAnnotationsDB:getDocument(path)
     path = tostring(path or "")
     if path == "" then return nil end
+    local value = self:_readDocument(path)
+    if value == nil and self:relink(path) then value = self:_readDocument(path) end
+    if type(value) == "table" and value.binding then self:rememberIdentity(path) end
+    return value
+end
+
+function ExternalAnnotationsDB:_readDocument(path)
     local db, open_err = self:open(path, false)
     if not db then
         if open_err then
@@ -187,6 +325,7 @@ function ExternalAnnotationsDB:saveDocument(path, value)
         logger.warn("external annotation database write failed:", err)
         return false, tostring(err)
     end
+    if value.binding then self:rememberIdentity(path, true) end
     return true
 end
 
@@ -202,6 +341,13 @@ function ExternalAnnotationsDB:clearDocument(path)
             return false, tostring(remove_err)
         end
     end
+    -- Its data is gone: a copy or a move of the file has nothing to follow any more.
+    local index, changed = self:_identities(), false
+    for fingerprint, bound in pairs(index) do
+        if bound == path then index[fingerprint], changed = nil, true end
+    end
+    if changed then self:_saveIdentities() end
+    self.identity_known[path] = nil
     return true
 end
 
