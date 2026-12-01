@@ -4,7 +4,7 @@
 
 在 KOReader 上用微信读书墨水屏 App 风格的界面读微信读书：书城、书架、我的三个页签，阅读时的工具栏、划线与想法同步、书友想法、AI 问书、联网百科，还能把 Kindle 上的本机书籍放进书架。
 
-本项目基于开源的 [finlater/weread.koplugin](https://github.com/finlater/weread.koplugin)（AGPL-3.0），原插件的全部功能都保留在「工具 → aiRead 微信读书」菜单里。App 界面和新增功能参照原作者闭源版的公开演示独立实现，不包含闭源版的代码。
+App 界面之外，全部功能也可以在「工具 → aiRead 微信读书」菜单里使用。
 
 ## 截图
 
@@ -56,7 +56,7 @@
   - **公众号文章**：书架「微信公众号」文件夹里是你关注的公众号（包括在微信里关注的），点开是它的文章列表。
   - **离线阅读时长一次补报**：见上面「阅读」。
 
-### 原插件功能
+### 菜单里的功能
 
 单章、多选章节、全书下载和章节预下载，阅读时长上报与阅读统计，本地书匹配微信读书的划线和想法，公众号书籍，SimpleUI / Zen_UI 集成等，都可以在「工具 → aiRead 微信读书」菜单里使用。
 
@@ -96,7 +96,7 @@
 
 ## 菜单结构
 
-App 界面之外，原插件的菜单仍然可用：
+App 界面之外，也可以使用插件菜单：
 
 ```
 aiRead 微信读书
@@ -152,7 +152,6 @@ aiRead 微信读书
 
 ## 致谢
 
-- [finlater/weread.koplugin](https://github.com/finlater/weread.koplugin)（AGPL-3.0）：本项目的基础。
 - [觅阅 MiuRead](https://github.com/miumiupy98-art/miuread-koreader)（AGPL-3.0）：本机书籍、精确进度的设计参考，以及墨水屏客户端协议的实现参考。
 - [weread-omni](https://github.com/teng-lin/weread-omni)（MIT）：墨水屏客户端接口资料。
 - [moon](https://github.com/AnkioTomas/moon)（GPL-3.0）：离线阅读时长补报用的签名算法改自它的实现，许可证见 `licenses/` 和 NOTICE。
@@ -167,5 +166,4 @@ aiRead 微信读书
 
 `airead/lib/eink_readtime.lua` 里的签名算法改自 [moon](https://github.com/AnkioTomas/moon)，这部分保留 GPL-3.0（[licenses/moon-GPL-3.0.txt](licenses/moon-GPL-3.0.txt)），按两种许可证第 13 条与本项目一起以 AGPL-3.0 发布。
 
-Copyright © 2026 MadSkittles and contributors.
-基于 [finlater/weread.koplugin](https://github.com/finlater/weread.koplugin)，Copyright © 2026 finlater and contributors.
+Copyright © 2026 MadSkittles and contributors. 其他版权和第三方声明见 [NOTICE](NOTICE)。
