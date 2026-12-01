@@ -35,6 +35,14 @@ Third-party material:
   The e-ink QR login also follows the endpoint notes of teng-lin/weread-omni
   (MIT, https://github.com/teng-lin/weread-omni); no code is copied from it.
 
+- Download connections and Kindle power handling
+  Project: MiuRead (觅阅), https://github.com/miumiupy98-art/miuread-koreader
+  Licensed under the GNU Affero General Public License version 3, like this
+  project. The kept-alive HTTP connection pool (airead/lib/keepalive.lua) and
+  the Kindle handling that cancels powerd's deep suspend while a download
+  runs instead of holding the screen awake (airead/lib/standby_guard.lua) are
+  adapted from it.
+
 This is an unofficial project. It is not affiliated with, endorsed by, or
 sponsored by WeRead, Tencent, or KOReader. All product names and trademarks
 belong to their respective owners.

@@ -16,11 +16,13 @@ package.preload["device"] = function()
     }
 end
 package.preload["pluginshare"] = function() return {} end
+local scheduled = {}
 package.preload["ui/uimanager"] = function()
     return {
         show = function(_self, widget) shown[#shown + 1] = widget end,
         preventStandby = function() end,
         allowStandby = function() end,
+        scheduleIn = function(_self, _delay, fn) scheduled[#scheduled + 1] = fn end,
     }
 end
 package.preload["logger"] = function()
@@ -280,6 +282,23 @@ for _, url in ipairs({
 }) do
     eq(Protocol.normalize_cover_url(url), url, "unrelated URL preserved: " .. url)
 end
+
+-- A download that ends while the device shows its lock screen (a Kindle may lock during a long
+-- download) opens its book once the device is awake, not over the lock screen.
+local device = require("device")
+device.screen_saver_mode = true
+opened = nil
+downloader:_step({
+    book = { book_id = "book", title = "Book" }, chapters = { chapter }, selected = { chapter },
+    bodies = { ["22"] = "<p>body</p>" }, assets = {}, state = { css = "" }, suffix = "chapter",
+    index = 2, total = 1, failed = {}, annotation_failed_batches = 0, single_chapter = true,
+    open_on_complete = true, started_at = 999,
+})
+eq(opened, nil, "nothing opens over the lock screen")
+eq(#scheduled, 1, "the book waits for the device to wake")
+device.screen_saver_mode = false
+table.remove(scheduled, 1)()
+eq(opened, "/cache/book/chapter-22.epub", "opened once awake")
 
 -- A free-form error is logged as "error" with its kind, never its text (it may name a path).
 downloader:_notifyCompletion({ suffix = "chapter", selected = {}, failed = {} }, false,

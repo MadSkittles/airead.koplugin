@@ -104,9 +104,23 @@ end
 --   require_login(cookie, api_key), run_online_task(label, fn),
 --   background_worker,                         -- host framework
 -- }
+-- Callbacks that show something or open a book.
+local AWAKE_CALLBACKS = { "show_info", "show_transient", "open_file" }
+
 function Downloader:new(o)
     o = o or {}
     setmetatable(o, self)
+    -- A Kindle may show its lock screen during a long download (airead.lib.standby_guard):
+    -- messages and an opened book wait until it is awake; awake, they run at once.
+    for _i, name in ipairs(AWAKE_CALLBACKS) do
+        local callback = o[name]
+        if type(callback) == "function" then
+            o[name] = function(...)
+                local args, count = { ... }, select("#", ...)
+                StandbyGuard.when_awake(function() return callback(unpack(args, 1, count)) end)
+            end
+        end
+    end
     return o
 end
 
@@ -1415,14 +1429,16 @@ function Downloader:_step(dl)
                 T(_("Downloaded %1 chapters."), tostring(#dl.selected)), 2)
             return
         end
-        UIManager:show(ConfirmBox:new{
-            text = completion_text,
-            ok_text = _("Read now"),
-            ok_callback = self.safe_callback(_("Read now"), function()
-                self.open_file(path)
-            end),
-            cancel_text = _("Close"),
-        })
+        StandbyGuard.when_awake(function()
+            UIManager:show(ConfirmBox:new{
+                text = completion_text,
+                ok_text = _("Read now"),
+                ok_callback = self.safe_callback(_("Read now"), function()
+                    self.open_file(path)
+                end),
+                cancel_text = _("Close"),
+            })
+        end)
         return
     end
 

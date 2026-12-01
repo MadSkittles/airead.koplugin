@@ -105,6 +105,9 @@ end
 -- each stage of each chapter changes the title, and a forced e-ink refresh per change cost more
 -- than the downloads on an e-reader. The next repaint shows whatever is latest.
 function DownloadDialog:_repaint(force)
+    -- Not over the lock screen (a Kindle may lock during a long download): the quick
+    -- black-and-white refresh would mark its picture. KOReader repaints everything on wake.
+    if Device.screen_saver_mode then return end
     local now = time.now()
     local first = self.last_redraw_time_ms == 0
     if not (force or first or now - self.last_redraw_time_ms >= self.refresh_time_seconds * 1000 * 1000) then

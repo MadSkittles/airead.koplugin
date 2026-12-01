@@ -32,10 +32,12 @@ for _i, name in ipairs({ "ui/widget/buttontable", "ui/widget/container/centercon
     package.preload[name] = widget_class
 end
 package.preload["ffi/blitbuffer"] = function() return { COLOR_WHITE = 0, COLOR_BLACK = 1 } end
+local device = {}
 package.preload["device"] = function()
-    return { screen = { getWidth = function() return 600 end, getHeight = function() return 800 end,
+    device.screen = { getWidth = function() return 600 end, getHeight = function() return 800 end,
         getSize = function() return { w = 600, h = 800 } end,
-        scaleBySize = function(_self, value) return value end } }
+        scaleBySize = function(_self, value) return value end }
+    return device
 end
 package.preload["ui/font"] = function() return { getFace = function() return {} end } end
 package.preload["ui/geometry"] = function() return { new = function(_self, o) return o end } end
@@ -65,4 +67,18 @@ dialog:setTitle("Processing chapter 2/100")
 expect(repaints == 2, "the next repaint after the interval")
 dialog:reportProgress(100)
 expect(repaints == 3, "the end is always shown")
+
+-- While the device shows its lock screen (a Kindle may lock during a long download), nothing is
+-- repainted: the dialog's quick black-and-white refresh would mark the lock screen's picture.
+-- KOReader repaints everything on wake, so the latest state shows then.
+local locked = DownloadDialog:new{ title = "Downloading", progress_max = 100 }
+device.screen_saver_mode = true
+clock = clock + 10 * 1000 * 1000
+locked:setTitle("Downloading chapter 3/100")
+locked:reportProgress(100)
+expect(repaints == 3, "no repaint over the lock screen: " .. repaints)
+device.screen_saver_mode = false
+clock = clock + 10 * 1000 * 1000
+locked:setTitle("Downloading chapter 4/100")
+expect(repaints == 4, "repaints again once awake")
 print(("download_dialog_spec: %d checks"):format(checks))
