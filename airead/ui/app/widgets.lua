@@ -38,12 +38,23 @@ local Tappable = InputContainer:extend{
 function Tappable:init()
     local size = self[1]:getSize()
     self.dimen = Geom:new{ x = 0, y = 0, w = size.w, h = size.h }
-    self.ges_events = {
-        TapApp = { GestureRange:new{ ges = "tap", range = function() return self.dimen end } },
-    }
+    self.ges_events = {}
+    if self.callback then
+        self.ges_events.TapApp = { GestureRange:new{ ges = "tap", range = function() return self.dimen end } }
+    end
     if self.hold_callback then
         self.ges_events.HoldApp = { GestureRange:new{ ges = "hold", range = function() return self.dimen end } }
     end
+end
+
+--- Its own tap and hold stay with it. KOReader sends an event to the children first: a
+--- Tappable inside (a row's − cell) took the row's long press, and a row with a tap would have
+--- pressed − for a tap on its label. The gesture itself still reaches the innermost first.
+function Tappable:handleEvent(event)
+    if event.handler == "onTapApp" or event.handler == "onHoldApp" then
+        return self[event.handler](self)
+    end
+    return InputContainer.handleEvent(self, event)
 end
 
 function Tappable:onTapApp()

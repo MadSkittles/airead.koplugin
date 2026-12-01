@@ -1124,9 +1124,9 @@ end
 
 ------------------------------------------------------------------------------
 -- 段间距 / 首行缩进: CSS appended to KOReader's style tweaks for WeRead books, so every
--- stylesheet rebuild keeps it. Values are per book; the last change is the default for
--- new books. Installed from onReadSettings (before the first render): applying CSS
--- after the book is ready can make KOReader reload the document over and over.
+-- stylesheet rebuild keeps it. Values are per book; a long press on the row makes one the
+-- default for new books. Installed from onReadSettings (before the first render): applying
+-- CSS after the book is ready can make KOReader reload the document over and over.
 
 function M:chromeTypesetValues()
     local defaults = chrome_settings(self).typeset_defaults
@@ -1143,6 +1143,8 @@ function M:chromeTypesetValues()
     }
 end
 
+--- This book's 段间距 / 首行缩进 (a long press makes a value the default for new books:
+--- chromeSetTypesetDefault).
 function M:chromeSetTypesetValue(key, value)
     local doc_settings = self.ui and self.ui.doc_settings
     if doc_settings then
@@ -1151,12 +1153,54 @@ function M:chromeSetTypesetValue(key, value)
         book[key] = value
         doc_settings:saveSetting("airead_typeset", book)
     end
+    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
+end
+
+local function save_typeset_default(self, key, value)
     local settings = chrome_settings(self)
     settings.typeset_defaults = type(settings.typeset_defaults) == "table" and settings.typeset_defaults or {}
     settings.typeset_defaults[key] = value
     self.settings:set("reader_chrome", settings)
     self.settings:flush()
-    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
+end
+
+-- KOReader's own defaults for new books, as a long press in its bottom menu writes them: the
+-- crengine option under the "copt_" prefix (read by Configurable:loadDefaults).
+local KOREADER_DEFAULTS = {
+    font_size = { "copt_font_size" },
+    font_base_weight = { "copt_font_base_weight" },
+    line_spacing = { "copt_line_spacing" },
+    h_margins = { "copt_h_page_margins", pair = true },
+    v_margins = { "copt_t_page_margin", "copt_b_page_margin" },
+}
+
+--- Long press on a 排版 row: its value (the one shown, a tap still waiting included) becomes
+--- the default for books opened for the first time; books already opened keep theirs.
+--- Returns the row's label and the value as shown, for the message.
+function M:chromeSetTypesetDefault(key)
+    if key == "indent" then
+        local on = self:chromeIndentOn()
+        save_typeset_default(self, "indent", on)
+        return _("First-line indent"), on and _("On") or _("Off")
+    end
+    for _i, spec in ipairs(TYPESET) do
+        if spec.key == key then
+            local conf = self.ui.document.configurable or {}
+            local pending = self._typeset_pending or {}
+            local value = pending[key] or tonumber(typeset_value(conf, spec, self)) or spec.min
+            if spec.css then
+                save_typeset_default(self, key, value)
+            else
+                local targets = KOREADER_DEFAULTS[key]
+                for _j, setting in ipairs(targets) do
+                    G_reader_settings:saveSetting(setting, targets.pair and { value, value } or value)
+                end
+            end
+            local text = spec.css and string.format("%g", value)
+                or (string.format(spec.step < 1 and "%.1f" or "%d", value):gsub("%.0$", ""))
+            return _(spec.label), text .. (spec.suffix or "")
+        end
+    end
 end
 
 function M:chromeIndentOn()
