@@ -113,6 +113,11 @@ function WeReadPlugin:init()
         if self.downloader.recover then
             self.downloader:recover()
         end
+        -- 启动时打开 aiRead (我的 → 设置): KOReader started into its file manager, not into a
+        -- book. On the first tick the App is shown in the first paint, over the file manager.
+        if self.settings:get("open_app_on_start") == true and not (self.ui and self.ui.document) then
+            UIManager:nextTick(function() self:openWeReaderApp() end)
+        end
     end
     -- Dedicated worker so QR long polls (~55 s each) neither block the UI nor queue
     -- behind prefetch jobs. Shares the prefetch temp dir (created above).

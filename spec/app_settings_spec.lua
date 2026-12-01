@@ -161,4 +161,14 @@ version_row = host:versionUpdateRow()
 expect(version_row.subtitle == "aiRead 1.0.0 · v1.0.1 available", version_row.subtitle)
 version_row.link()
 expect(update_calls == 2, "tapping the row offers the found version")
+
+-- 启动时打开 aiRead: KOReader opens the App when it starts; off until turned on.
+expect(host:openOnStartOn() == false, "open on start is off by default")
+local start_row = host:openOnStartRow()
+expect(start_row.title == "Open aiRead on startup"
+    and start_row.subtitle == "Go straight to the aiRead bookshelf when KOReader starts", tostring(start_row.subtitle))
+start_row.set(true)
+expect(stored.open_app_on_start == true and start_row.get() == true and host:openOnStartOn(), "turned on and saved")
+start_row.set(false)
+expect(stored.open_app_on_start == false and start_row.get() == false, "turned off again")
 print(("app_settings_spec: %d checks"):format(checks))

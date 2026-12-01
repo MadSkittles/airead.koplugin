@@ -321,6 +321,26 @@ function M:readingSettingsRows(shell)
     }
 end
 
+--- 启动时打开 aiRead: KOReader opens the App (书架) when it starts into its file manager
+--- (see main.lua); not when it starts into a book.
+function M:openOnStartOn()
+    return self.settings:get("open_app_on_start") == true
+end
+
+function M:setOpenOnStart(on)
+    self.settings:set("open_app_on_start", on == true)
+    self.settings:flush()
+end
+
+function M:openOnStartRow()
+    return {
+        title = _("Open aiRead on startup"),
+        subtitle = _("Go straight to the aiRead bookshelf when KOReader starts"),
+        get = function() return self:openOnStartOn() end,
+        set = function(value) self:setOpenOnStart(value) end,
+    }
+end
+
 --- 设置 → 版本更新: the update channel (this project's GitHub Releases). A version found
 --- by an earlier check shows on the row; tapping offers it, or checks now.
 function M:versionUpdateRow()
@@ -445,6 +465,7 @@ function M:appSettingsPage()
         -- current size.
         { title = _("Font size"), subtitle = _("Interface text; reading typesetting is set while reading"),
             link = function() self:chooseAppFontScale(shell) end },
+        self:openOnStartRow(),
         { title = _("Clear cache"), subtitle = _("Images, articles and downloaded books"),
             link = function() shell:push(require("airead.ui.app.cache_page"):new(self)) end },
         { title = _("Account"), subtitle = name and T(_("Current account: %1"), name) or _("Login status and account"),

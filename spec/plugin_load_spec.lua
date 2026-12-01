@@ -32,8 +32,10 @@ package.preload["logger"] = function()
         err = function() end,
     }
 end
+-- One-shot work for the first tick of KOReader's UI loop (run by the spec).
+local ticks = {}
 package.preload["ui/uimanager"] = function()
-    return {}
+    return { nextTick = function(_self, fn) ticks[#ticks + 1] = fn end }
 end
 package.preload["ui/widget/container/widgetcontainer"] = function()
     local base = {
@@ -282,5 +284,34 @@ for _i, entry in ipairs(diagnostic_records) do
     end
 end
 expect(starts == 1, "one start line per process: " .. starts)
+
+-- 启动时打开 aiRead (我的 → 设置): off by default. On, a KOReader that starts into its file
+-- manager opens the App on the first tick, once per process; one that starts into a book (or
+-- reopens the last one) does not.
+expect(#ticks == 0, "off by default: nothing is opened at start")
+local function start_process(ui)
+    settings_values.open_app_on_start = true
+    local Fresh = dofile("main.lua") -- a new KOReader process
+    local opened = 0
+    local function instance_for(target_ui)
+        local instance = setmetatable({ ui = target_ui }, { __index = Fresh })
+        instance.openWeReaderApp = function() opened = opened + 1 end
+        instance:init()
+        return instance
+    end
+    instance_for(ui)
+    return instance_for, function() return opened end
+end
+local menu_owner = { registerToMainMenu = function() end }
+local another_instance, opened = start_process({ menu = menu_owner })
+expect(#ticks == 1, "the App waits for the first tick: " .. #ticks)
+ticks[1]()
+expect(opened() == 1, "started into the file manager: the App opens")
+another_instance({ menu = menu_owner })
+expect(#ticks == 1, "later file managers of the same process do not open it again")
+ticks = {}
+start_process({ menu = menu_owner, document = {} })
+expect(#ticks == 0, "started into a book: the App stays closed")
+settings_values.open_app_on_start = nil
 
 print(("plugin_load_spec: %d checks"):format(checks))

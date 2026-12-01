@@ -23,6 +23,8 @@ local defaults = {
     },
     books = {},
     downloads = {},
+    -- 启动时打开 aiRead (我的 → 设置): open the App when KOReader starts into its file manager.
+    open_app_on_start = false,
     -- On like the WeRead app: reading-time reports carry the position, so they wait until the
     -- cloud progress has been checked on open.
     sync = {
