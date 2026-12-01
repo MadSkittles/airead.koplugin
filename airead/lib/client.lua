@@ -7,6 +7,7 @@ local WeRead = require("airead.lib.protocol")
 local SafetyGuard = require("airead.lib.safety_guard")
 local RateLimit = require("airead.lib.rate_limit")
 local Keepalive = require("airead.lib.keepalive")
+local TrustedClock = require("airead.lib.trusted_clock")
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then
@@ -360,6 +361,16 @@ function Client:request(opts)
 
     local code = tonumber(raw_code)
     if to_weread then
+        -- WeRead's own time (Date): the device clock's difference to it, for filing offline
+        -- reading by the right hours (airead.lib.trusted_clock); saved when it moves a minute.
+        local offset = TrustedClock.offset(scalar_header_value(resp_headers, "date"), os.time())
+        if offset and type(self.settings.set) == "function" then
+            local known = tonumber(self.settings:get("clock_offset", nil))
+            if not known or math.abs(known - offset) > 60 then
+                self.settings:set("clock_offset", offset)
+                if type(self.settings.flush) == "function" then self.settings:flush() end
+            end
+        end
         -- Too fast: HTTP 429, or a rate-limit errcode in a (small) JSON answer.
         local errcode = type(response) == "string" and #response < 4096
             and response:match('"err[Cc]ode"%s*:%s*(%-?%d+)') or nil

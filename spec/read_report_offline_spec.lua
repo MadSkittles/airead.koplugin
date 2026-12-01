@@ -18,7 +18,8 @@ end
 
 local function fixture(options)
     options = options or {}
-    local state = { now = 1000, online = options.online == true, xpointer = "/body/p[1]", recorded = {} }
+    local state = { now = options.now or 1796095534, online = options.online == true, xpointer = "/body/p[1]",
+        recorded = {} }
     local config = { enabled = true, mode = options.mode or "auto", interval_seconds = options.interval or 30,
         book_id = options.book_id, report_on_open = options.report_on_open }
     local document
@@ -30,6 +31,7 @@ local function fixture(options)
             get = function(_self, key)
                 if key == "read_report" then return config end
                 if key == "books" then return { book = { title = "Book" } } end
+                if key == "clock_offset" then return options.clock_offset end
                 return {}
             end,
             is_cookie_configured = function() return true end,
@@ -91,6 +93,18 @@ report, state, tick = fixture({ detected = "MP_WXS_EINK_favorites" })
 local target, _title, why = report:resolve_target()
 expect(target == nil and why == "document_not_weread", "an article folder is no report target")
 expect(tick(true) == false and #state.recorded == 0, "nothing recorded for an article")
+
+-- A device clock years off (a flat battery) with WeRead's time known: filed by the corrected
+-- time (airead.lib.trusted_clock). With no server time known and a clock that cannot be right,
+-- nothing is filed.
+local three_years = 3 * 365 * 86400
+state, tick = select(2, fixture({ now = 1796095534 - three_years, clock_offset = three_years }))
+tick(true)
+expect(#state.recorded == 1 and state.recorded[1].now == 1796095534 + 30, "filed at WeRead's time: "
+    .. tostring(state.recorded[1] and state.recorded[1].now))
+state, tick = select(2, fixture({ now = 1700000000 }))
+tick(true)
+expect(#state.recorded == 0, "an impossible clock and no server time: nothing filed")
 
 -- WeRead credits at most 60 seconds per report (more is not counted at all).
 report = fixture({ interval = 120 })

@@ -1,5 +1,6 @@
 local Content = require("airead.lib.content")
 local WeRead = require("airead.lib.protocol")
+local TrustedClock = require("airead.lib.trusted_clock")
 
 local logger = require("airead.lib.logger").scoped("ReadReport")
 
@@ -237,7 +238,14 @@ end
 
 function ReadReport:_record_offline(book_id)
     if not self.offline_ledger then return end
-    local ok, err = pcall(self.offline_ledger.add, self.offline_ledger, book_id, self:_interval(), self.now())
+    -- Filed by WeRead's time when the device clock is far off (airead.lib.trusted_clock).
+    local offset = self.settings and self.settings.get and self.settings:get("clock_offset", nil)
+    local now = TrustedClock.now(self.now(), type(offset) == "number" and offset or nil)
+    if not now then
+        log("warn", "offline reading time not recorded: the device clock cannot be right")
+        return
+    end
+    local ok, err = pcall(self.offline_ledger.add, self.offline_ledger, book_id, self:_interval(), now)
     if not ok then log("warn", "offline reading time not recorded:", tostring(err)) end
 end
 
