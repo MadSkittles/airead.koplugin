@@ -8,6 +8,7 @@ local UIManager = require("ui/uimanager")
 local PluginUtil = require("airead.lib.plugin_util")
 local AccountModel = require("airead.lib.app.account_model")
 local ArticlesModel = require("airead.lib.app.articles_model")
+local FinishState = require("airead.lib.app.finish_state")
 local Content = require("airead.lib.content")
 local ProfileModel = require("airead.lib.app.profile_model")
 local RewardsModel = require("airead.lib.app.rewards_model")
@@ -136,6 +137,8 @@ function M:getAppShelfSnapshot()
             if type(position) == "table" and tonumber(position.percent) and self:hasCachedBookFiles(record) then
                 book.localPercent = math.floor(tonumber(position.percent))
             end
+            -- 读完 chosen here and not on WeRead yet shows as chosen.
+            FinishState.apply(book, record)
         end
     end
     return self.app_shelf_snapshot

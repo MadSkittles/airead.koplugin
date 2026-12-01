@@ -9,6 +9,7 @@ behaviour; left/right taps still turn pages; swipes still open KOReader's menus.
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local CornerModel = require("airead.lib.app.corner_model")
+local FinishState = require("airead.lib.app.finish_state")
 local PluginUtil = require("airead.lib.plugin_util")
 local ReadingModel = require("airead.lib.app.reading_model")
 
@@ -338,6 +339,21 @@ function M:chromeLocalFinished()
     return type(summary) == "table" and summary.status == "complete"
 end
 
+--- 读完 of the open WeRead book: as the WeRead app has it (the shelf), unless changed here and
+--- not on WeRead yet (airead.lib.app.finish_state).
+function M:chromeWeReadFinished()
+    local key = self._chrome_book_id and tostring(self._chrome_book_id)
+    if not key then return false end
+    local shelf_book
+    if self.getAppShelfSnapshot then
+        local ok, snapshot = pcall(self.getAppShelfSnapshot, self)
+        for _i, book in ipairs(ok and type(snapshot) == "table" and snapshot.books or {}) do
+            if tostring(book.bookId or book.book_id or "") == key then shelf_book = book break end
+        end
+    end
+    return FinishState.finished(self.settings:get("books", {})[key], shelf_book)
+end
+
 --- 读完 / 取消读完 for the open book (remembered on the book record; local books: above).
 function M:chromeToggleFinished()
     if self._chrome_local then
@@ -349,13 +365,15 @@ function M:chromeToggleFinished()
         return require("airead.ui.app.widgets").toast(finished and _("Marked as finished")
             or _("No longer marked as finished"))
     end
+    local finished = not self:chromeWeReadFinished()
     local books = self.settings:get("books", {})
     local key = self._chrome_book_id and tostring(self._chrome_book_id)
     local book = key and books[key]
-    local finished = not (book and book.finish_reading == true)
     if self.markWeReadFinished then self:markWeReadFinished(finished) end
     if book then
+        -- Shown as chosen until WeRead has it (the write queue clears finish_changed_at).
         book.finish_reading = finished
+        book.finish_changed_at = os.time()
         self.settings:set("books", books)
         self.settings:flush()
     end
@@ -837,7 +855,7 @@ function M:chromeState()
         last_chapter = (chapter and not chapter.full_book and chapter.index == chapter.count)
             or ((not chapter or chapter.full_book) and percent >= 95) or false,
         finished = self._chrome_local and self:chromeLocalFinished()
-            or (self:chromeBook() or {}).finish_reading == true,
+            or (not self._chrome_local and self:chromeWeReadFinished()),
     }
 end
 

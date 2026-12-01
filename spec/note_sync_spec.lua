@@ -272,11 +272,24 @@ host:flushWeReadWrites("900001")
 run_tasks()
 expect(writes[#writes].body.reviewId == "rv-10" and writes[#writes].body.content == "乙", "sent once readable")
 
--- 读完.
+-- 读完: once WeRead has it, the change made here no longer needs to show on its own, and the
+-- cached shelf shows WeRead's new state (airead.lib.app.finish_state).
+local shelf_cache = { { bookId = "900001", finishReading = 0 }, { bookId = "5", finishReading = 1 } }
+host.library_db = {
+    getShelf = function() return shelf_cache end,
+    getShelfArchives = function() return { "groups" } end,
+    cacheShelf = function(_self, books, archives) shelf_cache, host.cached_archives = books, archives return true end,
+}
+host.app_shelf_snapshot = { books = { { bookId = "900001", finishReading = 0 } } }
+host.settings.values.books = { ["900001"] = { finish_reading = true, finish_changed_at = 100 } }
 host:markWeReadFinished(true)
 run_tasks()
 expect(writes[#writes].path == "/web/book/markStatus" and writes[#writes].body.finishInfo == 1
     and writes[#writes].body.bookId == "900001", "marked finished")
+expect(host.settings.values.books["900001"].finish_changed_at == nil, "confirmed: WeRead has it")
+expect(shelf_cache[1].finishReading == 1 and shelf_cache[2].finishReading == 1 and host.cached_archives[1] == "groups",
+    "the cached shelf shows it, the rest unchanged")
+expect(host.app_shelf_snapshot.books[1].finishReading == 1, "and the shelf on screen")
 local writes_before_captcha = #writes
 
 -- Captcha: writes pause and the user is told what to do.

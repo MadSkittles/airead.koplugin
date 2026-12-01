@@ -170,6 +170,8 @@ function M:flushWeReadWrites(book_id, on_report)
             elseif op.type == "add_review" and op.local_id and response.reviewId then
                 store:put(book_id, "remote_review", op.local_id, response.reviewId)
                 self:rememberWeReadThoughtText(book_id, op.local_id, op.payload.content)
+            elseif op.type == "mark_finished" and type(op.payload) == "table" then
+                self:confirmWeReadFinished(book_id, op.payload.finishInfo == 1)
             elseif op.type == "edit_review" and op.local_id then
                 if response.skipped == "gone" then
                     -- Deleted in the WeRead app: later edits of the note stay on this device.
@@ -201,6 +203,33 @@ function M:flushWeReadWrites(book_id, on_report)
         end
         if on_report then on_report(report) end
     end)
+end
+
+--- 读完 reached WeRead: the change made here no longer shows on its own (unless it was changed
+--- again meanwhile), and the cached shelf shows WeRead's new state until the next refresh.
+function M:confirmWeReadFinished(book_id, finished)
+    local books = self.settings:get("books", {})
+    local record = type(books) == "table" and books[book_id] or nil
+    if type(record) == "table" and record.finish_changed_at and record.finish_reading == finished then
+        record.finish_changed_at = nil
+        self.settings:set("books", books)
+        self.settings:flush()
+    end
+    local value = finished and 1 or 0
+    local db = self.library_db
+    local shelf = db and db:getShelf() or nil
+    if type(shelf) == "table" then
+        local changed = false
+        for _i, book in ipairs(shelf) do
+            if tostring(book.bookId or book.book_id or "") == book_id and book.finishReading ~= value then
+                book.finishReading, changed = value, true
+            end
+        end
+        if changed then db:cacheShelf(shelf, db:getShelfArchives()) end
+    end
+    for _i, book in ipairs(self.app_shelf_snapshot and self.app_shelf_snapshot.books or {}) do
+        if tostring(book.bookId or book.book_id or "") == book_id then book.finishReading = value end
+    end
 end
 
 -- /web/review/single answers this for a thought that is not there any more (verified on a

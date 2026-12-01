@@ -30,7 +30,9 @@ package.preload["readhistory"] = function() return history end
 local App = require("airead.ui.app_controller")
 local records = {
     ["900001"] = { book_id = "900001", last_local_position = { percent = 37.6 } },
-    ["900002"] = { book_id = "900002", cache_dir = "/books/自选/二", last_local_position = { percent = 80 } },
+    ["900002"] = { book_id = "900002", cache_dir = "/books/自选/二", last_local_position = { percent = 80 },
+        -- 读完 chosen here, not on WeRead yet: the shelf shows it.
+        finish_reading = true, finish_changed_at = 5 },
     ["900003"] = { book_id = "900003", last_local_position = { percent = 12 } }, -- files deleted
     ["MP_WXS_7"] = { book_id = "MP_WXS_7", updated_at = 650 },
 }
@@ -72,6 +74,7 @@ expect(by_id["900001"].localReadTime == 600 and by_id["900001"].localPercent == 
 expect(by_id["900002"].localReadTime == 700 and by_id["900002"].localPercent == 80, "own folder, 80%")
 expect(by_id["900003"].localPercent == nil, "files gone: no progress shown")
 expect(by_id["900004"].localReadTime == nil and by_id["900004"].localPercent == nil, "never here")
+expect(by_id["900002"].finishReading == 1 and by_id["900001"].finishReading == nil, "读完 chosen here shows on the shelf")
 expect(snapshot.mp_subscribed[1].localReadTime == 650, "a followed account opened here counts as read here")
 
 -- Without KOReader's history nothing breaks.

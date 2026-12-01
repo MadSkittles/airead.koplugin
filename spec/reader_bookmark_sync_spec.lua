@@ -107,4 +107,15 @@ expect(finished[1] == true and books["900001"].finish_reading == true and toasts
 host:chromeToggleFinished()
 expect(finished[2] == false and books["900001"].finish_reading == false and toasts[#toasts] == "No longer marked as finished",
     "unmarked")
+
+-- Finished in the WeRead app (the shelf), nothing changed here since it was sent: shown as
+-- finished, and the first tap takes it back (it used to send 读完 again and seem to do nothing).
+books["900001"].finish_changed_at = nil
+host.getAppShelfSnapshot = function() return { books = { { bookId = "900001", finishReading = 1 } } } end
+expect(host:chromeWeReadFinished() == true, "finished on the phone")
+host:chromeToggleFinished()
+expect(finished[3] == false and books["900001"].finish_reading == false
+    and books["900001"].finish_changed_at ~= nil and toasts[#toasts] == "No longer marked as finished",
+    "first tap: no longer finished")
+expect(host:chromeWeReadFinished() == false, "our change shows until WeRead has it")
 print(("reader_bookmark_sync_spec: %d checks"):format(checks))
