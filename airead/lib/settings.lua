@@ -218,6 +218,18 @@ function Settings:new()
         obj.store:flush()
     end
     local legacy_changed = false
+    -- 1.0.0 had both progress switches off by default, and KOReader saves a default the first
+    -- time it is read: on a device upgraded from it, books never went to their cloud position.
+    -- Once, both off becomes both on (the 1.1.0 defaults); one off was a choice and stays.
+    if not obj.store:readSetting("progress_switches_fixed", nil) then
+        local sync = obj.store:readSetting("sync", nil)
+        if type(sync) == "table" and sync.pull_on_open == false and sync.upload_on_close == false then
+            sync.pull_on_open, sync.upload_on_close = true, true
+            obj.store:saveSetting("sync", sync)
+        end
+        obj.store:saveSetting("progress_switches_fixed", true)
+        legacy_changed = true
+    end
     for _, key in ipairs({
         "config_auth_fingerprint",
         "config_preferences_fingerprint",

@@ -1,0 +1,65 @@
+-- 1.0.0 had both progress switches (打开时拉取进度, 关闭时上传进度) off by default, and KOReader
+-- saves a default into the settings file the first time it is read. 1.1.0 turned them on by
+-- default, but the saved table kept them off: books on a device upgraded from 1.0.0 never went
+-- to their cloud position. Once, both off becomes both on; one off was a choice and stays.
+package.path = "./?.lua;./?/init.lua;" .. package.path
+local checks = 0
+local function expect(condition, message)
+    checks = checks + 1
+    if not condition then error(message or ("check " .. checks .. " failed"), 2) end
+end
+
+local values
+local store = {
+    readSetting = function(_self, key, default)
+        local value = values[key]
+        if value == nil then return default end
+        return value
+    end,
+    saveSetting = function(_self, key, value) values[key] = value end,
+    delSetting = function(_self, key) values[key] = nil end,
+    flush = function() end,
+}
+package.preload["datastorage"] = function()
+    return { getFullDataDir = function() return "/data" end, getSettingsDir = function() return "/settings" end }
+end
+package.preload["luasettings"] = function() return { open = function() return store end } end
+package.preload["airead.lib.mock_environment"] = function()
+    return { active = function() return { enabled = false } end }
+end
+package.preload["libs/libkoreader-lfs"] = function()
+    return { attributes = function() return "directory" end, mkdir = function() return true end }
+end
+package.preload["airead.lib.book_store"] = function()
+    return { load = function() return {} end, save = function() return true, {} end,
+        is_minimal_index = function() return true end, cache_dir = function() return "/cache" end }
+end
+local Settings = require("airead.lib.settings")
+
+local function start(sync)
+    values = { auth_schema_version = Settings.AUTH_SCHEMA_VERSION, sync = sync }
+    return Settings:new()
+end
+
+-- Saved by 1.0.0: both off. Turned on, once.
+local settings = start({ pull_on_open = false, upload_on_close = false, ask_on_conflict = true,
+    upload_interval_minutes = 0 })
+expect(settings:get("sync").pull_on_open == true and settings:get("sync").upload_on_close == true, "both on")
+expect(settings:get("sync").ask_on_conflict == true and settings:get("sync").upload_interval_minutes == 0,
+    "the other sync settings stay")
+-- Turned off again afterwards: that is a choice, kept at the next start.
+values.sync.pull_on_open, values.sync.upload_on_close = false, false
+Settings:new()
+expect(values.sync.pull_on_open == false and values.sync.upload_on_close == false, "only once")
+
+-- Only one off: a choice, left alone.
+start({ pull_on_open = false, upload_on_close = true })
+expect(values.sync.pull_on_open == false and values.sync.upload_on_close == true, "one off stays")
+start({ pull_on_open = true, upload_on_close = false })
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == false, "the other one off stays")
+
+-- Nothing saved yet: the defaults (both on) apply.
+settings = start(nil)
+expect(settings:get("sync").pull_on_open == true and settings:get("sync").upload_on_close == true, "defaults")
+
+print(("settings_progress_switches_spec: %d checks"):format(checks))
