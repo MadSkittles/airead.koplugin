@@ -1,5 +1,5 @@
 --[[--
-App-style text selection popup (closed-source "选文工具栏"): a rounded box above the
+App-style text selection popup (reference "选文工具栏"): a rounded box above the
 selection with 划线 / 查询 / 写想法 / 复制 / 听当前 (disabled: its 听 glyph is gray). A tap
 elsewhere closes it. AI 问书 is offered from 查询 (the dictionary popup).
 

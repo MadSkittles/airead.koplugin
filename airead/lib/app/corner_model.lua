@@ -8,7 +8,7 @@ local CornerModel = {}
 
 CornerModel.CORNERS = { "top_left", "top_right", "bottom_left", "bottom_right" }
 CornerModel.ACTIONS = { "none", "bookmark", "refresh" }
--- As configured in the closed-source demo: 右上角 添加／取消书签, 右下角 全屏刷新.
+-- As configured in the reference demo: 右上角 添加／取消书签, 右下角 全屏刷新.
 CornerModel.DEFAULTS = { top_left = "none", top_right = "bookmark", bottom_left = "none", bottom_right = "refresh" }
 
 local KNOWN = {}

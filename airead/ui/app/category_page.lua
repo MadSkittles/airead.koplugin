@@ -4,7 +4,7 @@ Category / ranking book list of the App-style UI (secondary page): numbered rows
 (maxIndex paging) when the reader pages past what is loaded. Subclasses (书城搜索) override
 fetch(last_index, callback) and header(inner), and set numbered = false.
 
-Sizes from the closed-source video (1.0.0): rows 172 px apart without rules, a 36 px
+Sizes from the reference video (1.0.0): rows 172 px apart without rules, a 36 px
 number, a 105x151 px cover in a light frame (placeholder: 27 px bold title), a 32 px
 bold title on up to two lines, the author (28 px) and a bold 推荐值 (26 px).
 ]]
@@ -96,7 +96,7 @@ function CategoryPage:titleText()
 end
 
 -- 榜单: big title on the left over a rule. 分类: centred page title over 「搜索 文学 的书籍」
--- (closed-source 1.0.0 frame: the bar's top 155 px from the top, the rows from 260 px).
+-- (reference 1.0.0 frame: the bar's top 155 px from the top, the rows from 260 px).
 function CategoryPage:header(inner)
     if not self.is_ranking then
         local group = VerticalGroup:new{ align = "left", W.vspace(Theme.ref(10)) }

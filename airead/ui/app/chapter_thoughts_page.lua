@@ -1,5 +1,5 @@
 --[[--
-本章书友想法 (closed-source style secondary page): 刷新 / 隐藏书友想法 / 热门划线 text
+本章书友想法 (reference style secondary page): 刷新 / 隐藏书友想法 / 热门划线 text
 buttons and four bordered cards per page, one per passage that has friend thoughts
 ("书友想法 · 24　584-652" plus the passage). Tap a card for the thoughts under it.
 

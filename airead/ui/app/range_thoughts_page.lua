@@ -1,5 +1,5 @@
 --[[--
-书友想法 under one passage (closed-source style): the quoted passage, "书友想法 · N" with
+书友想法 under one passage (reference style): the quoted passage, "书友想法 · N" with
 划线 on the right, and thought rows (avatar, name, one-line preview, date, ♡ / 💬), paged.
 Reaching the last page loads more thoughts when the server has more. Tap a row for the
 thought detail; the bottom bar's 写想法 icon writes a thought on the passage.
@@ -72,7 +72,7 @@ function RangeThoughtsPage:render(width, height)
     local items = card.items or {}
     if #items > 0 then
         local sample = TW.thoughtRow(inner, items[1])
-        -- Four per page, as in the closed-source video and README (fewer if they do not fit).
+        -- Four per page, as in the reference video and README (fewer if they do not fit).
         local per_page = math.max(1, math.min(4, math.floor((height - header:getSize().h) / sample:getSize().h)))
         local slice, page, count = ShelfModel.page(items, self.page, per_page)
         self.page, self.page_count = page, count

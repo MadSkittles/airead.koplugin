@@ -10,7 +10,7 @@ local function expect(condition, message)
     if not condition then error(message or ("check " .. checks .. " failed"), 2) end
 end
 
--- Durations as the closed-source page writes them (「阅读时长：36 秒」).
+-- Durations as the reference page writes them (「阅读时长：36 秒」).
 local tr = function(text) return text end
 expect(Summary.duration(36, tr) == "36 seconds", "seconds")
 expect(Summary.duration(600, tr) == "10 min", "minutes")

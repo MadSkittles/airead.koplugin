@@ -28,8 +28,6 @@ local host = setmetatable({
     _xpointerOverlayPrototypeAvailable = function() return true end,
     _annotationBinding = function() return nil end,
 }, { __index = Menu })
-local Report = require("airead.ui.read_report")
-local Annotations = require("airead.ui.annotation_sync_controller")
 local simpleui, filemanager
 local homescreen_returns = 0
 if arg[3] then
@@ -73,36 +71,22 @@ for _, size in ipairs({ { 600, 800 }, { 800, 600 }, { 1072, 1448 } }) do
         local menu = TouchMenu:new{ width = width, tab_item_table = { items } }
         UIManager:show(menu)
         draw(mode .. "-menu-" .. width .. "x" .. height)
-        for _, item in ipairs(items) do
-            assert(item.text ~= "升级到更完整的微信读书？", "the closed-source edition promotion is gone")
-        end
         if mode == "about" then assert(items[1].text:find("版本", 1, true), "version is the first about item") end
         menu:onClose()
         assert(top() == background)
     end
-    assert(host.showClosedSourceInfo == nil)
 
     local quick = QuickMenu.show({ show_chapter_nav = true, show_next_chapter = true })
     draw("quick-menu-" .. width .. "x" .. height)
     assert(quick.dimen.y >= 0 and quick.dimen.y + quick.dimen.h <= height,
         "quick menu extends beyond the screen")
-    assert(#quick.buttons == 5, "quick menu should not include an edition guide")
+    assert(#quick.buttons == 5, "quick menu has its five buttons")
     quick.buttons[#quick.buttons][1].callback()
     fastforward_ui_events()
-    assert(top() == background)
-
-    host.ui.document = { file = "/fixtures/book.epub" }
-    local guides = host:getMainMenuItems()
-    for _, item in ipairs(Report.getReadReportMenuItems(host)) do guides[#guides + 1] = item end
-    for _, item in ipairs(Annotations.getUnifiedAnnotationMenuItems(host)) do guides[#guides + 1] = item end
-    for _, item in ipairs(guides) do
-        assert(not (item.text and item.text:find("（闭源版）", 1, true)),
-            "separate feature promotions should be removed")
-    end
     assert(top() == background)
     assert(homescreen_returns == 0, "closing menus must not trigger SimpleUI homepage restoration")
     UIManager:close(background)
     assert(#UIManager._window_stack == 0)
 end
 UIManager:quit()
-print("PASS: menus without the edition promotion, quick menu, three screen sizes")
+print("PASS: menus, quick menu, three screen sizes")

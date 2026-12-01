@@ -1,5 +1,5 @@
 --[[--
-热门划线 (closed-source style): "热门划线 · 496", "已加载 20 处", then four bordered cards
+热门划线 (reference style): "热门划线 · 496", "已加载 20 处", then four bordered cards
 per page ("第一篇 自卑与超越 · 3653 人划线" and the highlighted text), most people first.
 The bottom bar has ⟳ to reload. Tap a card for the full text.
 
@@ -17,7 +17,7 @@ local W = require("airead.ui.app.widgets")
 local _ = PluginUtil.tr
 local T = PluginUtil.T
 local px = Theme.px
--- Sizes from the closed-source video (1.0.0): 46 px title, cards 261 px high and 25 px
+-- Sizes from the reference video (1.0.0): 46 px title, cards 261 px high and 25 px
 -- apart with the text 28 px in and centred.
 local CARDS_PER_PAGE = 4
 local CARD_GAP = Theme.ref(25)

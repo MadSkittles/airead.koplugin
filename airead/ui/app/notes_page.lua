@@ -1,8 +1,8 @@
 --[[--
-笔记 (closed-source style): "笔记" with 仅显示书签 / 显示全部 on the right, the book title,
+笔记 (reference style): "笔记" with 仅显示书签 / 显示全部 on the right, the book title,
 "已读 10% · 4 条笔记 · 阅读 97 分钟", then note rows (chapter, type label, text, quoted
 passage for thoughts), paged. Tap a row to jump there (「‹ 返回原进度」 brings you back).
-Sizes from the closed-source video (1.0.0): 46 px title, 45 px book title, bold 36 px
+Sizes from the reference video (1.0.0): 46 px title, 45 px book title, bold 36 px
 summary; rows: bold 29 px chapter, 23 px type label, 31 px text, 27 px passage, all black.
 
 host: weReadNoteRows(only_bookmarks) -> rows (airead.lib.app.notes_model), weReadNotesHeader()

@@ -37,7 +37,7 @@ local AppShell = InputContainer:extend{
     active = nil,    -- name of the active tab
     on_close = nil,
     secondary_root = false, -- the root view is a secondary page too ("←" closes the shell)
-    hide_status = false,    -- no status bar (reader-side pages, like the closed-source ones)
+    hide_status = false,    -- no status bar (reader-side pages, like the reference ones)
     minute_refresh = nil,   -- optional function() -> bool: 每分钟自动刷新 (repaint the status bar)
 }
 
@@ -141,7 +141,7 @@ end
 function AppShell:rebuild()
     local width, height = self.dimen.w, self.dimen.h
     local view = self:currentView()
-    -- Only the main tabs show the status bar: the closed-source secondary pages (设置,
+    -- Only the main tabs show the status bar: the reference secondary pages (设置,
     -- 账户, 分类, 搜索, ...) start with their title at the top of the screen.
     local secondary = #self.stack > 0 or self.secondary_root
     local show_status = not (self.hide_status or secondary)

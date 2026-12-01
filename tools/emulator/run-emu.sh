@@ -2,7 +2,7 @@
 # Launch the prebuilt KOReader in "Emulator" device mode (same as `./kodev run`) for plugin development.
 #
 # Usage: run-emu.sh [-W width] [-H height] [-D dpi] [-p plugin_dir] [-n name] [-k ko_home] [-q] [-m] [book_or_dir ...]
-#   -W/-H/-D  screen size and DPI (default 600x800 @ 167; closed-source screenshots use 1072x1448 @ 300)
+#   -W/-H/-D  screen size and DPI (default 600x800 @ 167; reference screenshots use 1072x1448 @ 300)
 #   -p        plugin source dir to symlink as $KO_HOME/plugins/<name>.koplugin
 #   -n        plugin name (default: basename of -p without .koplugin)
 #   -k        KO_HOME profile dir (default: $KOREADER_DEV_HOME/profile)

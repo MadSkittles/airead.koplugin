@@ -1,5 +1,5 @@
 --[[--
-导入书籍 guide as in the closed-source 1.0.0 video: a framed card on a blank screen with
+导入书籍 guide as in the reference 1.0.0 video: a framed card on a blank screen with
 "从手机中导入" and "从电脑中导入", each with its steps and an illustration, and × below the
 card. × or Back closes it. Measured on the 1072 x 1448 frame and scaled down as a whole when
 the screen is smaller (e.g. landscape).

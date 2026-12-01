@@ -1,5 +1,5 @@
 --[[--
-书城搜索 results (closed-source style): the keyword in the search box on top, then rows of
+书城搜索 results (reference style): the keyword in the search box on top, then rows of
 cover, title, author and 推荐值 without numbers, 6 per page; 20 more are fetched as the
 reader pages on. Tap the box to search again. Built on the category list page.
 
@@ -32,7 +32,7 @@ function SearchPage:fetch(last_index, callback)
     self.host:loadAppSearchBooks(self.keyword, last_index, callback, self.category and self.category.id)
 end
 
--- Closed-source 1.0.0: the bar 48 px from the top with the keyword in bold, the rows 48 px
+-- Reference 1.0.0: the bar 48 px from the top with the keyword in bold, the rows 48 px
 -- below it (no rule).
 function SearchPage:header(inner)
     return VerticalGroup:new{

@@ -1,5 +1,5 @@
 --[[--
-Widgets shared by the friend-thought pages (closed-source 书友想法 / 热门划线 style):
+Widgets shared by the friend-thought pages (reference 书友想法 / 热门划线 style):
 square initial avatars, ♡ / 💬 counters, thin-bordered cards, thought rows and comment rows.
 Records come from airead.lib.app.thoughts_model.
 ]]
@@ -90,7 +90,7 @@ function TW.cardInner(width, pad)
     return width - 2 * (math.max(1, px(1)) + (pad or px(12)))
 end
 
---- One thought (closed-source 书友想法 list): avatar + name, a one-line preview, then the
+--- One thought (reference 书友想法 list): avatar + name, a one-line preview, then the
 -- date with ♡ and 💬 counts in fixed columns (63% / 82% of the width); separator below.
 function TW.thoughtRow(width, item, callback)
     local footer_h = px(30)
@@ -103,7 +103,7 @@ function TW.thoughtRow(width, item, callback)
             TW.counter("heart", item.likes, 21) },
         TW.counter("comment", item.comments, 19),
     }
-    -- Measured on the closed-source comment screenshot: 58 px avatar box, 35 px preview, rows 213 px.
+    -- Measured on the reference comment screenshot: 58 px avatar box, 35 px preview, rows 213 px.
     local row = VerticalGroup:new{
         align = "left",
         W.vspace(Theme.ref(11)),
@@ -119,7 +119,7 @@ function TW.thoughtRow(width, item, callback)
 end
 
 --- One comment: avatar + name with the date on the right, up to three lines of text.
--- Closed-source 1.0.0 (想法详情): 58 px avatar, bold 33 px name, the gray date with ♡ and
+-- Reference 1.0.0 (想法详情): 58 px avatar, bold 33 px name, the gray date with ♡ and
 -- count 50 px before the right edge, three lines of 33 px text, a rule.
 function TW.commentRow(width, comment)
     local right = HorizontalGroup:new{

@@ -1,5 +1,5 @@
 --[[--
-本周阅读奖励 (closed-source style, 1.0.0 video frames z23 and z24): the bold title, this week's
+本周阅读奖励 (reference style, 1.0.0 video frames z23 and z24): the bold title, this week's
 reading time and effective reading days side by side, then one ruled row per tier: its name
 (读 1 小时), the reward (可得 1 天无限卡或 2 书币) and, on the right, the state: 已领取, what is
 still missing (差6分钟), or a black 领取 pill. 领取 opens the choice sheet (体验卡 days or 书币);

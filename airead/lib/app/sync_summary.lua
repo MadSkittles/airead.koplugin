@@ -1,6 +1,6 @@
 --[[--
 Counts for 同步阅读数据 (pure): the queued writes plus offline reading time waiting to be
-reported, which the closed-source page lists as one more item (「阅读时长：36 秒」), and books
+reported, which the reference page lists as one more item (「阅读时长：36 秒」), and books
 whose reading progress is waiting to be sent (「阅读进度：1 本」).
 ]]
 

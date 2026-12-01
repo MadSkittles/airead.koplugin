@@ -1,5 +1,5 @@
 --[[--
-微信文章 (closed-source style, 1.0.0 video frames z20 right and z21 left): a two-part tab bar at
+微信文章 (reference style, 1.0.0 video frames z20 right and z21 left): a two-part tab bar at
 the top (文章收藏 | 微信浮窗文章, the selected part black with white text), then one entry per
 article: the bold title on one line and, below it in gray, 「公众号 · 微信收藏」 or
 「公众号 · 微信浮窗」. No rules between entries. The bottom bar has ←, ⟳ and the page pill;

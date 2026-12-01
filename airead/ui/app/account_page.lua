@@ -1,11 +1,11 @@
 --[[--
-账户 (closed-source style, read-only): two cards side by side, 书币余额 (the coins shared with
+账户 (reference style, read-only): two cards side by side, 书币余额 (the coins shared with
 the Android app) and 会员卡 (days left and the expiry date), each over a gray bar, then the
 本周阅读 card. Nothing can be bought here: the bars only say where to do it (the WeRead
 app). 本周阅读 opens the weekly reading rewards, which need the 墨水屏客户端授权 (e-ink app
 protocol); its row and the login status stay reachable below the cards.
 
-Sizes from the closed-source video (1.0.0, frame z22): cards 124 px from the top, 466 px
+Sizes from the reference video (1.0.0, frame z22): cards 124 px from the top, 466 px
 tall with a 100 px bar, a 36 px gap between them, the 本周阅读 card 36 px below, 209 px tall.
 
 host: loadAppAccount(callback(account)) with account = { balance, card, weekly, failed },
@@ -59,7 +59,7 @@ function AccountPage:reload()
     end)
 end
 
--- ⟳ left of the page pill (as in the closed-source frame).
+-- ⟳ left of the page pill (as in the reference frame).
 function AccountPage:bottomExtra()
     return W.tappable(W.icon("refresh", 34), function()
         self:reload()

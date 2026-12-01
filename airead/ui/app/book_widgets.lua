@@ -2,7 +2,7 @@
 Book widgets of the App-style UI: cropped covers, title placeholders, the
 private-reading badge, public-account cards, shelf cover tiles, group/public-account
 folder tiles and the two-column recommendation row. Sizes on the shelf follow the
-closed-source shelf screenshot (1072 px wide).
+reference shelf screenshot (1072 px wide).
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -71,7 +71,7 @@ function B.coverImage(path, width, height, contain)
 end
 
 --- White card with a thin border and the title near the top (no cover available).
--- opts (store lists, closed-source 1.0.0): { color (border), bold, line_height,
+-- opts (store lists, reference 1.0.0): { color (border), bold, line_height,
 -- pad_x / pad_top (design units) }
 function B.placeholderCover(title, width, height, font_size, opts)
     opts = opts or {}
@@ -166,7 +166,7 @@ local function corner_label(text)
     }
 end
 
--- Public-account card (closed-source shelf): white card with a thin border, a gray panel
+-- Public-account card (reference shelf): white card with a thin border, a gray panel
 -- whose top edge the account avatar overlaps, and the title in white on the panel (up to
 -- four lines). Proportions measured on an 84 x 126 px card of the reference screenshot.
 local MP_GRAY = Blitbuffer.Color8(0x69)
@@ -339,7 +339,7 @@ function RatioBar:paintTo(bb, x, y)
     if fill > 0 then bb:paintRect(x, y, fill, self.height, Theme.black) end
 end
 
---- "推荐 / 一般 / 不行" bars. counts = { { label, count }, ... }. Closed-source 1.0.0: 24 px
+--- "推荐 / 一般 / 不行" bars. counts = { { label, count }, ... }. Reference 1.0.0: 24 px
 -- labels, rows 41 px apart, 8 px bars starting 78 px after the label, a little below the
 -- label's middle.
 function B.ratingBars(width, counts)
@@ -383,7 +383,7 @@ function B.bookRow(opts)
     local cover = B.framedCover(opts.cover_path, cw, ch, opts.title, 11)
     local text_gap = px(Theme.ref(21))
     local text_w = math.max(px(40), opts.width - cw - text_gap)
-    local face = Theme.face(Theme.ref(38)) -- 38 px titles on the closed-source store
+    local face = Theme.face(Theme.ref(38)) -- 38 px titles on the reference store
     local title = TextBoxWidget:new{ text = opts.title or "", face = face, bold = true, width = text_w }
     -- At most two lines (TextBoxWidget line height = size * (1 + 0.3)); shorter titles keep
     -- their natural height so title and author stay together, centered next to the cover.

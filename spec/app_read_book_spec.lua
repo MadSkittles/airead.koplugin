@@ -1,4 +1,4 @@
--- Books you are reading (书架, 书城「最近阅读」) open for reading at once, as in the closed-source
+-- Books you are reading (书架, 书城「最近阅读」) open for reading at once, as in the reference
 -- App; 公众号 open their article list. The details page stays for books found in the store.
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local checks = 0

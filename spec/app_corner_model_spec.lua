@@ -1,4 +1,4 @@
--- 四角长按: which action each corner runs (defaults as in the closed-source video) and the
+-- 四角长按: which action each corner runs (defaults as in the reference video) and the
 -- 1-second rule (KOReader's hold fires earlier; the action runs on release after 1 s).
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local checks = 0

@@ -1,8 +1,8 @@
 --[[--
-同步阅读数据 (closed-source style): centred title, "待同步 N 项阅读数据" or "暂无待同步数据"
+同步阅读数据 (reference style): centred title, "待同步 N 项阅读数据" or "暂无待同步数据"
 with the last sync time, the pending items by kind as ruled rows (笔记与划线, 书签, ...,
 等待上传 last), a full-width 立即同步 button, and the reading-time report settings below.
-Sizes from the closed-source video (1.0.0): 36 px headline and rows, 81 px row pitch,
+Sizes from the reference video (1.0.0): 36 px headline and rows, 81 px row pitch,
 78 px button with a 29 px label.
 
 host: appPendingSummary() -> { total, progress_books, reading_seconds, notes, bookmarks,
@@ -63,7 +63,7 @@ function SyncPage:render(width, _height)
         W.hline(inner, Theme.light),
     }
     if summary.total > 0 then
-        -- Closed-source order: 阅读进度, 阅读时长, 笔记与划线, 书签, ..., 等待上传.
+        -- Reference order: 阅读进度, 阅读时长, 笔记与划线, 书签, ..., 等待上传.
         if (summary.progress_books or 0) > 0 then
             body[#body + 1] = row(inner, T(_("Reading progress: %1 books"), summary.progress_books))
         end

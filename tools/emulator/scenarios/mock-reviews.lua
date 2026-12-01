@@ -1,5 +1,5 @@
 -- Scenario (MOCK profile): the App 书评 page: 全部 (first page and the next), then 一般, with
--- real taps on the filters; screenshots for comparing against the closed-source frame.
+-- real taps on the filters; screenshots for comparing against the reference frame.
 local dev = ...
 local Event = require("ui/event")
 local Geom = require("ui/geometry")

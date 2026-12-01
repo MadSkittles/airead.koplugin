@@ -1,5 +1,5 @@
 --[[--
-清理缓存 page (plugin mixin), closed-source style: sizes of 图片 / 公众号 / 30天未读书籍 /
+清理缓存 page (plugin mixin), reference style: sizes of 图片 / 公众号 / 30天未读书籍 /
 全部书籍 and 清理 for each (airead.lib.app.cache_model). Only plugin-owned folders listed
 in the books table are measured or removed; books with notes not synced yet are kept.
 ]]

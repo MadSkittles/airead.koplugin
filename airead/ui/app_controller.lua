@@ -403,7 +403,7 @@ function M:appOpenBook(book)
 end
 
 --- A book you are reading (书架, 书城「最近阅读」): open it for reading at once, as the
---- closed-source App does; a 公众号 shows its article list. The details page (appOpenBook)
+--- reference App does; a 公众号 shows its article list. The details page (appOpenBook)
 --- stays for books found in the store and for a long press.
 function M:appReadBook(book)
     local id = type(book) == "table" and (book.bookId or book.book_id) or nil
@@ -450,7 +450,7 @@ function M:appStartReading(book)
 end
 
 --- Open `chapter` of `book` now: the cached file, or download it and open it when done
--- (no confirmation, like the closed-source App).
+-- (no confirmation, like the reference App).
 function M:appOpenChapterNow(book, chapter)
     local cached = book.cached_chapters
         and book.cached_chapters[tostring(chapter.chapterUid or chapter.chapterId or 1)]
@@ -511,7 +511,7 @@ function M:showAppTextInput(opts)
     dialog:onShowKeyboard()
 end
 
---- 导入 on the bookshelf: the closed-source import guide (returned so callers can close it).
+--- 导入 on the bookshelf: the reference import guide (returned so callers can close it).
 function M:showAppImportGuide()
     return require("airead.ui.app.import_guide"):new{}:show()
 end

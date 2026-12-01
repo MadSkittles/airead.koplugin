@@ -1,5 +1,5 @@
 -- Scenario: render SVG icons with KOReader's own renderer (NanoSVG, as IconWidget does) into one
--- PNG, for comparing icon shapes with the closed-source screenshots. Reads its job from
+-- PNG, for comparing icon shapes with the reference screenshots. Reads its job from
 -- /tmp/icon-sheet-job.lua: return { size = 58, gap = 16, out = "/tmp/icon-sheet.png",
 --   icons = { "/abs/path/a.svg", ... } }. No image cache is involved, so edited files show at once.
 local dev = ...

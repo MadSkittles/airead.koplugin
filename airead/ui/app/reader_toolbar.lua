@@ -1,5 +1,5 @@
 --[[--
-App-style reader toolbar (closed-source "阅读工具栏"): six equal cells at the bottom
+App-style reader toolbar (reference "阅读工具栏"): six equal cells at the bottom
 (← 退出 / ☰ 目录 / 指南针 详情 / -○- 进度 / A 排版 / 设备), with the progress,
 typesetting and device panels popping up above it. The page above stays visible;
 a tap outside the toolbar closes it.
@@ -41,7 +41,7 @@ local px = Theme.px
 local Screen = Device.screen
 
 -- Thick black progress bar with a round knob (tap to seek).
--- Progress bar as the closed-source panel draws it: a thick rounded bar, filled black up to
+-- Progress bar as the reference panel draws it: a thick rounded bar, filled black up to
 -- a white knob, with the previous / next chapter arrows inside its two ends.
 local SeekBar = InputContainer:extend{ width = 0, height = 0, fraction = 0, on_seek = nil,
     on_prev = nil, on_next = nil }
@@ -99,7 +99,7 @@ function SeekBar:onTapSeek(_arg, ges)
     return true
 end
 
--- Value bar of the typeset / device rows (display only), closed-source style: a 12 px
+-- Value bar of the typeset / device rows (display only), reference style: a 12 px
 -- rounded track, black up to the value and light after it, with a white knob (34 px, 4 px
 -- black ring). The widget is as tall as the knob.
 local ValueBar = Widget:extend{ width = 0, height = 0, fraction = 0 }
@@ -229,7 +229,7 @@ function ReaderToolbar:progressPanel(width)
             self.host:chromeToggleAutoTurn()
             self:close()
         end, { width = width, height = Theme.ref(80) })
-    -- Spacing measured on the closed-source reader screenshot.
+    -- Spacing measured on the reference reader screenshot.
     local group = VerticalGroup:new{
         align = "left", stats, W.vspace(Theme.ref(29)), seek, W.vspace(Theme.ref(46)), interval, W.vspace(16), toggle,
     }
@@ -245,7 +245,7 @@ function ReaderToolbar:progressPanel(width)
 end
 
 -- "名称  −  ━━━━○━━━  +  (50%)" rows of the typeset and device panels; adjust(key, ±1).
--- Sizes from the closed-source video (z02 typeset: 105 px rows, 184 px label column;
+-- Sizes from the reference video (z02 typeset: 105 px rows, 184 px label column;
 -- z15 device: 151 px rows, bold labels, 97 px label column, the value right-aligned in a
 -- 106 px column). The −/+ cells are 84 px wide.
 function ReaderToolbar:sliderRow(width, row, adjust, opts)
@@ -280,7 +280,7 @@ function ReaderToolbar:typesetPanel(width)
         W.switch(self.host:chromeIndentOn(), { small = true }),
         W.hspace(Theme.ref(3)),
     }
-    -- Proportions from the closed-source video (z02): a 96 px title row with a rule under it,
+    -- Proportions from the reference video (z02): a 96 px title row with a rule under it,
     -- six rows, then the two 84 px pill buttons.
     local group = VerticalGroup:new{
         align = "left",
@@ -296,7 +296,7 @@ function ReaderToolbar:typesetPanel(width)
     for _i, row in ipairs(self.host:chromeTypesetRows()) do
         group[#group + 1] = self:sliderRow(width, row, adjust)
     end
-    -- "Noto Serif ›" (fonts) and "阅读状态栏 ›" as in the closed-source App, then KOReader's own
+    -- "Noto Serif ›" (fonts) and "阅读状态栏 ›" as in the reference App, then KOReader's own
     -- bottom menu, for its settings and defaults.
     group[#group + 1] = W.vspace(Theme.ref(12))
     group[#group + 1] = W.pillButton(self.host:chromeFontName() .. "  ›", function() self.host:chromeShowFonts() end,
@@ -313,7 +313,7 @@ function ReaderToolbar:typesetPanel(width)
 end
 
 --- 设备控制: 亮度 / 色温 sliders (when the device has them), Wi-Fi and 夜间模式 switches.
--- Layout from the closed-source video (z15): a centred page-size title in a 119 px band,
+-- Layout from the reference video (z15): a centred page-size title in a 119 px band,
 -- then settings-style rows 153 px apart with rules between them; the last row ends on the
 -- toolbar's own rule. The content is inset like the settings pages (DEVICE_INSET more).
 local DEVICE_INSET = Theme.ref(12)
@@ -351,7 +351,7 @@ function ReaderToolbar:build()
         local content = self.panel == "progress" and self:progressPanel(inner)
             or self.panel == "typeset" and self:typesetPanel(inner)
             or self:devicePanel(inner)
-        -- No rule above the panel: it simply covers the page (closed-source style).
+        -- No rule above the panel: it simply covers the page (reference style).
         stack[#stack + 1] = FrameContainer:new{
             bordersize = 0, margin = 0, background = Theme.white,
             padding_left = px(INSET), padding_right = px(INSET),
