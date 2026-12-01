@@ -44,7 +44,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
         app:showAppSettings()
     end},
     {1.5, function() tap(tappable_with(app.app_shell, "清理缓存")[1]) end},

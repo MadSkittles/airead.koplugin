@@ -12,7 +12,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
         local page = require("airead.ui.app.book_page"):new(app, { bookId = "990201", title = "鲁迅全集（全20卷）",
             author = "鲁迅" })
         page.info = {

@@ -116,7 +116,7 @@ function WeReadPlugin:init()
         -- 启动时打开 aiRead (我的 → 设置): KOReader started into its file manager, not into a
         -- book. On the first tick the App is shown in the first paint, over the file manager.
         if self.settings:get("open_app_on_start") == true and not (self.ui and self.ui.document) then
-            UIManager:nextTick(function() self:openWeReaderApp() end)
+            UIManager:nextTick(function() self:openAiReadApp() end)
         end
     end
     -- Dedicated worker so QR long polls (~55 s each) neither block the UI nor queue
@@ -290,7 +290,7 @@ function WeReadPlugin:init()
     self.updater:schedule_auto_check()
     logger.info("initialized:", "version=", self.version)
     updater:cleanup_backup()
-    self:maybeReopenWeReaderApp()
+    self:maybeReopenAiReadApp()
 end
 
 Mixin.apply(WeReadPlugin, {

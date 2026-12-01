@@ -37,7 +37,7 @@ dev.run{
     {2.5, function()
         app = dev.plugin()
         app:setAppFontScale(1) -- start from 标准 (an interrupted run may have left another size)
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
         app:showAppSettings()
     end},
     {1.5, function() tap_label(app.app_shell, "字体大小") end},

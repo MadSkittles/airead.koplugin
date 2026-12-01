@@ -29,7 +29,7 @@ dev.run{
     end},
     {3, function()
         local app = dev.plugin()
-        if app.app_shell then app:closeWeReaderApp() end
+        if app.app_shell then app:closeAiReadApp() end
         dev.done()
     end},
 }

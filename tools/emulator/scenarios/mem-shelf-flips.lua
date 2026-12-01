@@ -55,7 +55,7 @@ dev.run{
         app = dev.plugin()
         collectgarbage("collect")
         collectgarbage("collect")
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {5, function()
         collectgarbage("collect")

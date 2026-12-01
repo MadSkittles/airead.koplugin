@@ -79,7 +79,7 @@ dev.run{
         app = dev.plugin()
         app:einkClient():forget()
         mock_post("/__eink", '{"reset":true}')
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
     end},
     {3, function()
         dev.shot("articles-profile")

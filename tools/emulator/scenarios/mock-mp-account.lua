@@ -77,7 +77,7 @@ dev.run{
     {2.5, function()
         mock_control({ mp_shelf = false })
         app = dev.plugin()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {2, function() app.app_shell:tabView("shelf"):refreshFromCloud(true) end},
     {6, function()
@@ -136,7 +136,7 @@ dev.run{
         dev.shot("mpacc-refused") -- kept + feed rows with the note, no error
         mock_control({ mp_verify = false })
         app.mp_chapters_blocked_until = nil -- the next run asks the list again
-        app:closeWeReaderApp()
+        app:closeAiReadApp()
     end},
     {1, function()
         dev.done()

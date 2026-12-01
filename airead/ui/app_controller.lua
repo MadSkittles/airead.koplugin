@@ -25,7 +25,7 @@ local AppState = { reopen_tab = nil }
 
 local M = {}
 
-function M:openWeReaderApp(tab)
+function M:openAiReadApp(tab)
     if self.app_shell and not self.app_shell.closed then
         self.app_shell:switchTab(tab or self.app_shell.active)
         return
@@ -55,12 +55,12 @@ function M:onShowAiReadApp()
         self:showInfo(_("Close the book to open the WeRead App."))
         return true
     end
-    self:openWeReaderApp()
+    self:openAiReadApp()
     return true
 end
 
 --- "返回 KOReader": close the App and do not bring it back after reading.
-function M:closeWeReaderApp()
+function M:closeAiReadApp()
     AppState.reopen_tab, AppState.reopen_pages = nil, nil
     if self.app_shell then self.app_shell:close() end
 end
@@ -68,7 +68,7 @@ end
 --- Called by closeWeReadUI() before a document opens: remember the tab and the pages opened
 -- on it so the App comes back where it was when the reader closes (a book from its details
 -- page, an article from the 微信文章 list), then get out of the reader's way.
-function M:suspendWeReaderAppForReading()
+function M:suspendAiReadAppForReading()
     local shell = self.app_shell
     if shell and not shell.closed then
         AppState.reopen_tab = shell.active
@@ -78,12 +78,12 @@ function M:suspendWeReaderAppForReading()
 end
 
 --- Bring the App back on the file manager after a book opened from it is closed.
-function M:maybeReopenWeReaderApp()
+function M:maybeReopenAiReadApp()
     if not AppState.reopen_tab or not self.ui or self.ui.document then return end
     local tab, pages = AppState.reopen_tab, AppState.reopen_pages
     AppState.reopen_tab, AppState.reopen_pages = nil, nil
     UIManager:nextTick(function()
-        self:openWeReaderApp(tab)
+        self:openAiReadApp(tab)
         local shell = self.app_shell
         if not shell or type(pages) ~= "table" or #pages == 0 then return end
         -- The pages belong to the plugin instance of the file manager that opened the book; this

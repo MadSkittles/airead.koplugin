@@ -63,8 +63,8 @@ WeRead's Web front end derives request IDs with `_e(value)`:
 For the tested book:
 
 ```text
-bookId: 43208843
-_e(bookId): c9c321c07293508bc9c79df
+bookId: 12345678
+_e(bookId): 25d32ad06bc614e25d5554d
 chapterUid 2: c81322c012c81e728d9d180
 chapterUid 119: 07e323f027707e1cd7dc674
 ```
@@ -80,7 +80,7 @@ POST https://weread.qq.com/web/book/chapterInfos
 Body:
 
 ```json
-{"bookIds":["43208843"]}
+{"bookIds":["12345678"]}
 ```
 
 The response includes `bookId`, `format`, `synckey`, `copyRightSynckey`, book metadata, and `updated[]` chapters. Each chapter contains fields such as:
@@ -186,13 +186,13 @@ For a production KOReader plugin, the EPUB file can be replaced by an internal c
 
 ## Validation result
 
-The minimal script was validated against the authenticated reader URL for book `43208843`.
+The minimal script was validated against the authenticated reader URL for book `12345678`.
 
 Small sample:
 
 ```text
 python3 scripts/fetch_weread_epub.py \
-  --reader-url 'https://weread.qq.com/web/reader/c9c321c07293508bc9c79df' \
+  --reader-url 'https://weread.qq.com/web/reader/25d32ad06bc614e25d5554d' \
   --cookie-file /tmp/weread-script.cookies \
   --save-cookies /tmp/weread-script.cookies \
   --output /tmp/weread-sample.epub \
@@ -211,7 +211,7 @@ Whole-book run:
 
 ```text
 python3 scripts/fetch_weread_epub.py \
-  --reader-url 'https://weread.qq.com/web/reader/c9c321c07293508bc9c79df' \
+  --reader-url 'https://weread.qq.com/web/reader/25d32ad06bc614e25d5554d' \
   --cookie-file /tmp/weread-script.cookies \
   --save-cookies /tmp/weread-script.cookies \
   --output /tmp/weread-full.epub
@@ -220,7 +220,7 @@ python3 scripts/fetch_weread_epub.py \
 Result:
 
 ```text
-bookId: 43208843
+bookId: 12345678
 title: 持续交付2.0：业务引领的DevOps精要（增订本）
 chapters: 134
 output: /tmp/weread-full.epub

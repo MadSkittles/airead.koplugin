@@ -68,7 +68,7 @@ dev.run{
     end},
     {3, function()
         app = dev.plugin()
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
     end},
     {3, function()
         dev.log("SYNCPAGE subtitle: " .. app:appSyncSubtitle())

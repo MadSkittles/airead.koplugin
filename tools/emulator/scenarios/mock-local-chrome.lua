@@ -58,7 +58,7 @@ dev.run{
         saved_root = app.settings:get("local_books")
         app.settings:set("local_books", { root = ROOT })
         app._local_index, app._local_books, app._local_tried = nil, nil, nil
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {2, function()
         local app = dev.plugin()
@@ -159,7 +159,7 @@ dev.run{
         local app = dev.plugin()
         app.settings:set("local_books", saved_root)
         app._local_index, app._local_books, app._local_tried = nil, nil, nil
-        if app.app_shell then app:closeWeReaderApp() end
+        if app.app_shell then app:closeAiReadApp() end
         dev.done()
     end},
 }

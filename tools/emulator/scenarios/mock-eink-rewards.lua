@@ -76,7 +76,7 @@ dev.run{
         app = dev.plugin()
         app:einkClient():forget()
         mock_post("/__eink", '{"reset":true}')
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
         app:showAppAccount()
     end},
     {4, function()

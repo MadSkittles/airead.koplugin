@@ -51,7 +51,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
     end},
     {2.5, function() app:showAppSettings() end},
     {1.5, function()

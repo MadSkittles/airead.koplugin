@@ -107,26 +107,26 @@ dev.run{
         mem("idle file manager")
         reset_peak()
         start_sampling()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {6, function() mem("App shelf") app.app_shell:switchTab("store") end},
     {6, function() mem("App store") app.app_shell:switchTab("me") end},
     {3, function() mem("App me") app.app_shell:close() end},
     {3, function() mem("App closed") end},
     -- Open/close the App a few times: the heap should come back to the same level.
-    {0.5, function() app:openWeReaderApp("shelf") end},
+    {0.5, function() app:openAiReadApp("shelf") end},
     {4, function() app.app_shell:switchTab("store") end},
     {4, function() app.app_shell:close() cycles = cycles + 1 end},
-    {2, function() mem("after cycle 1") app:openWeReaderApp("shelf") end},
+    {2, function() mem("after cycle 1") app:openAiReadApp("shelf") end},
     {4, function() app.app_shell:switchTab("store") end},
     {4, function() app.app_shell:close() cycles = cycles + 1 end},
-    {2, function() mem("after cycle 2") app:openWeReaderApp("shelf") end},
+    {2, function() mem("after cycle 2") app:openAiReadApp("shelf") end},
     {4, function() app.app_shell:switchTab("store") end},
     {4, function() app.app_shell:close() cycles = cycles + 1 end},
     {2, function()
         mem("after cycle 3")
         reset_peak()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
         app:appReadBook({ bookId = "900001", title = "山谷来信 · 离线测试" })
     end},
     {10, function() mem("reading (App reader)") end},

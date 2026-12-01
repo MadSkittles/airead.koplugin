@@ -47,7 +47,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
     end},
     {2, function() tap(tappable_with(app.app_shell, "搜索")) end},
     {1.5, function() search_for("合成读物") end},

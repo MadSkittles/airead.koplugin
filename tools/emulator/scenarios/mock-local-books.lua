@@ -70,7 +70,7 @@ dev.run{
         saved = app.settings:get("local_books")
         app.settings:set("local_books", nil)
         app._local_index, app._local_books, app._local_tried = nil, nil, nil
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
     end},
     {2, function()
         shelf = app.app_shell:tabView("shelf")
@@ -115,7 +115,7 @@ dev.run{
         dev.shot("local-after-close")
         app.settings:set("local_books", saved)
         app._local_index, app._local_books, app._local_tried = nil, nil, nil
-        if app.app_shell then app:closeWeReaderApp() end
+        if app.app_shell then app:closeAiReadApp() end
         dev.done()
     end},
 }

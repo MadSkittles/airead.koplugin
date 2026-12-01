@@ -56,7 +56,7 @@ dev.run{
     {2.5, function()
         tile_min_h = math.floor(require("device").screen:getHeight() / 10)
         app = dev.plugin()
-        app:openWeReaderApp("shelf")
+        app:openAiReadApp("shelf")
         local original_start = app.downloader.start
         app.downloader.start = function(d, record, ...)
             downloads[#downloads + 1] = tostring(record.book_id or record.bookId)

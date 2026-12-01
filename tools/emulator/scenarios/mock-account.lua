@@ -61,7 +61,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("me")
+        app:openAiReadApp("me")
     end},
     {4, function()
         local view = app.app_shell:currentView()

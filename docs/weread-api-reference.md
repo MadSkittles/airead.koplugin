@@ -712,7 +712,7 @@ POST https://weread.qq.com/web/book/chapterInfos
 Body:
 
 ```json
-{"bookIds":["43208843"]}
+{"bookIds":["12345678"]}
 ```
 
 Important response fields:
@@ -768,7 +768,7 @@ Books in WeRead use either EPUB or TXT internal format. The `chapterInfos` respo
 
 Typical TXT books: web novels (网文), some free bookstore titles with numeric `bookId` and hundreds of short chapters.
 
-Validated: `bookId=32212941` (中医许阳, 780 chapters) — `e_0` returns JSON metadata, `t_0`/`t_1` return valid encoded content.
+Validated on a 780-chapter book — `e_0` returns JSON metadata, `t_0`/`t_1` return valid encoded content.
 
 #### Request body
 
@@ -945,7 +945,7 @@ Algorithm summary:
 Examples:
 
 ```text
-_e("43208843") = c9c321c07293508bc9c79df
+_e("12345678") = 25d32ad06bc614e25d5554d
 _e("2")        = c81322c012c81e728d9d180
 _e("119")      = 07e323f027707e1cd7dc674
 ```
@@ -993,7 +993,7 @@ For CSS (EPUB only):
 Endpoint example from `chapterInfos.updated[].tar`:
 
 ```text
-GET https://res.weread.qq.com/wrco/tar_43208843_36
+GET https://res.weread.qq.com/wrco/tar_12345678_36
 ```
 
 Requirements:
@@ -1005,7 +1005,7 @@ Requirements:
 Response:
 
 - POSIX tar archive.
-- Contains files such as `36/epub_43208843_44`.
+- Contains files such as `36/epub_12345678_44`.
 - File content can be PNG/JPEG/etc. Extension may be absent.
 
 Use:
@@ -1013,17 +1013,17 @@ Use:
 1. Download `tar`.
 2. Extract image files.
 3. Detect type by magic bytes.
-4. Write into EPUB, e.g. `OEBPS/images/epub_43208843_44.png`.
+4. Write into EPUB, e.g. `OEBPS/images/epub_12345678_44.png`.
 5. Rewrite XHTML image URLs:
 
 ```html
-<img src="https://res.weread.qq.com/wrepub/epub_43208843_44" />
+<img src="https://res.weread.qq.com/wrepub/epub_12345678_44" />
 ```
 
 to:
 
 ```html
-<img src="../images/epub_43208843_44.png" />
+<img src="../images/epub_12345678_44.png" />
 ```
 
 Validated:
@@ -1090,7 +1090,7 @@ Sample:
 
 ```bash
 python3 scripts/fetch_weread_epub.py \
-  --reader-url 'https://weread.qq.com/web/reader/c9c321c07293508bc9c79df' \
+  --reader-url 'https://weread.qq.com/web/reader/25d32ad06bc614e25d5554d' \
   --cookie-file /tmp/weread-script.cookies \
   --save-cookies /tmp/weread-script.cookies \
   --output /tmp/weread-full-with-images.epub
@@ -1172,7 +1172,7 @@ Fix:
 
 ## 6. MP (公众号) Article Interfaces
 
-MP books are public account subscriptions. Their `bookId` starts with `MP_WXS_` (e.g. `MP_WXS_3286016687`). Content fetching is completely different from regular epub/txt books.
+MP books are public account subscriptions. Their `bookId` starts with `MP_WXS_` (e.g. `MP_WXS_1234567890`). Content fetching is completely different from regular epub/txt books.
 
 ### 6.1 Identifying MP Books
 
@@ -1220,15 +1220,15 @@ Response:
       "subCount": 1,
       "subReviews": [
         {
-          "reviewId": "MP_WXS_3286016687_9gm5eWle7VrEYNiwBGaaOQ",
+          "reviewId": "MP_WXS_1234567890_AbCdEfGhIjKlMnOpQrStUv",
           "review": {
-            "reviewId": "MP_WXS_3286016687_9gm5eWle7VrEYNiwBGaaOQ",
+            "reviewId": "MP_WXS_1234567890_AbCdEfGhIjKlMnOpQrStUv",
             "type": 16,
             "createTime": 1780620501,
-            "belongBookId": "MP_WXS_3286016687",
+            "belongBookId": "MP_WXS_1234567890",
             "mpInfo": {
               "title": "科技爱好者周刊#399：中国 AI 大厂访问记",
-              "originalId": "9gm5eWle7VrEYNiwBGaaOQ",
+              "originalId": "AbCdEfGhIjKlMnOpQrStUv",
               "pic_url": "https://mmbiz.qpic.cn/..."
             }
           }
@@ -1309,13 +1309,13 @@ Images in the article body are hosted on `mmbiz.qpic.cn` and can be downloaded d
 2. Fetch article list:
 
 ```text
-GET /web/mp/articles?bookId=MP_WXS_3286016687&offset=0
+GET /web/mp/articles?bookId=MP_WXS_1234567890&offset=0
 ```
 
 3. For each article, fetch content:
 
 ```text
-GET /web/mp/content?reviewId=MP_WXS_3286016687_9gm5eWle7VrEYNiwBGaaOQ
+GET /web/mp/content?reviewId=MP_WXS_1234567890_AbCdEfGhIjKlMnOpQrStUv
 ```
 
 4. Extract body from `<div id="js_content">`.

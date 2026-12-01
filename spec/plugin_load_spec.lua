@@ -295,7 +295,7 @@ local function start_process(ui)
     local opened = 0
     local function instance_for(target_ui)
         local instance = setmetatable({ ui = target_ui }, { __index = Fresh })
-        instance.openWeReaderApp = function() opened = opened + 1 end
+        instance.openAiReadApp = function() opened = opened + 1 end
         instance:init()
         return instance
     end

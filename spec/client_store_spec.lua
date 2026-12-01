@@ -72,8 +72,8 @@ expect(requests[5].url == "https://weread.qq.com/web/bookListInCategory/1900001?
     "category next page url: " .. requests[5].url)
 expect(requests[5].headers.Accept:find("application/json", 1, true), "JSON accept header missing")
 
-client:get_web_book_info("3300240559")
-expect(requests[6].url == "https://weread.qq.com/web/book/info?bookId=3300240559",
+client:get_web_book_info("900301")
+expect(requests[6].url == "https://weread.qq.com/web/book/info?bookId=900301",
     "web book info url: " .. requests[6].url)
 client:get_dict_query("翻页 x")
 expect(requests[7].url == "https://weread.qq.com/web/dict/query?word=%E7%BF%BB%E9%A1%B5%20x",

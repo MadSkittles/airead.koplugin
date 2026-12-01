@@ -30,7 +30,7 @@ printf 'return { language = "zh_CN", color_rendering = false }\n' > $KOREADER_DE
 ## 启动
 
 ```bash
-bash tools/emulator/run-emu.sh -p /mnt/c/Users/<you>/Desktop/WeReader -n airead            # 600×800
+bash tools/emulator/run-emu.sh -p /path/to/airead.koplugin -n airead            # 600×800
 bash tools/emulator/run-emu.sh -p ... -n airead -W 1072 -H 1448 -D 300                     # 与参考截图同尺寸
 ```
 

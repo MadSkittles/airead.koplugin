@@ -38,7 +38,7 @@ dev.run{
     end},
     {2.5, function()
         app = dev.plugin()
-        app:openWeReaderApp("store")
+        app:openAiReadApp("store")
         app.app_shell:push(require("airead.ui.app.book_page"):new(app, STORE_BOOK))
     end},
     {3, function()
