@@ -52,6 +52,17 @@ airead/ui/thought_popup.lua   Native thought popup entry; rendering in airead/ui
 
 Do not modify `README.md` without explicit user confirmation of the specific change. A direct user request for that README edit counts as confirmation; feature work, menu changes, releases, and general documentation maintenance do not. This rule takes precedence over automatic README synchronization instructions.
 
+### Branches and Pull Requests
+
+`main` is protected by the "Protect main" ruleset, which applies to admins too:
+
+- Never push to `main` directly. Commit on a branch, push it, and open a pull request with `gh pr create`.
+- A pull request can merge once the CI "Basic checks" job passes on a branch that is up to date with `main` (`gh pr update-branch` when it is behind). No approval is required.
+- Keep history linear: merge with rebase (keeps each commit and its noreply author) or squash. Merge commits, force pushes and deleting `main` are blocked.
+- After merging, update the local `main` with `git pull --ff-only` and delete the branch.
+- The KOReader integration test runs on the push to `main` after a merge (only when plugin files changed) and gates the Release workflow.
+- CI uses Ubuntu's LuaJIT, built with Lua 5.2 compatibility: there `os.execute` returns `true`/`nil`, while KOReader's LuaJIT returns the exit status. Spec helpers must accept both.
+
 ### Module Namespace
 
 - Keep every project-owned Lua module under the `airead/` namespace directory.
@@ -163,9 +174,9 @@ When the user asks to publish a new version:
 3. Show the draft to the user and wait for explicit approval. Do not change version files, commit, push, tag, or publish before approval.
 4. After approval, add the matching version section to `CHANGELOG.md` and update both `_meta.lua` and `main.lua` to the same version.
 5. Run the repository's release checks: Lua specs, namespace checks, Luacheck, Python compilation, release-note extraction, package verification, and sensitive-information scanning.
-   Before pushing the release commit, also complete `docs/macos-release-testing.md`: all core cases, applicable extended cases and Kindle checks, with a candidate-package result record. Do not treat the PluginLoader CI or mocked specs as UI acceptance, and report missing fixtures or unexecuted required cases as BLOCKED. Revalidate affected cases after code changes.
-6. Commit the release changes and push `main`. Do not create the release tag manually; let GitHub Actions create the tag and GitHub Release.
-7. Wait for normal CI, the pinned KOReader integration test, and the Release workflow. Verify the tag, release URL, package, and checksum before reporting success.
+   Before opening the release pull request, also complete `docs/macos-release-testing.md`: all core cases, applicable extended cases and Kindle checks, with a candidate-package result record. Do not treat the PluginLoader CI or mocked specs as UI acceptance, and report missing fixtures or unexecuted required cases as BLOCKED. Revalidate affected cases after code changes.
+6. Commit the release changes on a release branch, open a pull request, and merge it (rebase) once CI passes. Do not create the release tag manually; let GitHub Actions create the tag and GitHub Release.
+7. Wait for normal CI, the pinned KOReader integration test, and the Release workflow on `main` after the merge. Verify the tag, release URL, package, and checksum before reporting success.
 8. Generate a vertical release poster in the established warm ivory, forest-green, minimalist editorial style. Give the main feature the strongest visual emphasis and summarize other improvements in smaller cards. Keep contributor acknowledgements in the Changelog unless the user asks to place them on the poster.
 
 ## Unimplemented Features (WIP)
