@@ -174,6 +174,20 @@ expect(f.values.books.a.pending_upload_position == nil, "a newer cloud write rep
 expect(#f.choices == 0 and #f.uploads == 0, "nothing asked, nothing sent")
 expect(f.values.books.a.agreed_position and f.values.books.a.agreed_position.chapter_uid == 33,
     "the cloud position is followed")
+-- Positions another account left waiting are never sent with this login (airead.lib.account_data;
+-- a login with another account drops them, this guards the time in between).
+f = fixture({ books = books(), remotes = { a = remote("a", 11, 10, 5, 900), d = remote("d", 11, 0, 0, 900) } })
+f.values.data_owner_vid, f.values.account = "A", { user_vid = "B" }
+f.sync:flush_pending(function(result) summary = result end)
+expect(#f.uploads == 0 and summary.sent == 0 and f.sync:pending_count() == 4, "another account's positions not sent")
+open_books.a.pending_upload_position = position("a", 22, 150, 30, 1000)
+f = fixture({ books = open_books, open_book = "a", document = document,
+    remotes = { a = remote("a", 11, 10, 5, 900) } })
+f.values.data_owner_vid, f.values.account = "A", { user_vid = "B" }
+f.sync:on_reader_ready()
+expect(#f.uploads == 0, "nor on opening the book")
+open_books.a.pending_upload_position = nil
+
 -- Closing a book keeps where it was left, for the progress shown on the shelf.
 f = fixture({ books = open_books, open_book = "a", document = document,
     remotes = { a = remote("a", 11, 10, 5, 900) } })

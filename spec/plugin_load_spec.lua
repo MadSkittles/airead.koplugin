@@ -75,6 +75,10 @@ local backup_cleaned = false
 package.preload["airead.lib.client"] = function()
     return { new = function(_self, settings) return { settings = settings } end }
 end
+local adoptions = 0
+package.preload["airead.lib.account_data"] = function()
+    return { adopt = function() adoptions = adoptions + 1 end, matches = function() return true end }
+end
 package.preload["airead.lib.background_worker"] = function()
     return { new = function(_self, options) return { options = options } end }
 end
@@ -252,5 +256,7 @@ local second = setmetatable({
 second:init()
 expect(migration_runs == 1 and recoveries == 1,
     "startup work once per process: " .. migration_runs .. " migrations, " .. recoveries .. " recoveries")
+-- Installs from before data owners were kept: the account logged in at start owns what waits.
+expect(adoptions == 1, "data owner adopted once per process: " .. adoptions)
 
 print(("plugin_load_spec: %d checks"):format(checks))

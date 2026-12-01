@@ -1,3 +1,4 @@
+local AccountData = require("airead.lib.account_data")
 local PositionMapper = require("airead.lib.position_mapper")
 local ReaderAnchor = require("airead.lib.reader_anchor")
 local SourcePosition = require("airead.lib.source_position")
@@ -934,6 +935,8 @@ function ProgressSync:_resend_pending(local_position, remote, context, options)
     local book = self.get_book(context.book_id)
     local pending = type(book) == "table" and book.pending_upload_position
     if type(pending) ~= "table" then return false end
+    -- Left waiting by another account: never sent with this login.
+    if not AccountData.matches(self.settings) then return false end
     if cloud_newer(pending, remote) then
         self:_persist(context.book_id, CLEAR_PENDING)
         log("info", "pending progress replaced by a newer cloud position:", "book=", context.book_id)
@@ -1017,7 +1020,8 @@ function ProgressSync:flush_pending(on_done)
         end
     end
     table.sort(queue)
-    if #queue == 0 or self.flushing or not self.is_online() then
+    -- Positions another account left waiting are never sent with this login.
+    if #queue == 0 or self.flushing or not self.is_online() or not AccountData.matches(self.settings) then
         result.kept = result.kept + #queue
         if on_done then on_done(result) end
         return false

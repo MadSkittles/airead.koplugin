@@ -137,6 +137,17 @@ run_tasks()
 expect(writes[4].path == "/web/review/like" and writes[4].body.isUnlike == false, "like")
 expect(writes[5].path == "/web/review/comment" and writes[5].body.content == "说得好", "comment")
 
+-- Writes another account left waiting are never sent with this login (airead.lib.account_data).
+host.settings.values.data_owner_vid, host.settings.values.account = "A", { user_vid = "B" }
+host:likeWeReadThought("rv-8", true)
+run_tasks()
+expect(#writes == 5 and #host:weReadWriteQueue():pending("900001") == 1, "another account's write kept, not sent")
+host.settings.values.data_owner_vid, host.settings.values.account = nil, nil
+host:flushWeReadWrites("900001")
+run_tasks()
+expect(#writes == 6 and writes[6].body.reviewId == "rv-8" and #host:weReadWriteQueue():pending("900001") == 0,
+    "sent once it may be")
+
 -- 页书签: the page's first characters locate the start offset; removal uses the remote id.
 local page_bookmark = { page = "/body/p[1]/text().0", datetime = "d9" }
 responses = { { bookmarkId = "bm-page" } }

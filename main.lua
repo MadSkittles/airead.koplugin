@@ -100,6 +100,8 @@ function WeReadPlugin:init()
     if not process_started then
         process_started = true
         Migrations.run(self.settings, self.client)
+        -- Installs from before data owners were kept: the account logged in now owns what waits.
+        require("airead.lib.account_data").adopt(self.settings)
         self.external_annotations_db:migrateLegacySettings()
         if self.downloader.recover then
             self.downloader:recover()

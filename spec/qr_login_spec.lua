@@ -17,6 +17,7 @@ package.preload["ui/widget/inputdialog"] = function() return {} end
 package.preload["airead.lib.logger"] = function()
     local function noop() end
     return {
+        dbg = noop, info = noop, warn = noop, err = noop,
         scoped = function()
             return { dbg = noop, info = noop, warn = noop, err = noop }
         end,
@@ -84,13 +85,20 @@ local function run_login(fingerprint)
         decode_http_json = function(_self, body) return body end,
     }
     protocol_client.request_follow = protocol_client.request
+    local values = { data_owner_vid = "previous-user", pending_write_books = { ["7"] = true }, books = {} }
     local settings = {
         get_device_fingerprint = function() return fingerprint end,
         update_auth = function(_self, credentials, options)
             expect(options.replace_cookies, "login should replace account cookies")
             saved = credentials
         end,
+        get = function(_self, key, default) if values[key] == nil then return default end return values[key] end,
+        set = function(_self, key, value) values[key] = value end,
+        flush = function() end,
     }
+    package.loaded["airead.lib.annotation_store"] = { new = function()
+        return { clearKinds = function() return true end }
+    end }
     local protocol_login = QRLogin:new({}, protocol_client, settings)
     local uid = protocol_login:_begin_protocol()
     local result = protocol_login:_poll_protocol(uid)
@@ -117,6 +125,9 @@ local function run_login(fingerprint)
         "completed login must persist both the fingerprint and new credentials")
     expect(saved.api_key == "test-api-key" and protocol_login.login_cookies == nil,
         "login completion state changed")
+    -- Another account logged in: what the previous one left waiting is not sent with it.
+    expect(values.data_owner_vid == "test-user" and next(values.pending_write_books) == nil,
+        "the previous account's queued writes were not dropped")
     return protocol_requests[2].headers.Cookie
 end
 

@@ -12,6 +12,7 @@ located with airead.lib.app.range_locator. Remote ids are kept in the annotation
 
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
+local AccountData = require("airead.lib.account_data")
 local Locator = require("airead.lib.app.range_locator")
 local NotesModel = require("airead.lib.app.notes_model")
 local WriteModel = require("airead.lib.app.write_model")
@@ -151,6 +152,8 @@ function M:flushWeReadWrites(book_id, on_report)
     if not (self.settings:is_cookie_configured() and self:isNetworkConnected()) then return end
     UIManager:scheduleIn(FLUSH_DELAY, function()
         if self._weread_writes_paused then return end
+        -- Writes another account left waiting are never sent with this login.
+        if not AccountData.matches(self.settings) then return end
         local store = self:weReadAnnotationStore()
         local report = self:weReadWriteQueue():flush(book_id, function(op)
             return self.client:web_write(WriteModel.path(op.type), op.payload)

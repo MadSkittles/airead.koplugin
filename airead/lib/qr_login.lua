@@ -307,6 +307,8 @@ function QRLogin:_complete_protocol(login_result, generation)
         wr_wrpa = "",
         account = account,
     }, { replace_cookies = true })
+    -- What waits to be sent belongs to the account that made it: another account drops it.
+    require("airead.lib.account_data").claim(self.settings, web_login_vid)
     if self.host.onAiReadAccountChanged then
         self.host:onAiReadAccountChanged()
     end
