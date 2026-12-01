@@ -180,6 +180,7 @@ package.preload["airead.ui.common"] = function()
         requireLogin = function() return true end,
         runOnlineTask = function(_self, _label, fn) return fn() end,
         isNetworkConnected = function() return true end,
+        backgroundNetworkReady = function() return "probe" end,
     }
 end
 package.preload["airead.ui.menu"] = function()
@@ -241,6 +242,8 @@ expect(plugin.client.settings == fake_settings, "client did not receive settings
 expect(plugin.downloader.settings == fake_settings,
     "downloader did not receive settings")
 expect(plugin.qr_login.kind == "qr_login", "QR login service was not initialized")
+expect(plugin.read_report.is_online() == "probe",
+    "the reading report must not look a name up on KOReader's thread (airead.lib.net_probe)")
 expect(migrations_ran, "migrations did not run during initialization")
 expect(dispatcher_registered, "dispatcher actions were not registered")
 expect(menu_registered, "plugin was not registered in KOReader's main menu")

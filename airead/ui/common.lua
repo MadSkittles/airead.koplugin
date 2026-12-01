@@ -157,15 +157,32 @@ end
 -- An online check that takes this long is written to the diagnostics log even when it passed.
 local SLOW_ONLINE_CHECK_SECONDS = 2
 
---- options.silent_offline: no offline notice; options.task: a code for the diagnostics log.
+--- Whether background work may use the network now, without waiting: the link, then a recent
+--- answer of airead.lib.net_probe (its name lookup runs in a child process). A mock server on the
+--- LAN has no name to look up: the link decides.
+function M:backgroundNetworkReady()
+    if not self:isNetworkConnected() then return false end
+    if self.settings and self.settings.mock_endpoint then return true end
+    return require("airead.lib.net_probe").usable()
+end
+
+--- options.silent_offline: no offline notice; options.task: a code for the diagnostics log;
+--- options.background: work nobody waits for (sync, checks): it never makes KOReader wait on a
+--- name lookup (backgroundNetworkReady) and counts as offline until the network is known usable.
 function M:runOnlineTask(label, callback, delay, options)
     local task = options and options.task
     local asked_at = os.time()
-    local online = self:isNetworkOnline()
+    local online
+    if options and options.background then
+        online = self:backgroundNetworkReady()
+    else
+        online = self:isNetworkOnline()
+    end
     local waited = os.time() - asked_at
     -- The check looks a host name up on KOReader's own thread: a slow one froze the reader.
     if not online or waited >= SLOW_ONLINE_CHECK_SECONDS then
-        Diagnostics.record("online_check", { result = online == true, seconds = waited, task = task })
+        Diagnostics.record("online_check", { result = online == true, seconds = waited, task = task,
+            background = options and options.background or nil })
     end
     if not online then
         if not (options and options.silent_offline) then

@@ -158,10 +158,11 @@ function WeReadPlugin:init()
                 if self.reading_backfill then self.reading_backfill:start() end
             end,
         },
-        -- The report tick runs on the UI loop; use the link-state check here
-        -- because NetworkMgr:isOnline() does a blocking DNS lookup.
+        -- The report tick runs on the UI loop: NetworkMgr:isOnline() would look a name up
+        -- there (blocking), and a woken Kindle's link looks up while its Wi-Fi is gone. The link
+        -- and a recent lookup made in a child process decide (airead.lib.net_probe).
         is_online = function()
-            return self:isNetworkConnected()
+            return self:backgroundNetworkReady()
         end,
     }
     self.progress_sync = ProgressSync:new{
@@ -285,6 +286,11 @@ function WeReadPlugin:init()
             ProgressSyncDialog.notify(code, data)
         end,
     }
+    -- Background work refused while the network was not known usable (a woken Kindle) goes on
+    -- once a lookup finds it usable: the open book's check first.
+    require("airead.lib.net_probe").set_listener(function()
+        if self.progress_sync then self.progress_sync:recheck_if_unverified() end
+    end)
     self:startReadingTimeBackfill()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)

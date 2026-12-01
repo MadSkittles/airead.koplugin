@@ -18,8 +18,9 @@ local FIELDS = {
     version = true, koreader = true, device = true, memory_kb = true,
     -- Progress checks: what started one, how many tries, both positions as percents.
     trigger = true, attempt = true, local_percent = true, remote_percent = true,
-    -- Online checks and the tasks that waited on them; WeChat article lists.
-    task = true, show_wx = true, fields = true, more = true,
+    -- Online checks and the tasks that waited on them (background: decided without a lookup on
+    -- KOReader's thread); WeChat article lists.
+    task = true, show_wx = true, fields = true, more = true, background = true,
     -- How long the way back to the App took after a book closed, and a book's opening.
     close_ms = true, open_ms = true,
 }

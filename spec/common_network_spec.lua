@@ -22,10 +22,17 @@ package.preload["ui/uimanager"] = function()
     }
 end
 local online_now = false
+local lookups = 0
+local link_up = false
 package.preload["ui/network/manager"] = function()
     return {
-        isOnline = function() return online_now end,
+        isOnline = function() lookups = lookups + 1 return online_now end,
+        isConnected = function() return link_up end,
     }
+end
+local probe_usable = false
+package.preload["airead.lib.net_probe"] = function()
+    return { usable = function() return probe_usable end }
 end
 package.preload["airead.lib.logger"] = function()
     return { info = function() end, warn = function() end, err = function() end }
@@ -85,6 +92,35 @@ log = file and file:read("*a") or ""
 if file then file:close() end
 eq(log:match("task_failed[^\n]*"), "task_failed kind=error task=progress_pull", "the failure, as codes")
 eq(log:find("/mnt/us", 1, true), nil, "no path from the error text")
+
+-- Background work never makes KOReader wait on a name lookup (NetworkMgr:isOnline): the link
+-- first, then airead.lib.net_probe, whose lookup runs in a child process.
+online_now = false
+lookups = 0
+local ran = 0
+local function work() ran = ran + 1 end
+eq(host:runOnlineTask("background", work, nil, { silent_offline = true, background = true }), false,
+    "link down: background work does not start")
+link_up = true
+eq(host:runOnlineTask("background", work, nil, { silent_offline = true, background = true }), false,
+    "link up but the network not known usable yet: it does not start")
+probe_usable = true
+eq(host:runOnlineTask("background", work, nil, { silent_offline = true, background = true }), true,
+    "usable: background work starts")
+eq(ran, 1, "and runs")
+eq(lookups, 0, "no lookup on KOReader's own thread")
+eq(offline_notices, 1, "and no offline notice")
+-- With a mock server on the LAN there is no name to look up: the link decides.
+probe_usable = false
+host.settings = { mock_endpoint = "http://127.0.0.1:8765" }
+eq(host:runOnlineTask("background", work, nil, { silent_offline = true, background = true }), true,
+    "mock server: the link decides")
+host.settings = nil
+file = io.open(dir .. "/diagnostics.log", "rb")
+log = file and file:read("*a") or ""
+if file then file:close() end
+eq(log:match("online_check background=true result=false[^\n]*") ~= nil, true,
+    "a refused background check is logged as such")
 Diagnostics.configure(nil)
 os.execute("rm -rf '" .. dir .. "'")
 

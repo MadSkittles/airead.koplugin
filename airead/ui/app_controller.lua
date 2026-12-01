@@ -652,8 +652,9 @@ end
 
 --- Wi-Fi is back: everything that waited goes out quietly (other books' progress, queued
 --- notes, offline reading time), and the open book's progress is checked if it could not be
---- before.
+--- before. Whether the network worked before says nothing now (airead.lib.net_probe).
 function M:onNetworkConnected()
+    require("airead.lib.net_probe").invalidate()
     UIManager:scheduleIn(3, function()
         self:appFlushPendingProgress()
         if self.syncAllWeReadWrites then self:syncAllWeReadWrites() end

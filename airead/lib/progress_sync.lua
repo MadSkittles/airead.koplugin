@@ -699,7 +699,10 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
             })
         end
     end
-    local started = self.run_online("progress_upload", attempt)
+    -- An upload nobody waits for (suspend, close, interval) is quiet background work: no
+    -- offline notice, no name lookup on KOReader's thread (it froze a Kindle woken offline).
+    local started = self.run_online("progress_upload", attempt,
+        not show_result and { silent_offline = true, background = true } or nil)
     if not started then
         self.uploading = false
         self.state = "offline"
@@ -964,7 +967,7 @@ function ProgressSync:_pull(options)
         })
         if self:_resend_pending(local_position, remote, context, options) then return end
         self:_resolve(local_position, remote, context, options)
-    end, { silent_offline = true })
+    end, { silent_offline = true, background = options.manual ~= true or nil })
     if not started then
         trace(trigger, "offline", "online_check", { attempt = options.retry })
         self.pulling = false

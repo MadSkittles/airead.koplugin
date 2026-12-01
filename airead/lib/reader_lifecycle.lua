@@ -418,6 +418,8 @@ end
 
 function M:onSuspend()
     Diagnostics.record("suspend")
+    -- Whether the network worked says nothing about after the sleep (airead.lib.net_probe).
+    require("airead.lib.net_probe").invalidate()
     if self._cancelUnifiedAnnotationSync then self:_cancelUnifiedAnnotationSync() end
     self._annotation_pending_prefetch = nil
     self.progress_sync:on_suspend()
@@ -426,6 +428,7 @@ end
 
 function M:onResume()
     Diagnostics.record("resume")
+    require("airead.lib.net_probe").invalidate()
     self.progress_sync:on_resume()
     self.read_report:on_resume()
 end

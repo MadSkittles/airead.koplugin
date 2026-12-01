@@ -696,7 +696,55 @@ test("automatic pull retries when the online task cannot start", function()
     eq(#f.queue, 1, "failed automatic online task queues one retry")
     eq(f.queue[1].delay, PULL_RETRY_DELAY_SECONDS, "retry remains delayed")
     eq(run_options.silent_offline, true, "automatic preflight stays silent")
+    eq(run_options.background, true, "automatic pull is background work (no name lookup on the UI thread)")
     eq(#f.notifications, 0, "automatic start failure does not notify")
+end)
+
+test("a manual sync waits for the network like any action", function()
+    local run_options
+    local f = fixture({}, {
+        is_online = function() return true end,
+        run_online = function(_kind, _callback, options)
+            run_options = options
+            return false
+        end,
+    })
+    eq(f.sync:sync_now(), false, "the manual sync could not start")
+    eq(run_options and run_options.background, nil, "manual pull is not background work")
+    eq(f.notifications[#f.notifications] and f.notifications[#f.notifications].code, "offline",
+        "manual sync says it is offline")
+end)
+
+test("uploads nobody waits for are quiet background work", function()
+    local by_kind = {}
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    }, {
+        run_online = function(kind, callback, options)
+            by_kind[kind] = options or {}
+            callback()
+            return true
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.document.page = 40
+    f.sync:on_suspend()
+    eq(#f.uploads, 1, "suspend uploads")
+    local upload = by_kind.progress_upload or {}
+    eq(upload.silent_offline, true, "a suspend upload never shows an offline notice")
+    eq(upload.background, true, "nor makes KOReader wait on a name lookup")
+    -- An upload someone asked for (show_result) still says when it is offline.
+    by_kind.progress_upload = nil
+    f.sync:_upload_snapshot(f.uploads[1], "manual", true)
+    upload = by_kind.progress_upload or {}
+    eq(upload.silent_offline, nil, "an asked-for upload reports offline")
+    eq(upload.background, nil, "and is not background work")
 end)
 
 test("a queued automatic retry does not resolve again after a manual sync", function()
