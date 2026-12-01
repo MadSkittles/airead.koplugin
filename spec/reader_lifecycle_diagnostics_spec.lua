@@ -60,6 +60,26 @@ expect(list[1] == "reader_open kind=weread", tostring(list[1]))
 expect(list[2] == "reader_open kind=other", tostring(list[2]))
 expect(list[3] == "suspend" and list[4] == "resume", tostring(list[3]) .. " / " .. tostring(list[4]))
 
+-- How long our part of closing a book takes, in milliseconds of KOReader's clock; the close is
+-- remembered so the App opened after it can tell how long the whole way back took.
+local clock_ms = 1000
+package.loaded["ui/time"] = {
+    now = function() clock_ms = clock_ms + 5 return clock_ms * 1000 end,
+    to_ms = function(fts) return fts / 1000 end,
+}
+local closed = 0
+host.progress_sync.on_close_document = function() end
+host.downloader = { cancelPrefetch = function() end }
+host._teardownXPointerOverlayPrototype = function() end
+host._removeReaderHighlightTapGuard = function() end
+host.ui = {}
+host.read_report.on_close_document = function() closed = closed + 1 end
+host:onCloseDocument()
+list = events()
+expect(closed == 1 and list[5] == "reader_close ms=5", tostring(list[5]))
+expect(Diagnostics.since("close", 60000) == 10, "the close remembered")
+expect(Diagnostics.since("close", 60000) == nil, "once")
+
 Diagnostics.configure(nil)
 os.execute("rm -rf '" .. dir .. "'")
 print(("reader_lifecycle_diagnostics_spec: %d checks"):format(checks))

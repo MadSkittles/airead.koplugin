@@ -3,6 +3,7 @@ local BookReviews = require("airead.lib.book_reviews")
 local BookReviewsView = require("airead.ui.book_reviews_view")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Content = require("airead.lib.content")
+local Diagnostics = require("airead.lib.diagnostics")
 local ShelfGroups = require("airead.lib.shelf_groups")
 local InputDialog = require("ui/widget/inputdialog")
 local logger = require("airead.lib.logger")
@@ -1556,6 +1557,8 @@ function M:openFile(path)
         self:showInfo(_("No cached file."))
         return
     end
+    -- The reader tells the diagnostics log how long the open took (reader_ready open_ms).
+    Diagnostics.mark("open")
     self:closeWeReadUI()
     self:carryTypographyTo(path)
     if self.ui.document then

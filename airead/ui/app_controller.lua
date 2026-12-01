@@ -10,6 +10,7 @@ local AccountModel = require("airead.lib.app.account_model")
 local ArticlesModel = require("airead.lib.app.articles_model")
 local Diagnostics = require("airead.lib.diagnostics")
 local FinishState = require("airead.lib.app.finish_state")
+local NetErrors = require("airead.lib.net_errors")
 local Content = require("airead.lib.content")
 local ProfileModel = require("airead.lib.app.profile_model")
 local RewardsModel = require("airead.lib.app.rewards_model")
@@ -32,6 +33,7 @@ function M:openAiReadApp(tab)
         return
     end
     local AppShell = require("airead.ui.app.shell")
+    local started = Diagnostics.now_ms()
     self.app_shelf_snapshot = nil
     self.app_shell = AppShell:new{
         tabs = {
@@ -47,6 +49,12 @@ function M:openAiReadApp(tab)
         end,
     }
     UIManager:show(self.app_shell)
+    -- After the first paint: how long the App took to show, and the whole way back from a book
+    -- closed just before (KOReader closing the document included).
+    UIManager:nextTick(function()
+        Diagnostics.record("app_open", { ms = Diagnostics.now_ms() - started,
+            close_ms = Diagnostics.since("close", 120000) })
+    end)
     UIManager:scheduleIn(1.5, function() self:appFlushPendingProgress() end)
 end
 
@@ -368,28 +376,94 @@ function M:appAccountName()
         and account.name or nil
 end
 
---- Nickname and reading-time summary; callback(profile) always fires.
+-- 我的 as last read, kept for the next time the page opens (library_db shelf extras).
+local PROFILE_KEY = "app_profile"
+
+local function overlay(base, fresh)
+    local out = {}
+    for key, value in pairs(type(base) == "table" and base or {}) do out[key] = value end
+    for key, value in pairs(type(fresh) == "table" and fresh or {}) do out[key] = value end
+    return out
+end
+
+--- The reads behind 我的: nickname, the 账户 row ("书币 18.60 | 会员卡还剩 20 天", read-only web
+--- reads) and reading time. A value that could not be read is left out. renewal_needed: a child
+--- process found the web session expired (NetErrors.renewal_needed).
+function M:fetchAppProfile()
+    local client = self.client
+    local profile = {}
+    if self.settings:is_cookie_configured() then
+        local account = self:fetchAppAccountData()
+        profile.account_text = self:appAccountSubtitle(account)
+        profile.renewal_needed = account.renewal_needed
+    end
+    local ok_user, user = pcall(client.gateway, client, "/user", {})
+    if ok_user and type(user) == "table" and type(user.name) == "string" and user.name ~= "" then
+        profile.name = user.name
+    end
+    local ok_all, overall = pcall(client.gateway, client, "/readdata/detail", { mode = "overall", baseTime = 0 })
+    local ok_week, weekly = pcall(client.gateway, client, "/readdata/detail", { mode = "weekly", baseTime = os.time() })
+    for key, value in pairs(ProfileModel.summary(ok_all and overall or nil, ok_week and weekly or nil)) do
+        profile[key] = value
+    end
+    return profile
+end
+
+function M:appProfileWorker()
+    if not self.app_profile_worker then
+        self.app_profile_worker = require("airead.lib.background_worker"):new{
+            temp_dir = self.settings.data_dir .. "/workers",
+        }
+    end
+    return self.app_profile_worker
+end
+
+--- Nickname, 账户 row and reading time for 我的: callback(profile) fires at once with what was kept
+--- from last time, then with the new answer. The reads run in a background worker (a child
+--- process), so the page takes taps meanwhile; they took seconds on a Kindle, with the page
+--- frozen until they were done.
 function M:loadAppProfile(callback)
-    local profile = { name = self:appAccountName() }
-    if not self.settings:is_api_configured() then return callback(profile) end
-    local started = self:runOnlineTask(_("Reading statistics"), function()
-        local client = self.client
-        -- 账户 row: "书币 18.60 | 会员卡还剩 20 天" (read-only web reads).
-        if self.settings:is_cookie_configured() then
-            profile.account_text = self:appAccountSubtitle(self:fetchAppAccountData())
-        end
-        local ok_user, user = pcall(client.gateway, client, "/user", {})
-        if ok_user and type(user) == "table" and type(user.name) == "string" and user.name ~= "" then
-            profile.name = user.name
-        end
-        local ok_all, overall = pcall(client.gateway, client, "/readdata/detail", { mode = "overall", baseTime = 0 })
-        local ok_week, weekly = pcall(client.gateway, client, "/readdata/detail", { mode = "weekly", baseTime = os.time() })
-        for key, value in pairs(ProfileModel.summary(ok_all and overall or nil, ok_week and weekly or nil)) do
-            profile[key] = value
-        end
+    local kept = overlay({ name = self:appAccountName() },
+        self.library_db and self.library_db:getShelfExtra(PROFILE_KEY))
+    callback(kept)
+    if not self.settings:is_api_configured() or not self:isNetworkConnected() then return end
+    self:appReadProfile(kept, callback, false)
+end
+
+function M:appReadProfile(kept, callback, renewed)
+    local function apply(fresh)
+        local profile = overlay(kept, fresh)
+        profile.renewal_needed = nil
+        if self.library_db then self.library_db:cacheShelfExtra(PROFILE_KEY, profile) end
         callback(profile)
-    end)
-    if started == false then callback(profile) end
+        return profile
+    end
+    local started, why = self:appProfileWorker():start{
+        kind = "profile",
+        task = function()
+            -- This child's copy of the client: an expired web session is left to KOReader's process.
+            self.client.renewal_disabled = true
+            return self:fetchAppProfile()
+        end,
+        on_done = function(result)
+            local fresh = type(result) == "table" and result.ok and type(result.value) == "table"
+                and result.value or nil
+            if not fresh then return end
+            local profile = apply(fresh)
+            if fresh.renewal_needed and not renewed then
+                self:runOnlineTask(_("Account"), function()
+                    if pcall(self.client.renew_cookie, self.client) then
+                        self:appReadProfile(profile, callback, true)
+                    end
+                end, nil, { silent_offline = true })
+            end
+        end,
+    }
+    if started or why == "worker_busy" then return end
+    -- No child process here (or too little memory for one): the reads run here, as before.
+    self:runOnlineTask(_("Reading statistics"), function()
+        apply(self:fetchAppProfile())
+    end, nil, { silent_offline = true })
 end
 
 ------------------------------------------------------------------------------
@@ -891,6 +965,9 @@ function M:fetchAppAccountData()
         balance = ok_balance and AccountModel.balance_text(balance) or nil,
         card = ok_card and AccountModel.member_card(summary, os.time()) or nil,
         failed = not (ok_balance and ok_card) or nil,
+        -- Read in a child process: the expired web session is renewed by KOReader's own process.
+        renewal_needed = (not ok_balance and NetErrors.renewal_needed(balance))
+            or (not ok_card and NetErrors.renewal_needed(summary)) or nil,
     }
 end
 

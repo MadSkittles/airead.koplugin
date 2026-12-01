@@ -9,7 +9,6 @@ local function expect(condition, message)
     if not condition then error(message or ("check " .. checks .. " failed"), 2) end
 end
 
-local unpack = unpack or table.unpack
 local Event = {}
 function Event:new(name, ...)
     return { name = name, handler = "on" .. name, args = { ... } }

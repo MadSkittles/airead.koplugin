@@ -105,6 +105,7 @@ function M:handleEndOfBook(status_self)
 end
 
 function M:onReaderReady()
+    local ready_started = Diagnostics.now_ms()
     self._reader_session_gen = (self._reader_session_gen or 0) + 1
     local perf = PluginUtil.reader_open_perf
     local opened = perf("reader_ready_begin", nil, "session=", self._reader_session_gen)
@@ -180,6 +181,9 @@ function M:onReaderReady()
     end
     perf("reader_services", annotations_ready)
     perf("reader_ready_total", opened)
+    -- Our part of the open, and the whole of it since the file was asked for (openFile).
+    Diagnostics.record("reader_ready", { ms = Diagnostics.now_ms() - ready_started,
+        open_ms = Diagnostics.since("open", 120000) })
 end
 
 function M:onPageUpdate()
@@ -192,6 +196,8 @@ function M:onPosUpdate()
 end
 
 function M:onCloseDocument()
+    -- Remembered for the App opened next (how long the whole way back took).
+    local started = Diagnostics.mark("close")
     if self.teardownWeReadReaderChrome then self:teardownWeReadReaderChrome() end
     -- Capture the immutable local position while the document is still alive.
     -- The network upload is scheduled; stopping ReadReport below also frees any
@@ -213,6 +219,7 @@ function M:onCloseDocument()
     end
 
     self.read_report:on_close_document()
+    Diagnostics.record("reader_close", { ms = Diagnostics.now_ms() - started })
 end
 
 function M:showPrefetchNotice(text, timeout)

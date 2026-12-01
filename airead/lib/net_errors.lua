@@ -19,4 +19,12 @@ function NetErrors.never_left(err)
     return false
 end
 
+-- A child process (a background worker) found the web session expired: the renewal writes the
+-- settings file, which belongs to KOReader's own process, so it is left to that process.
+NetErrors.RENEWAL_NEEDED = "web session expired; the renewal is left to KOReader's own process"
+
+function NetErrors.renewal_needed(err)
+    return err ~= nil and tostring(err):find(NetErrors.RENEWAL_NEEDED, 1, true) ~= nil
+end
+
 return NetErrors

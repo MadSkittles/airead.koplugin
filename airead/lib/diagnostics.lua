@@ -20,7 +20,37 @@ local FIELDS = {
     trigger = true, attempt = true, local_percent = true, remote_percent = true,
     -- Online checks and the tasks that waited on them; WeChat article lists.
     task = true, show_wx = true, fields = true, more = true,
+    -- How long the way back to the App took after a book closed, and a book's opening.
+    close_ms = true, open_ms = true,
 }
+
+--- KOReader's monotonic clock in whole milliseconds (seconds' worth where it is not there).
+function Diagnostics.now_ms()
+    local ok, time = pcall(require, "ui/time")
+    if ok and type(time) == "table" and type(time.now) == "function" and type(time.to_ms) == "function" then
+        return math.floor(time.to_ms(time.now()))
+    end
+    return os.time() * 1000
+end
+
+-- Moments kept across plugin instances (a book closes in one, the App opens in the next).
+local moments = {}
+
+--- Remember now as `name` (a book closing, a file opening); returns that time.
+function Diagnostics.mark(name)
+    moments[name] = Diagnostics.now_ms()
+    return moments[name]
+end
+
+--- Milliseconds since mark(name), once; nil when not marked or longer ago than limit_ms.
+function Diagnostics.since(name, limit_ms)
+    local at = moments[name]
+    moments[name] = nil
+    if not at then return nil end
+    local elapsed = Diagnostics.now_ms() - at
+    if limit_ms and elapsed > limit_ms then return nil end
+    return elapsed
+end
 
 local path
 
