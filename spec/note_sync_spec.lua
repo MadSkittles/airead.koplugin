@@ -56,6 +56,12 @@ store:put("900001", "original", "2", Source.index("<p>窗外的风穿过树梢�
 
 local NoteSync = require("airead.ui.note_sync")
 local writes, responses = {}, {}
+local cloud_reviews = {}
+local function cloud(id, content, extra)
+    local review = { reviewId = id, type = 1, content = content }
+    for key, value in pairs(extra or {}) do review[key] = value end
+    cloud_reviews[id] = { reviewId = id, review = review }
+end
 local infos = {}
 local annotations = {}
 local host = setmetatable({
@@ -77,6 +83,10 @@ local host = setmetatable({
         web_write = function(_self, path, body)
             writes[#writes + 1] = { path = path, body = body }
             return table.remove(responses, 1) or { succ = 1 }
+        end,
+        -- The cloud copy of a thought (GET /web/review/single); a deleted one answers -2031.
+        get_review = function(_self, review_id)
+            return cloud_reviews[review_id] or { errCode = -2031, errMsg = "-2031" }
         end,
     },
     ui = {
@@ -168,6 +178,9 @@ expect(host:syncWeReadPageBookmark({ page = "p", datetime = "d10" }, "不在本�
 host.settings.values.cookies = { wr_vid = "900000" }
 local thought_id = NoteSync.localId(annotations[4])
 expect(store:get("900001", "remote_review", thought_id) == "rv-1", "thought id kept")
+expect(store:get("900001", "thought_meta", thought_id).synced == "我的想法", "the text on WeRead is remembered")
+-- The edit goes out over the cloud's copy (unchanged since our sync), keeping its visibility.
+cloud("rv-1", "我的想法", { isPrivate = 1 })
 annotations[4].note = "改过的想法"
 host:onAiReadNoteChanged(annotations[4])
 run_tasks()
@@ -175,6 +188,7 @@ local edited = writes[#writes]
 expect(edited.path == "/web/review/edit" and edited.body.reviewId == "rv-1" and edited.body.content == "改过的想法"
     and edited.body.isPrivate == 1 and edited.body.bookId == "900001" and edited.body.fromId == "900000",
     "thought edited")
+expect(store:get("900001", "thought_meta", thought_id).synced == "改过的想法", "the new text remembered")
 annotations[4].note = nil
 host:onAiReadNoteChanged(annotations[4])
 run_tasks()
@@ -214,14 +228,49 @@ host:onAiReadNoteChanged(annotations[7])
 run_tasks()
 expect(#writes == count, "plain KOReader note stays local")
 
--- Visibility unknown (no stored meta): an edit keeps the thought private.
+-- Visibility unknown (no stored meta, none in the cloud's answer): an edit keeps it private.
 annotations[8] = { text = "窗外的风", pos0 = "t", datetime = "d8", note = "旧想法" }
 store:put("900001", "remote_review", NoteSync.localId(annotations[8]), "rv-8")
+cloud("rv-8", "旧想法")
 annotations[8].note = "新想法"
 host:onAiReadNoteChanged(annotations[8])
 run_tasks()
 expect(writes[#writes].body.reviewId == "rv-8" and writes[#writes].body.isPrivate == 1,
     "unknown visibility stays private")
+
+-- Edited in the WeRead app since our last sync: our edit is not sent over it (it stays here).
+annotations[9] = { text = "窗外的风", pos0 = "s", datetime = "d9", note = "第一版" }
+responses = { { reviewId = "rv-9" } }
+host:syncWeReadThought(9, "第一版", true)
+run_tasks()
+local nine = NoteSync.localId(annotations[9])
+cloud("rv-9", "手机上改过", { isPrivate = 1 })
+count = #writes
+annotations[9].note = "本机也改了"
+host:onAiReadNoteChanged(annotations[9])
+run_tasks()
+expect(#writes == count and #host:weReadWriteQueue():pending("900001") == 0, "not sent over the app's edit")
+expect(toasts[#toasts] == "This thought was changed in the WeRead app, so your edit stays on this device only.",
+    tostring(toasts[#toasts]))
+expect(store:get("900001", "remote_review", nine) == "rv-9", "still linked")
+-- Deleted in the app: nothing sent, the link forgotten (later edits stay local).
+cloud_reviews["rv-9"] = nil
+annotations[9].note = "再改一次"
+host:onAiReadNoteChanged(annotations[9])
+run_tasks()
+expect(#writes == count and store:get("900001", "remote_review", nine) == nil, "deleted in the app: link forgotten")
+-- An expired session or another error while reading the cloud copy: kept for later, not sent.
+annotations[10] = { text = "窗外的风", pos0 = "r", datetime = "d10", note = "甲" }
+store:put("900001", "remote_review", NoteSync.localId(annotations[10]), "rv-10")
+cloud_reviews["rv-10"] = { errCode = -2012 }
+annotations[10].note = "乙"
+host:onAiReadNoteChanged(annotations[10])
+run_tasks()
+expect(#writes == count and #host:weReadWriteQueue():pending("900001") == 1, "waits for a readable copy")
+cloud("rv-10", "甲")
+host:flushWeReadWrites("900001")
+run_tasks()
+expect(writes[#writes].body.reviewId == "rv-10" and writes[#writes].body.content == "乙", "sent once readable")
 
 -- 读完.
 host:markWeReadFinished(true)

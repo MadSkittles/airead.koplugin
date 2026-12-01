@@ -490,6 +490,21 @@ Returns:
 - `htmlContent`
 - `synckey`
 
+Used before editing one of the user's own 想法 (`GET /web/review/single`, verified on a real
+account with a private thought that was written, read, edited and deleted again;
+`scripts/verify_review_edit_fields.py` prints the shape for any thought):
+
+- An own private thought's `review` has `isPrivate: 1`, `type: 1`, `content`, `abstract`,
+  `range`, `chapterUid`; no `friendship`, `notVisibleToFriends` or `intergrateAttr` fields
+  (absent rather than 0), and no `pictures`. Public reviews leave `isPrivate` out as well.
+- `POST /web/review/edit` answers `{reviewId, userEditTime}` (no `succ`); the thought kept
+  `isPrivate: 1` and had the new text.
+- A deleted thought answers HTTP 200 `{"errCode": -2031}`.
+- The plugin sends an edit only over the cloud's current copy: not when the thought is gone
+  (-2031), was edited elsewhere since the plugin's last sync, or has pictures, topics or other
+  rich parts; the cloud's visibility flags are kept when the answer has them
+  (`WriteModel.thought_edit`).
+
 ### 2.7 Public Book Reviews
 
 Endpoint:

@@ -156,18 +156,36 @@ function M:flushWeReadWrites(book_id, on_report)
         if not AccountData.matches(self.settings) then return end
         local store = self:weReadAnnotationStore()
         local report = self:weReadWriteQueue():flush(book_id, function(op)
+            if op.type == "edit_review" then return self:sendWeReadThoughtEdit(book_id, op) end
             return self.client:web_write(WriteModel.path(op.type), op.payload)
         end, function(op)
             -- The answer was lost last time: not sent twice when WeRead already has it.
             return self:weReadCloudCopy(book_id, op)
         end)
+        local kept_local = false
         for _i, done in ipairs(report.done) do
             local op, response = done.op, done.response or {}
             if op.type == "add_bookmark" and op.local_id and response.bookmarkId then
                 store:put(book_id, "remote_bookmark", op.local_id, response.bookmarkId)
             elseif op.type == "add_review" and op.local_id and response.reviewId then
                 store:put(book_id, "remote_review", op.local_id, response.reviewId)
+                self:rememberWeReadThoughtText(book_id, op.local_id, op.payload.content)
+            elseif op.type == "edit_review" and op.local_id then
+                if response.skipped == "gone" then
+                    -- Deleted in the WeRead app: later edits of the note stay on this device.
+                    store:write(book_id, { { kind = "remote_review", key = op.local_id } })
+                end
+                if response.skipped == nil or response.skipped == "same" then
+                    self:rememberWeReadThoughtText(book_id, op.local_id, op.payload.content)
+                else
+                    kept_local = true
+                    logger.info("thought edit kept on this device:", tostring(response.skipped))
+                end
             end
+        end
+        if kept_local then
+            require("airead.ui.app.widgets").toast(
+                _("This thought was changed in the WeRead app, so your edit stays on this device only."))
         end
         for _i, op in ipairs(report.failed) do
             logger.warn("WeRead write dropped:", tostring(op.type), tostring(op.last_error))
@@ -183,6 +201,40 @@ function M:flushWeReadWrites(book_id, on_report)
         end
         if on_report then on_report(report) end
     end)
+end
+
+-- /web/review/single answers this for a thought that is not there any more (verified on a
+-- real account: written, deleted, read again).
+local REVIEW_GONE = -2031
+
+--- The text WeRead has for the thought of local note `id` (to tell edits made elsewhere).
+function M:rememberWeReadThoughtText(book_id, id, text)
+    local store = self:weReadAnnotationStore()
+    local meta = store:get(book_id, "thought_meta", id)
+    meta = type(meta) == "table" and meta or {}
+    meta.synced = text
+    store:put(book_id, "thought_meta", id, meta)
+end
+
+--- An edit of a synced thought, sent only over the cloud's current copy
+--- (airead.lib.app.write_model.thought_edit): with WeRead's visibility, and not at all when the
+--- thought was deleted, edited or given pictures in the WeRead app (answered as a success with
+--- `skipped`, so the queue moves on). Raises while the copy cannot be read (the queue waits).
+function M:sendWeReadThoughtEdit(book_id, op)
+    -- "write not sent" (airead.lib.net_errors): held back here, so certainly not on WeRead.
+    local ok, answer = pcall(self.client.get_review, self.client, op.payload.reviewId)
+    if not ok then
+        error("write not sent: its WeRead copy could not be read (" .. tostring(answer) .. ")", 0)
+    end
+    local code = type(answer) == "table" and tonumber(answer.errCode or answer.errcode) or nil
+    if code == -2041 then return answer end -- a verification demand: every write stops
+    if code and code ~= 0 and code ~= REVIEW_GONE then
+        error("write not sent: its WeRead copy could not be read (errCode " .. tostring(code) .. ")", 0)
+    end
+    local meta = self:weReadAnnotationStore():get(book_id, "thought_meta", op.local_id)
+    local edit, why = WriteModel.thought_edit(answer, op.payload, type(meta) == "table" and meta.synced or nil)
+    if not edit then return { succ = 1, skipped = why } end
+    return self.client:web_write(WriteModel.path(op.type), edit)
 end
 
 --- Queue 划线 for the local annotation at `index`. false when it stays local only.

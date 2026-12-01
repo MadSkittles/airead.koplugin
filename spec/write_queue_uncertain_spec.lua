@@ -67,4 +67,7 @@ queue:flush("2", function() error("connection refused") end)
 expect(queue:pending("2")[1].uncertain == nil, "connection refused: certainly not sent")
 queue:flush("2", function() error("WeRead asked to slow down (rate limited): https://weread.qq.com/web/review/add", 0) end)
 expect(queue:pending("2")[1].uncertain == nil, "refused during the cooldown: not sent")
+-- A write held back by a check before sending (a thought edit whose cloud copy could not be read).
+queue:flush("2", function() error("write not sent: its WeRead copy could not be read (timeout)", 0) end)
+expect(queue:pending("2")[1].uncertain == nil, "held back before sending: not sent")
 print(("write_queue_uncertain_spec: %d checks"):format(checks))

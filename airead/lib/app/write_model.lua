@@ -4,6 +4,8 @@ scripts/verify_note_writes.py): /web/book/addBookmark (划线, markText in
 Base64), /web/review/add (想法), plus response classification for the write queue.
 ]]
 
+local bit = require("bit")
+
 local WriteModel = {}
 
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -128,6 +130,61 @@ function WriteModel.review_edit_payload(opts)
         fromId = tostring(opts.vid or ""),
         type = 1,
     }
+end
+
+-- Parts of a 想法 that a plain-text edit would drop (as 觅阅 checks before editing).
+local RICH_PARTS = { "pictures", "pencilNote", "docInfo", "topicRanges", "audioId", "videoInfo",
+    "htmlContent", "atUserVids" }
+
+local function has_value(value)
+    local kind = type(value)
+    if kind == "string" then return value ~= "" end
+    if kind == "table" then return next(value) ~= nil end
+    if kind == "number" then return value ~= 0 end
+    return value == true
+end
+
+local function flag(value)
+    if value == true or tonumber(value) == 1 then return 1 end
+    if value == false or tonumber(value) == 0 then return 0 end
+    return nil
+end
+
+local function trimmed(text) return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+
+--- An edit of a synced 想法 checked against the cloud's copy (the GET /web/review/single answer).
+--- Returns the edit to send (the queued one with the cloud's visibility), or nil and why not:
+---   "gone"     the thought is not on WeRead any more
+---   "rich"     it has pictures, topics or other parts a plain-text edit would drop
+---   "changed"  it was edited elsewhere since our last sync (last_synced: the text last sent)
+---   "same"     WeRead already has this text
+--- isPrivate comes from the cloud when the answer has it; otherwise the queued (local) value
+--- stays, so a private thought is never made public by a missing field. The friend flags come
+--- from the answer (or its intergrateAttr bits 64 and 256) when it has them.
+function WriteModel.thought_edit(answer, queued, last_synced)
+    local review = type(answer) == "table" and answer.review or nil
+    if type(review) ~= "table"
+        or tostring(review.reviewId or answer.reviewId or "") ~= tostring(queued.reviewId) then
+        return nil, "gone"
+    end
+    for _i, key in ipairs(RICH_PARTS) do
+        if has_value(review[key]) then return nil, "rich" end
+    end
+    local cloud_text = trimmed(review.content)
+    if cloud_text == trimmed(queued.content) then return nil, "same" end
+    if last_synced ~= nil and cloud_text ~= trimmed(last_synced) then return nil, "changed" end
+    local edit = {}
+    for key, value in pairs(queued) do edit[key] = value end
+    local private = flag(review.isPrivate)
+    if private ~= nil then edit.isPrivate = private end
+    local attr = tonumber(review.intergrateAttr)
+    local friend, hidden = flag(review.friendship), flag(review.notVisibleToFriends)
+    if friend == nil and attr then friend = bit.band(attr, 64) ~= 0 and 1 or 0 end
+    if hidden == nil and attr then hidden = bit.band(attr, 256) ~= 0 and 1 or 0 end
+    if friend ~= nil then edit.friendship = friend end
+    if hidden ~= nil then edit.notVisibleToFriends = hidden end
+    edit.type = tonumber(review.type) or edit.type
+    return edit
 end
 
 --- 加入书架 body for one book.

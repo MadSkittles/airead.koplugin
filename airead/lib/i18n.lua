@@ -977,6 +977,7 @@ local zh = {
     ["No longer marked as finished"] = "已取消读完",
     ["Highlight saved on this device only"] = "划线已保存在本机，暂时无法同步到微信读书",
     ["Thought saved on this device only"] = "想法已保存在本机，暂时无法同步到微信读书",
+    ["This thought was changed in the WeRead app, so your edit stays on this device only."] = "这条想法在微信读书里改过，你的修改只保存在本机。",
     ["Saved as a private thought"] = "已保存为私密想法",
     ["Saved"] = "已保存",
     ["Thought published"] = "想法已公开发布",

@@ -7,8 +7,9 @@ been answered by a server whose answer got lost, so a write is checked before it
 
 local NetErrors = {}
 
+-- "write not sent": a write our own check held back before sending (airead.ui.note_sync).
 local NEVER_LEFT = { "refused", "not known", "unreachable", "no route", "name resolution", "host not found",
-    "rate limited", "safety guard" }
+    "rate limited", "safety guard", "write not sent" }
 
 function NetErrors.never_left(err)
     local text = tostring(err or ""):lower()

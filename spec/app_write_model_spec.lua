@@ -71,4 +71,44 @@ expect(edit.reviewId == "rv" and edit.content == "新" and edit.isPrivate == 1 a
     "edit payload")
 expect(Write.review_edit_payload{ review_id = "rv", book_id = 9, content = "x", private = false }.isPrivate == 0,
     "public thought stays public")
+
+-- Before an edit goes out, the cloud's copy decides (GET /web/review/single answer): a change
+-- made in the WeRead app is never overwritten, and the cloud's visibility is kept.
+local queued = Write.review_edit_payload{ review_id = "rv", book_id = 9, content = "本机改过", private = true }
+local function answer(review) return { reviewId = "rv", review = review, htmlContent = "<p>…</p>" } end
+local sent, why = Write.thought_edit(answer{ reviewId = "rv", type = 1, content = "原来的想法", isPrivate = 0,
+    friendship = 1, notVisibleToFriends = 0 }, queued, "原来的想法")
+expect(sent and sent.content == "本机改过" and sent.isPrivate == 0 and sent.friendship == 1
+    and sent.notVisibleToFriends == 0 and sent.reviewId == "rv" and sent.type == 1, "cloud visibility kept: " .. tostring(why))
+sent = Write.thought_edit(answer{ reviewId = "rv", type = 1, content = "原来的想法", isPrivate = 1,
+    intergrateAttr = 64 + 256 }, queued, "原来的想法")
+expect(sent and sent.isPrivate == 1 and sent.friendship == 1 and sent.notVisibleToFriends == 1,
+    "friend flags read from intergrateAttr")
+-- No isPrivate in the answer: the local visibility (private unless known public) is kept.
+sent = Write.thought_edit(answer{ reviewId = "rv", type = 1, content = "原来的想法" }, queued, nil)
+expect(sent and sent.isPrivate == 1 and sent.friendship == 0, "never made public by a missing flag")
+-- Edited in the app since our last sync: left alone.
+sent, why = Write.thought_edit(answer{ reviewId = "rv", type = 1, content = "手机上改过", isPrivate = 1 }, queued, "原来的想法")
+expect(sent == nil and why == "changed", "the app's edit is not overwritten")
+-- Last synced text unknown (synced before this was kept): sent, with the cloud's visibility.
+sent = Write.thought_edit(answer{ reviewId = "rv", type = 1, content = "手机上改过", isPrivate = 1 }, queued, nil)
+expect(sent and sent.content == "本机改过", "unknown history: sent as before")
+-- Already the cloud's text: nothing to send.
+sent, why = Write.thought_edit(answer{ reviewId = "rv", type = 1, content = "本机改过", isPrivate = 1 }, queued, "x")
+expect(sent == nil and why == "same", "already there")
+-- Pictures, topics or other rich content would be lost by a plain edit.
+for _i, extra in ipairs({ { pictures = { { url = "p" } } }, { topicRanges = { "1-3" } }, { atUserVids = { 1 } },
+    { audioId = "a" }, { videoInfo = { id = 1 } }, { docInfo = { id = 1 } }, { pencilNote = "n" } }) do
+    local review = { reviewId = "rv", type = 1, content = "原来的想法", isPrivate = 1 }
+    for key, value in pairs(extra) do review[key] = value end
+    sent, why = Write.thought_edit(answer(review), queued, "原来的想法")
+    expect(sent == nil and why == "rich", "rich content kept: " .. next(extra))
+end
+local plain = { reviewId = "rv", type = 1, content = "原来的想法", isPrivate = 1, pictures = {}, topicRanges = {} }
+expect(Write.thought_edit(answer(plain), queued, "原来的想法") ~= nil, "empty lists are not rich content")
+-- Deleted in the app.
+sent, why = Write.thought_edit({ reviewId = "rv" }, queued, "原来的想法")
+expect(sent == nil and why == "gone", "a thought deleted in the app")
+sent, why = Write.thought_edit(answer{ reviewId = "other", type = 1, content = "x" }, queued, nil)
+expect(sent == nil and why == "gone", "another thought is not this one")
 print(("app_write_model_spec: %d checks"):format(checks))

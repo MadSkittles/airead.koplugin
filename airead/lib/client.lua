@@ -1040,6 +1040,13 @@ function Client:get_chapter_reviews(book_id, chapter_uid, ranges)
     return true, { reviews = all_reviews }
 end
 
+--- One thought as WeRead has it now (GET /web/review/single, no comments), renewing an expired
+--- web session once. A deleted thought answers errCode -2031. Raises on network errors.
+function Client:get_review(review_id)
+    return self:get_web_json("https://weread.qq.com/web/review/single?reviewId="
+        .. WeRead.urlencode(tostring(review_id or "")) .. "&commentsCount=0&commentsDirection=0&likesCount=0&synckey=0")
+end
+
 function Client:get_review_comments(review_id, count, opts)
     opts = opts or {}
     if type(review_id) ~= "string" or review_id == "" then
