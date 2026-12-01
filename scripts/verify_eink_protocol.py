@@ -24,6 +24,10 @@ Subcommands:
            claim, which this script never sends), plus the coin balance.
   articles the 微信文章 lists: GET /config (mpBookGranted), GET /mp/list for 文章收藏 (listType 0)
            and 微信浮窗文章 (1); field names and sizes only.
+  article-variants  where the 文章收藏 are when the list comes back empty: the flags of /config,
+           /mp/list for listType 0-4 with showWx 1 and 0, and the e-ink shelf's mp/mpEx entries.
+           On 2026-12-01 any count gave an empty list; without one the whole 文章收藏 came at once
+           (no idx, oldest saved first) for every listType.
   mp-feed  the followed accounts' feed (GET /mp/list listType 2, paged with maxIdx): how many
            recent articles of one account it holds, for when /mp/chapters asks for verification.
   auth-check  how the authorization states are answered: the saved credentials on GET /config,
@@ -154,7 +158,11 @@ def articles(path):
     show_wx = 1 if granted in (True, 1, "1") else 0
     first_review = None
     for kind, name in ((0, "文章收藏"), (1, "微信浮窗文章")):
-        query = urllib.parse.urlencode({"count": 5, "listType": kind, "showWx": show_wx, "synckey": 0})
+        # As the plugin asks: 文章收藏 without a count (with one the service answers an empty list).
+        params = {"listType": kind, "showWx": show_wx, "synckey": 0}
+        if kind != 0:
+            params["count"] = 50
+        query = urllib.parse.urlencode(params)
         status, data = request(f"{BASE}/mp/list?{query}", credentials=credentials)
         lists = {k: len(v) for k, v in data.items() if isinstance(v, list)}
         print(f"mp/list {name}: HTTP {status}, errCode={data.get('errCode', data.get('errcode'))},"
@@ -430,6 +438,41 @@ def auth_check(path):
           f" fields={fields}")
 
 
+def flags_only(value):
+    """Field names, with the value only for true/false and numbers (no texts)."""
+    if not isinstance(value, dict):
+        return type(value).__name__
+    return {k: (v if isinstance(v, (bool, int, float)) else type(v).__name__) for k, v in sorted(value.items())}
+
+
+def article_variants(path):
+    """Where an account's 文章收藏 are when /mp/list answers an empty list: the account flags of
+    /config, /mp/list for listType 0-4 with showWx 1 and 0, and the e-ink shelf's 文章收藏
+    entries (mp, mpEx). Read-only GETs; prints status codes, field names, flags and counts only."""
+    credentials = settings_credentials(path)
+    status, config = request(f"{BASE}/config?synckey=0", credentials=credentials)
+    print(f"config: HTTP {status}, fields: {sorted(config)}")
+    print(f"  accountsets: {json.dumps(flags_only(config.get('accountsets')), ensure_ascii=False)}")
+    for kind in range(5):
+        for show_wx in (1, 0):
+            query = urllib.parse.urlencode({"count": 50, "listType": kind, "showWx": show_wx, "synckey": 0})
+            status, data = request(f"{BASE}/mp/list?{query}", credentials=credentials)
+            sizes = {k: len(v) for k, v in data.items() if isinstance(v, list)}
+            scalars = {k: v for k, v in data.items() if isinstance(v, (bool, int)) and k != "synckey"}
+            print(f"mp/list listType={kind} showWx={show_wx}: HTTP {status}, fields={sorted(data)},"
+                  f" sizes={sizes}, flags={scalars}")
+    status, shelf = request(f"{BASE}/shelf/sync?synckey=0", credentials=credentials)
+    print(f"shelf/sync: HTTP {status}, fields: {sorted(shelf)}")
+    mp = shelf.get("mp") if isinstance(shelf.get("mp"), dict) else {}
+    print(f"  mp: {json.dumps(flags_only(mp), ensure_ascii=False)}")
+    print(f"  mp.book: {json.dumps(flags_only(mp.get('book')), ensure_ascii=False)}")
+    extra = shelf.get("mpEx") if isinstance(shelf.get("mpEx"), dict) else {}
+    for key, value in sorted(extra.items()):
+        book = value.get("book") if isinstance(value, dict) else None
+        print(f"  mpEx.{key}: {json.dumps(flags_only(value), ensure_ascii=False)}"
+              f" book: {json.dumps(flags_only(book), ensure_ascii=False)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check the WeRead e-ink app protocol (read-only)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -440,6 +483,9 @@ def main():
     read.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
     mp = sub.add_parser("articles", help="read the 文章收藏 / 浮窗 lists and open one article (read-only)")
     mp.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
+    variants = sub.add_parser("article-variants",
+                              help="where the 文章收藏 are when the list is empty: flags, list types, shelf (read-only)")
+    variants.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
     account = sub.add_parser("mp-account", help="read one public account's articles and open one (read-only)")
     account.add_argument("--settings", required=True, help="KOReader settings/airead.lua")
     account.add_argument("--book-id", required=True, help="the account's MP_WXS_ id")
@@ -460,6 +506,8 @@ def main():
         auth_check(args.settings)
     elif args.command == "articles":
         articles(args.settings)
+    elif args.command == "article-variants":
+        article_variants(args.settings)
     elif args.command == "mp-account":
         mp_account(args.settings, args.book_id, args.save_review_id)
     elif args.command == "mp-paging":

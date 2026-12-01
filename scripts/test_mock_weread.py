@@ -218,10 +218,15 @@ class MockTests(unittest.TestCase):
         self.assertIn(target, [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]])
 
     def test_wechat_articles(self):
-        # 微信文章 over the e-ink protocol: /config grants WeChat articles, /mp/list pages by maxIdx
-        # (smallest idx so far), /review/single gives the article page on mp.weixin.qq.com.
+        # 微信文章 over the e-ink protocol: /config grants WeChat articles; /mp/list without a count
+        # answers the whole 文章收藏 (no idx, oldest saved first), with one it pages by maxIdx
+        # (smallest idx so far); /review/single gives the article page on mp.weixin.qq.com.
         _, config = self.proxy("https://i.weread.qq.com/config?synckey=0")
         self.assertIs(config["accountsets"]["mpBookGranted"], True)
+        _, whole = self.proxy("https://i.weread.qq.com/mp/list?listType=0&showWx=1&synckey=0")
+        self.assertEqual((len(whole["lists"]), whole["removedKeys"]), (60, []))
+        self.assertFalse(any("idx" in item for item in whole["lists"]))
+        self.assertEqual(whole["lists"][-1]["reviewId"], "MP_WXS_39000_fav00")
         _, first = self.proxy("https://i.weread.qq.com/mp/list?count=50&listType=0&showWx=1&synckey=0")
         self.assertEqual((len(first["lists"]), first["continueFlag"]), (50, 1))
         cursor = min(item["idx"] for item in first["lists"])

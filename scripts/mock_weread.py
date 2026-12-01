@@ -520,6 +520,11 @@ class MockServer(ThreadingHTTPServer):
                                     updateTime=1795000000)
                                for n, a in enumerate(page)],
                         hasMore=1 if start + count < len(FOLLOWED_FEED) else 0, synckey=1)
+        if "count" not in query:
+            # Like the real service (2026-12-01): without a count, the whole 文章收藏 whatever
+            # listType says, oldest saved first and without idx.
+            whole = [{k: v for k, v in a.items() if k != "idx"} for a in reversed(ARTICLES[0])]
+            return dict(lists=whole, removed=[], removedKeys=[], synckey=1)
         rest = [a for a in ARTICLES[kind] if cursor is None or a["idx"] < cursor]
         return dict(lists=rest[:count], continueFlag=1 if len(rest) > count else 0, synckey=1)
 
