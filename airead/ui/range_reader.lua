@@ -27,6 +27,17 @@ local file_exists = PluginUtil.file_exists
 
 local M = {}
 
+-- Whether the plugin instance's own screen is still there: its reader with a document, or the
+-- file manager KOReader shows. A download finishes in the instance that started it; a reader
+-- closed since keeps no document and has no openFile (opening through it ended KOReader).
+local function screen_alive(plugin)
+    local ui = plugin.ui
+    if not ui then return false end
+    if ui.document then return true end
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    return type(FileManager) == "table" and FileManager.instance == ui
+end
+
 -- A chapter to show once its file has opened: { path, uid, remember, created_at }. Kept for the
 -- whole process: the file opens in another plugin instance.
 local pending_open
@@ -199,6 +210,8 @@ function M:openWeReadChapter(book, chapter, opts)
     -- lock screen: nothing opens over it, the chapter waits until the device is awake.
     local reopen = function(ok, reason)
         StandbyGuard.when_awake(function()
+            -- The reader was left meanwhile: the chapter is kept for later, nothing opens.
+            if not screen_alive(self) then return end
             if not ok then return failed(reason) end
             local next_opts = {}
             for key, value in pairs(opts) do next_opts[key] = value end

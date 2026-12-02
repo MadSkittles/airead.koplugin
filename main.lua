@@ -14,6 +14,10 @@ local Mixin = require("airead.lib.mixin")
 local Migrations = require("airead.lib.migrations")
 -- Startup work done in this KOReader process (see init).
 local process_started = false
+-- The settings, once per process: ReaderUI and FileManager each make a plugin instance, and work
+-- started in one ends in the next (a progress upload answered after its book closed, a download).
+-- With an object each, the older instance wrote back what it had read before the newer one saved.
+local process_settings
 local PluginUtil = require("airead.lib.plugin_util")
 local ProgressSync = require("airead.lib.progress_sync")
 local ProgressSyncDialog = require("airead.ui.progress_sync_dialog")
@@ -50,7 +54,8 @@ end
 
 function WeReadPlugin:init()
     math.randomseed(os.time())
-    self.settings = Settings:new()
+    process_settings = process_settings or Settings:new()
+    self.settings = process_settings
     self.external_annotations_db = ExternalAnnotationsDB:new(self.settings)
     self.library_db = LibraryDB:new(self.settings)
     -- 字体大小 of the App interface (设置 → 字体大小).
@@ -179,10 +184,16 @@ function WeReadPlugin:init()
             return self:detectWeReadBook()
         end,
         get_book = function(book_id)
-            return self.settings:get("books", {})[tostring(book_id)]
+            -- That book's files only (get("books") decodes every record).
+            return self.settings:get_book(book_id)
         end,
         get_chapters = function(book)
             return self:ensureChaptersLoaded(book)
+        end,
+        read_chapters = function(book)
+            local chapters = Content.load_catalog_cache(self.client, self.settings, book)
+            if type(chapters) == "table" and #chapters > 0 then return chapters end
+            return self.library_db and self.library_db:getChapters(book.book_id or book.bookId) or nil
         end,
         refresh_catalog = function(book_id)
             local book = self.settings:get("books", {})[tostring(book_id)]
@@ -225,6 +236,10 @@ function WeReadPlugin:init()
         upload_position = function(book_id, position, elapsed_seconds)
             return self.read_report:upload_position(
                 book_id, position, elapsed_seconds)
+        end,
+        upload_position_async = function(book_id, position, elapsed_seconds, on_done, options)
+            return self.read_report:upload_position_async(
+                book_id, position, elapsed_seconds, on_done, options)
         end,
         goto_fraction = function(fraction)
             -- Not rounded to a whole percent: that is several pages in a long book.

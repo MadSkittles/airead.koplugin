@@ -193,6 +193,17 @@ files["/q/庆余年 - range-3.epub"] = true
 table.remove(scheduled, 1)()
 table.remove(scheduled, 1)()
 expect(opened[#opened] == "/q/庆余年 - range-3.epub", "awake: the chapter opens")
+-- The reader was closed while the chapter downloaded (back to the App): nothing opens through it,
+-- nothing is said. A closed reader keeps no document and has no openFile: KOReader exited.
+opened, starts, scheduled = {}, {}, {}
+local said = #infos
+host:openWeReadChapter(book, chapters[57])
+local open_document = host.ui.document
+host.ui.document = nil
+starts[1].options.on_complete(true, { files = {} })
+while #scheduled > 0 do table.remove(scheduled, 1)() end
+expect(#opened == 0 and #starts == 1 and #infos == said, "the closed reader opens nothing")
+host.ui.document = open_document
 -- The read-ahead's message waits too.
 local notices = {}
 host.showPrefetchNotice = function(_self, text) notices[#notices + 1] = text end

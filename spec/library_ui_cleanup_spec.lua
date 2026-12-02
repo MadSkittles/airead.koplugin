@@ -112,4 +112,15 @@ host:openFile(nil)
 expect(#closed == 0 and host.shelf_view == shelf_view,
     "invalid open request unexpectedly closed the bookshelf")
 
+-- A download or question that ends after its reader was closed (back to the App) opens
+-- through that reader's plugin instance: a closed reader keeps no document and has no openFile.
+-- Opening through it ended KOReader; now nothing opens and nothing is closed.
+local reader_ui = host.ui
+host.ui = { document = nil }
+host.shelf_view = shelf_view
+local ok = pcall(host.openFile, host, "/cache/book.epub")
+expect(ok, "opening through a closed reader raised an error")
+expect(#closed == 0 and host.shelf_view == shelf_view, "a closed reader's request closed views of the App")
+host.ui = reader_ui
+
 print(("library_ui_cleanup_spec: %d checks"):format(checks))

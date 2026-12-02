@@ -1550,6 +1550,13 @@ function M:openFile(path)
         self:showInfo(_("No cached file."))
         return
     end
+    -- Asked through a reader closed since (a download or question ended after the reader went
+    -- back to the App): a closed reader keeps no document and has no openFile, and opening
+    -- through it ended KOReader. The reader is elsewhere now: nothing opens.
+    if not self.ui.document and not self.ui.openFile then
+        logger.warn("open skipped: the reader that asked was closed")
+        return
+    end
     -- The reader tells the diagnostics log how long the open took (reader_ready open_ms).
     Diagnostics.mark("open")
     self:closeWeReadUI()

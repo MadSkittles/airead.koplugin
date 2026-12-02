@@ -105,8 +105,12 @@ package.preload["airead.lib.downloader"] = function()
         end,
     }
 end
+local settings_opened = 0
 package.preload["airead.lib.settings"] = function()
-    return { new = function() return fake_settings end }
+    return { new = function()
+        settings_opened = settings_opened + 1
+        return fake_settings
+    end }
 end
 package.preload["airead.lib.updater"] = function()
     return {
@@ -277,6 +281,21 @@ local second = setmetatable({
 second:init()
 expect(migration_runs == 1 and recoveries == 1,
     "startup work once per process: " .. migration_runs .. " migrations, " .. recoveries .. " recoveries")
+-- One settings object per process: work started in one instance ends in the next (an upload
+-- answered after its book closed), and an object of its own would write back what it read before.
+expect(settings_opened == 1 and second.settings == plugin.settings,
+    "settings opened once per process: " .. settings_opened)
+
+-- Progress uploads go to the read report's child process with everything progress sync gives:
+-- the pending flush's check (is the cloud newer?) must reach the child, or a position read
+-- elsewhere since would be overwritten.
+local handed
+plugin.read_report.upload_position_async = function(_self, ...) handed = { ... } end
+local check = function() end
+local done = function() end
+plugin.progress_sync.upload_position_async("42", { percent = 5 }, 0, done, { check = check })
+expect(handed and handed[1] == "42" and handed[4] == done and handed[5] and handed[5].check == check,
+    "the upload's options reach the read report")
 -- Installs from before data owners were kept: the account logged in at start owns what waits.
 expect(adoptions == 1, "data owner adopted once per process: " .. adoptions)
 -- The lock screen's cover for chapter files: KOReader's cover lookup wrapped once per process.

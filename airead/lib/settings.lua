@@ -295,6 +295,49 @@ function Settings:get_book(book_id)
     return nil
 end
 
+--- Change some fields of one book's record (field → value; false removes the field), reading and
+--- writing that book's files only: get/set("books") decode and encode every record, and a long
+--- book's chapter lists make one 100 KB. Fields of the reading state (where the book was left,
+--- what waits to be uploaded) touch its reading_state.json alone. A book without a record is
+--- added through the collection.
+function Settings:patch_book(book_id, patch)
+    local key = tostring(book_id or "")
+    local indexes = self.store:readSetting("books", {}) or {}
+    local index_key = key
+    if indexes[index_key] == nil and tonumber(key) and indexes[tonumber(key)] ~= nil then
+        index_key = tonumber(key)
+    end
+    local index = indexes[index_key]
+    local function apply(book)
+        for field, value in pairs(patch) do
+            if value == false then book[field] = nil else book[field] = deepcopy(value) end
+        end
+        return book
+    end
+    if index == nil then
+        local books = self:get("books")
+        books[key] = apply(books[key] or { book_id = key })
+        self:set("books", books)
+        self:flush()
+        return true
+    end
+    if BookStore.reading_only(patch) then
+        local ok, err = BookStore.patch_reading_state(self, key, index, patch)
+        if not ok then error("Could not save book data: " .. tostring(err)) end
+        return true
+    end
+    -- Answers worked out from the records (detectWeReadBook) are asked again.
+    self.books_generation = (self.books_generation or 0) + 1
+    local ok, saved_index = BookStore.save(self, key, apply(BookStore.load(self, key, index)))
+    if not ok then error("Could not save book data: " .. tostring(saved_index)) end
+    if type(index) ~= "table" or saved_index.cache_dir ~= index.cache_dir then
+        indexes[index_key] = saved_index
+        self.store:saveSetting("books", indexes)
+        self:flush()
+    end
+    return true
+end
+
 --- Each book's folder from the index alone, without reading the record files: { [book_id] = dir }.
 function Settings:book_dirs()
     local dirs = {}

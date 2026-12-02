@@ -34,6 +34,9 @@ local MAX_STREAMS = 4
 -- while (a chapter download takes seconds, not minutes).
 local SHARED_PENDING = {}
 local PENDING_JUMP_SECONDS = 10 * 60
+-- Uploads on their way, by book id. The one made when a book closes is answered after the file
+-- manager's plugin instance took over, whose pending flush must not send it a second time.
+local UPLOADS_RUNNING = {}
 
 local function log(level, ...)
     if type(logger[level]) == "function" then
@@ -169,10 +172,16 @@ function ProgressSync:new(options)
         detect_book = options.detect_book,
         get_book = options.get_book,
         get_chapters = options.get_chapters,
+        -- Optional: read_chapters(book), the chapters read without writing anything (in a child
+        -- process, where get_chapters' database write could make one of KOReader's fail).
+        read_chapters = options.read_chapters,
         refresh_catalog = options.refresh_catalog,
         get_file_context = options.get_file_context,
         run_online = options.run_online,
         upload_position = options.upload_position,
+        -- Optional: upload_position_async(book_id, position, elapsed, on_done(accepted, outcome))
+        -- sends from a child process; uploads use it when given.
+        upload_position_async = options.upload_position_async,
         goto_fraction = options.goto_fraction,
         open_chapter = options.open_chapter,
         -- Optional, for precise positions: capture_anchor() → airead.lib.reader_anchor
@@ -205,6 +214,12 @@ end
 function ProgressSync:_persist(book_id, patch)
     book_id = tostring(book_id or "")
     if book_id == "" or type(patch) ~= "table" then return false end
+    -- This book's files only: get/set("books") decode and encode every book's record, and closing
+    -- a book saved twice before the App could appear.
+    if self.settings.patch_book then
+        self.settings:patch_book(book_id, patch)
+        return true
+    end
     local books = self.settings:get("books", {})
     local book = books[book_id] or { book_id = book_id }
     for key, value in pairs(patch) do
@@ -646,22 +661,17 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
     end
     self.uploading = true
     self.state = "uploading"
+    UPLOADS_RUNNING[book_id] = true
     local attempts = 0
     local attempt
-    attempt = function()
-        attempts = attempts + 1
-        local ok, accepted, outcome = pcall(
-            self.upload_position,
-            book_id,
-            copy(position),
-            0
-        )
+    local function finish(ok, accepted, outcome)
         if ok and not accepted and type(outcome) == "table"
             and outcome.error_kind == "busy"
             and attempts < BUSY_RETRY_LIMIT then
             self.scheduler:scheduleIn(BUSY_RETRY_SECONDS, attempt)
             return
         end
+        UPLOADS_RUNNING[book_id] = nil
         self.uploading = false
         if ok and accepted then
             self.state = "verified"
@@ -699,11 +709,36 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
             })
         end
     end
+    attempt = function()
+        attempts = attempts + 1
+        if not self.upload_position_async then
+            finish(pcall(self.upload_position, book_id, copy(position), 0))
+            return
+        end
+        -- Sent from a child process, answered later: the requests never hold KOReader up
+        -- (leaving a book showed the App only after them).
+        local answered = false
+        local ok, err = pcall(self.upload_position_async, book_id, copy(position), 0,
+            function(accepted, outcome)
+                if answered then return end
+                answered = true
+                finish(true, accepted, outcome)
+            end)
+        if not ok then
+            if answered then
+                log("warn", "progress upload result failed:", tostring(err))
+            else
+                answered = true
+                finish(false, nil, err)
+            end
+        end
+    end
     -- An upload nobody waits for (suspend, close, interval) is quiet background work: no
     -- offline notice, no name lookup on KOReader's thread (it froze a Kindle woken offline).
     local started = self.run_online("progress_upload", attempt,
         not show_result and { silent_offline = true, background = true } or nil)
     if not started then
+        UPLOADS_RUNNING[book_id] = nil
         self.uploading = false
         self.state = "offline"
     end
@@ -1065,6 +1100,60 @@ function ProgressSync:_flush_one(book_id)
     return self:_pending_failed(book_id, ok and type(outcome) == "table" and outcome.error or outcome)
 end
 
+--- _flush_one through upload_position_async: the cloud position is fetched in the child (check)
+--- and the waiting one is sent only when the cloud is older and elsewhere. done(outcome), once:
+--- "sent", "dropped", "kept" or "busy".
+function ProgressSync:_flush_one_async(book_id, done)
+    local ok_book, book = pcall(self.get_book, book_id)
+    local pending = ok_book and type(book) == "table" and book.pending_upload_position
+    if type(pending) ~= "table" then return done("dropped") end
+    UPLOADS_RUNNING[book_id] = true
+    local answered = false
+    local function answer(accepted, outcome)
+        if answered then return end
+        answered = true
+        UPLOADS_RUNNING[book_id] = nil
+        outcome = type(outcome) == "table" and outcome or { error = outcome }
+        local verdict
+        local ok, err = pcall(function()
+            if outcome.skipped == "cloud_newer" or outcome.skipped == "already_in_cloud" then
+                self:_persist(book_id, CLEAR_PENDING)
+                log("info", "pending progress dropped:", "book=", book_id, "reason=", outcome.skipped)
+                verdict = "dropped"
+            elseif accepted then
+                local patch = copy(CLEAR_PENDING)
+                patch.last_uploaded_position = pending
+                patch.last_upload_at = self.now()
+                patch.last_sync_error = false
+                self:_persist(book_id, patch)
+                log("info", "pending progress sent:", "book=", book_id, "percent=", tostring(pending.percent))
+                verdict = "sent"
+            elseif outcome.error_kind == "busy" then
+                verdict = "busy"
+            else
+                verdict = self:_pending_failed(book_id, outcome.error or "upload_failed")
+            end
+        end)
+        if not ok then
+            log("warn", "pending progress failed:", "book=", book_id, "error=", tostring(err))
+            verdict = "kept"
+        end
+        done(verdict)
+    end
+    local ok, err = pcall(self.upload_position_async, book_id, copy(pending), 0, answer, {
+        -- In the child: the cloud may have moved on since (another device), or have it already.
+        check = function()
+            local ok_chapters, chapters = pcall(self.read_chapters or self.get_chapters, book)
+            local remote, fetch_error = self:_fetch_remote(book_id, ok_chapters and chapters or nil)
+            if not remote then return { error = fetch_error or "cloud progress unavailable" } end
+            if cloud_newer(pending, remote) then return { skipped = "cloud_newer" } end
+            if PositionMapper.same_position(pending, remote) then return { skipped = "already_in_cloud" } end
+            return nil
+        end,
+    })
+    if not ok then answer(false, { error = tostring(err) }) end
+end
+
 --- Send again the positions whose upload failed, for every book but the open one (its reading
 --- session handles it). on_done({ sent, dropped, kept }). Quiet: nothing is shown.
 function ProgressSync:flush_pending(on_done)
@@ -1073,7 +1162,8 @@ function ProgressSync:flush_pending(on_done)
     local queue = {}
     for book_id, book in pairs(self.settings:get("books", {})) do
         if type(book) == "table" and type(book.pending_upload_position) == "table" then
-            if tostring(book_id) == open_book then
+            -- The open book's reading session sends it; an upload on its way is answered soon.
+            if tostring(book_id) == open_book or UPLOADS_RUNNING[tostring(book_id)] then
                 result.kept = result.kept + 1
             else
                 queue[#queue + 1] = tostring(book_id)
@@ -1091,6 +1181,31 @@ function ProgressSync:flush_pending(on_done)
     local function finish()
         self.flushing = false
         if on_done then on_done(result) end
+    end
+    if self.upload_position_async then
+        -- One book after the other, each checked and sent from a child process: this runs as the
+        -- App appears (and when Wi-Fi is back), where requests made here held it up.
+        local index = 0
+        local next_book
+        next_book = function()
+            index = index + 1
+            local book_id = queue[index]
+            if not book_id then return finish() end
+            self:_flush_one_async(book_id, function(outcome)
+                if outcome == "busy" then
+                    result.kept = result.kept + #queue - index + 1
+                    return finish()
+                end
+                result[outcome] = result[outcome] + 1
+                next_book()
+            end)
+        end
+        local started = self.run_online("progress_flush", next_book, { silent_offline = true, background = true })
+        if not started then
+            result.kept = result.kept + #queue
+            finish()
+        end
+        return started == true
     end
     local started = self.run_online("progress_flush", function()
         for index, book_id in ipairs(queue) do

@@ -606,8 +606,14 @@ function ReadReport:_auth_fingerprint()
     return table.concat(parts, ";")
 end
 
+-- One book's record: get_book reads that book's files; get("books") decodes every record.
+function ReadReport:_book(book_id)
+    if self.settings.get_book then return self.settings:get_book(book_id) end
+    return book_record(self.settings:get("books", {}), book_id)
+end
+
 function ReadReport:_context_fingerprint(book_id)
-    local book = book_record(self.settings:get("books", {}), book_id) or {}
+    local book = self:_book(book_id) or {}
     local parts = {}
     for _i, field in ipairs(CONTEXT_FIELDS) do
         parts[#parts + 1] = field .. "=" .. tostring(book[field])
@@ -619,13 +625,31 @@ end
 -- Subprocess job management (parent side)
 -- ------------------------------------------------------------------
 
-function ReadReport:_start_job(book_id, allow_renewal, generation, task, position)
+-- An upload's check (upload_position_async options.check): an outcome to answer with instead of
+-- sending, or nil to send.
+local function check_answer(check)
+    if not check then return nil end
+    local ok, answer = pcall(check)
+    if not ok then
+        return { accepted = false, error = tostring(answer), error_kind = "check" }
+    end
+    if type(answer) ~= "table" then return nil end
+    return { accepted = false, skipped = answer.skipped, error = answer.error,
+        error_kind = answer.error and "check" or nil }
+end
+
+-- options.elapsed_seconds: the reading time sent (default: the interval); options.on_outcome:
+-- the job is an upload (upload_position_async), finished by on_outcome(job, outcome, reason)
+-- instead of the periodic bookkeeping; options.check: see upload_position_async.
+function ReadReport:_start_job(book_id, allow_renewal, generation, task, position, options)
+    options = options or {}
     local runner = self.subprocess
     if not runner then
         return false, "no subprocess support"
     end
     local pid, read_fd = runner.run(function(_pid, child_write_fd)
-        local outcome = self:_child_report(book_id, allow_renewal, position)
+        local outcome = self:_child_report(book_id, allow_renewal, position, options.elapsed_seconds,
+            options.check)
         local ok, encoded = pcall(function()
             return self.client:json_encode(outcome)
         end)
@@ -647,6 +671,7 @@ function ReadReport:_start_job(book_id, allow_renewal, generation, task, positio
         poll_interval = JOB_POLL_INITIAL_SECONDS,
         auth_fingerprint = self:_auth_fingerprint(),
         context_fingerprint = self:_context_fingerprint(book_id),
+        on_outcome = options.on_outcome,
     }
     job.poll = function()
         self:_poll_job(job, generation, task)
@@ -675,13 +700,22 @@ function ReadReport:_poll_job(job, generation, task)
             -- the background so it does not linger as a zombie.
             self:_collect_pid(job.pid)
         end
-        self:_apply_job_outcome(job, self:_decode_outcome(payload))
+        local outcome = self:_decode_outcome(payload)
+        local on_outcome = job.on_outcome
+        if on_outcome then
+            job.on_outcome = nil
+            on_outcome(job, outcome)
+            return
+        end
+        self:_apply_job_outcome(job, outcome)
         self:_schedule_next(generation, task)
         return
     end
     if self.now() - job.started_at > JOB_TIMEOUT_SECONDS then
         log("warn", "read report job timed out, terminating:", "pid=", job.pid)
-        self:_abandon_job(job)
+        local upload = job.on_outcome ~= nil
+        self:_abandon_job(job, "report job timed out")
+        if upload then return end
         self:_set_error("report job timed out", "transport", "read report job failed:")
         self:_schedule_next(generation, task)
         return
@@ -691,8 +725,9 @@ function ReadReport:_poll_job(job, generation, task)
 end
 
 -- Kill a running job and keep reaping until the child is collected, so a
--- stopped or timed-out report can never leave a zombie behind.
-function ReadReport:_abandon_job(job)
+-- stopped or timed-out report can never leave a zombie behind. An upload
+-- ends as not accepted (reason), so whoever waits for it is not left waiting.
+function ReadReport:_abandon_job(job, reason)
     job = job or self.job
     if not job then
         return
@@ -705,6 +740,11 @@ function ReadReport:_abandon_job(job)
         self.scheduler:unschedule(job.poll)
     end
     runner.terminate(job.pid)
+    local on_outcome = job.on_outcome
+    if on_outcome then
+        job.on_outcome = nil
+        on_outcome(job, nil, reason or "report job stopped")
+    end
     local collect
     collect = function()
         if runner.is_done(job.pid) then
@@ -839,6 +879,21 @@ function ReadReport:_context_snapshot(book)
 end
 
 function ReadReport:_persist_context(book_id, snapshot)
+    -- The changed fields of this book only (a report or an upload ends here, on KOReader's
+    -- thread): set("books") encodes every book's record again.
+    if self.settings.patch_book then
+        local book = self:_book(book_id) or {}
+        local patch, changed = {}, false
+        for _i, field in ipairs(CONTEXT_FIELDS) do
+            local value = snapshot[field]
+            if book[field] ~= value then
+                if value == nil then patch[field] = false else patch[field] = value end
+                changed = true
+            end
+        end
+        if changed then self.settings:patch_book(book_id, patch) end
+        return
+    end
     local books = self.settings:get("books", {})
     local book = book_record(books, book_id) or { book_id = book_id }
     local changed = false
@@ -869,7 +924,7 @@ end
 -- Child entry point. Neuters settings persistence inside the fork and
 -- captures auth changes (Set-Cookie merges, cookie renewal) so the parent
 -- can persist them from the outcome.
-function ReadReport:_child_report(book_id, allow_renewal, position, elapsed_seconds)
+function ReadReport:_child_report(book_id, allow_renewal, position, elapsed_seconds, check)
     self._no_persist = true
     self.settings.flush = function() end
     local auth_changed = false
@@ -882,6 +937,9 @@ function ReadReport:_child_report(book_id, allow_renewal, position, elapsed_seco
     end
 
     local ok, outcome = pcall(function()
+        -- After the settings are guarded: a check that renews the session is written back too.
+        local answer = check_answer(check)
+        if answer then return answer end
         return self:_run_pipeline(book_id, {
             allow_renewal = allow_renewal,
             position = position,
@@ -1244,6 +1302,44 @@ function ReadReport:upload_position(book_id, position, elapsed_seconds)
         end
     end
     return outcome.accepted == true, outcome
+end
+
+--- upload_position in a child process, like the periodic reports: run here, its requests (two,
+--- more with an expired session) held KOReader up, and leaving a book showed the App only after
+--- them. on_done(accepted, outcome) runs on KOReader's thread once the child is done, or right
+--- away when a report is running (busy) or there are no child processes (sent from here).
+--- options.check, run in the child before anything is sent (it may use the network): nil to
+--- send, or { skipped = code } / { error = text } to answer with instead (outcome.skipped).
+function ReadReport:upload_position_async(book_id, position, elapsed_seconds, on_done, options)
+    options = options or {}
+    book_id = tostring(book_id)
+    if self.job then
+        on_done(false, { error = "read_report_busy", error_kind = "busy" })
+        return
+    end
+    local started = self.subprocess and self:_start_job(book_id, self:_renewal_allowed(), nil, nil, position, {
+        elapsed_seconds = elapsed_seconds or 0,
+        check = options.check,
+        on_outcome = function(job, outcome, reason)
+            if type(outcome) ~= "table" then
+                outcome = { accepted = false, error = reason or "report job returned no result", error_kind = "job" }
+            end
+            if outcome.renew_attempted then
+                self.last_renew_attempt = self.now()
+            end
+            self:_apply_side_effects(book_id, outcome,
+                { auth = job.auth_fingerprint, context = job.context_fingerprint })
+            on_done(outcome.accepted == true, outcome)
+        end,
+    })
+    if not started then
+        local answer = check_answer(options.check)
+        if answer then
+            on_done(false, answer)
+            return
+        end
+        on_done(self:upload_position(book_id, position, elapsed_seconds))
+    end
 end
 
 return ReadReport

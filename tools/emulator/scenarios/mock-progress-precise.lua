@@ -245,7 +245,9 @@ dev.run{
     {4, function() dev.shot("progress-full-restored"); check_restored_start("restore in the full book") end},
     {1.5, function() check_restored_end("restore in the full book") end},
     {1, function()
+        -- Flushed: a restart before the next flush left progress sync off in the mock profile.
         dev.plugin().settings:set("sync", saved_sync)
+        dev.plugin().settings:flush()
         dev.log("PROGRESS summary: " .. table.concat(results, " | "))
         dev.done()
     end},
