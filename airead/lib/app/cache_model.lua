@@ -58,6 +58,40 @@ function CacheModel.categories(entries, cover_bytes, now, protected)
     return { images, mp, stale, books }
 end
 
+--- 选择书籍: one row per downloaded book (public accounts have their own row), the largest
+-- first: { book_id, title (the id without one), size, last_read, protected (something unsynced:
+-- listed, not offered) }. titles: { [book_id] = title }.
+function CacheModel.book_rows(entries, titles, protected)
+    titles, protected = titles or {}, protected or {}
+    local rows = {}
+    for _i, entry in ipairs(entries or {}) do
+        if not entry.is_mp then
+            local id = tostring(entry.book_id)
+            local title = titles[id]
+            rows[#rows + 1] = { book_id = id, title = (type(title) == "string" and title ~= "") and title or id,
+                size = tonumber(entry.size) or 0, last_read = entry.last_read, protected = protected[id] == true }
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.size ~= b.size then return a.size > b.size end
+        return a.book_id < b.book_id
+    end)
+    return rows
+end
+
+--- The chosen rows that can be cleared (`selected`: { [book_id] = true }): { ids, count, size }.
+function CacheModel.selection(rows, selected)
+    local result = { ids = {}, count = 0, size = 0 }
+    for _i, row in ipairs(rows or {}) do
+        if selected[row.book_id] and not row.protected then
+            result.ids[#result.ids + 1] = row.book_id
+            result.count = result.count + 1
+            result.size = result.size + row.size
+        end
+    end
+    return result
+end
+
 --- "1.04M", "273.41K", "0.00M" (as the reference page shows sizes).
 function CacheModel.size_text(bytes)
     bytes = tonumber(bytes) or 0

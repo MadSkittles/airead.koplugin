@@ -115,4 +115,15 @@ host:clearAppCacheCategory(books)
 expect(table.concat(cleared, ",") == "1"
     and toasts[#toasts] == "2 books with unsynced notes or reading progress were kept",
     "books cleared one by one, protected ones reported: " .. tostring(toasts[#toasts]))
+-- 选择书籍: the downloaded books with their titles, the largest first; the chosen ones cleared.
+cleared, toasts = {}, {}
+local rows = host:appCacheBooks()
+local listed = {}
+for index, row in ipairs(rows) do listed[index] = row.book_id .. ":" .. row.title end
+expect(table.concat(listed, ",") == "2:二,1:一,3:三", "books only, largest first: " .. table.concat(listed, ","))
+expect(rows[1].protected and rows[3].protected and not rows[2].protected, "unsynced books protected")
+local done = host:clearAppCacheBooks({ "1", "2" })
+expect(table.concat(cleared, ",") == "1" and done.cleared == 1 and done.kept == 1,
+    "a protected book is never cleared, even if asked")
+expect(toasts[#toasts] == "Cleared 1 books; 1 with unsynced notes or reading progress were kept", tostring(toasts[#toasts]))
 print(("app_cache_spec: %d checks"):format(checks))
