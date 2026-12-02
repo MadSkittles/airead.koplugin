@@ -223,5 +223,38 @@ test("missing remote offset keeps the cloud percent", function()
     eq(normalized.has_chapter_offset, false, "no offset")
 end)
 
+-- The same place, as 觅阅 decides: the chapter and WeRead's chapterOffset (UTF-16 units into the
+-- chapter source) within a line, never the percent. A long book's chapter is far less than a
+-- percent, and the cloud keeps its highest percent even when the reader went back.
+test("same place is the chapter and its offset, not the percent", function()
+    local here = { chapter_uid = 22, chapter_offset = 1200, percent = 30, precise = true }
+    local cloud = { chapter_uid = 22, chapter_offset = 1210, percent = 30, has_chapter_offset = true }
+    eq(Mapper.same_place(here, cloud), true, "a few characters apart: the same line")
+    cloud.chapter_offset = 1700
+    eq(Mapper.same_place(here, cloud), false, "a page further in the same chapter (the same percent)")
+    eq(Mapper.same_place(here, { chapter_uid = 22, chapter_offset = 1200, percent = 64, has_chapter_offset = true }),
+        true, "the cloud's highest percent does not move the place")
+    eq(Mapper.same_place(here, { chapter_uid = 33, chapter_offset = 1200, percent = 30, has_chapter_offset = true }),
+        false, "another chapter at the same percent")
+    eq(Mapper.same_place(here, { chapter_uid = 22, chapter_offset = 1700, percent = 30, precise = true }),
+        false, "two precise positions of this device")
+end)
+
+test("without a comparable offset on both sides, the chapter decides", function()
+    -- An estimated position counts words into the chapter, not chapterOffset; a cloud answer may
+    -- carry no offset; records saved by older versions mark neither.
+    local estimate = { chapter_uid = 22, chapter_offset = 40, percent = 30 }
+    local cloud = { chapter_uid = 22, chapter_offset = 1700, percent = 30, has_chapter_offset = true }
+    eq(Mapper.same_place(estimate, cloud), true, "an estimate: the same chapter")
+    eq(Mapper.same_place(estimate, { chapter_uid = 33, chapter_offset = 40, has_chapter_offset = true }), false,
+        "an estimate in another chapter")
+    eq(Mapper.same_place({ chapter_uid = 22, chapter_offset = 900, precise = true },
+        { chapter_uid = 22, chapter_offset = 0, has_chapter_offset = false }), true, "a cloud answer without an offset")
+    -- A position without its chapter (a cloud answer with the percent only): the percent, as before.
+    eq(Mapper.same_place({ percent = 30, chapter_uid = 22 }, { percent = 31 }), true, "no chapter: within 2 percent")
+    eq(Mapper.same_place({ percent = 30 }, { percent = 35 }), false, "no chapter, further than 2 percent")
+    eq(Mapper.same_place(nil, cloud), false, "nothing to compare")
+end)
+
 print(string.format("position_mapper_spec: %d checks, %d failure(s)", checks, failures))
 os.exit(failures == 0 and 0 or 1)

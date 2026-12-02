@@ -826,6 +826,67 @@ test("a located page uploads the source offset, the text there and the Web Reade
     eq(position.book_id, "book", "book id")
 end)
 
+-- The same place is the chapter and its offset, as 觅阅 decides, not the percent: a long book's
+-- chapter is far less than a percent, so positions a page apart in one chapter were "the same"
+-- and the cloud's position was never followed there.
+-- A long book: chapter 22 is far less than a percent of it.
+local long_catalog = {
+    { chapterUid = 11, chapterIdx = 1, wordCount = 100 },
+    { chapterUid = 22, chapterIdx = 2, wordCount = 300 },
+    { chapterUid = 33, chapterIdx = 3, wordCount = 100000 },
+}
+local function long_chapters() return long_catalog end
+
+local function here_position(options)
+    options = options or {}
+    local f = fixture(nil, { sources = sources, capture_anchor = ON_THE_ROAD, get_chapters = options.get_chapters })
+    local position = assert(f.sync:capture_local())
+    return { chapter_uid = 22, chapter_offset = position.chapter_offset, percent = position.percent,
+        precise = true }
+end
+
+test("the cloud elsewhere in the same chapter: followed when only it moved", function()
+    local here = here_position({ get_chapters = long_chapters })
+    eq(here.percent, 0, "the whole chapter is within the book's first percent")
+    local f = fixture({
+        bookId = "book", progress = 0, chapterUid = 22, chapterIdx = 2,
+        chapterOffset = offset_of("第二章"), updateTime = 10,
+    }, { sources = sources, capture_anchor = ON_THE_ROAD, get_chapters = long_chapters,
+        book = { agreed_position = here } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 0, "nothing asked")
+    eq(#f.jumps, 1, "the cloud's place in this chapter, at the same percent")
+    eq(f.book.agreed_position.chapter_offset, offset_of("第二章"), "agreed on the cloud's place")
+end)
+
+test("the same line in the cloud: aligned, no jump", function()
+    local here = here_position()
+    local f = fixture({
+        bookId = "book", progress = here.percent, chapterUid = 22, chapterIdx = 2,
+        chapterOffset = here.chapter_offset + 5, updateTime = 10,
+    }, { sources = sources, capture_anchor = ON_THE_ROAD, book = { agreed_position = here } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "no jump")
+    eq(f.sync:status().verified, true, "aligned")
+end)
+
+test("the cloud's highest percent alone does not move the reader", function()
+    -- WeRead keeps the highest percent a book reached: back at an earlier page, the cloud still
+    -- says 80 while its position is this one.
+    local here = here_position()
+    local f = fixture({
+        bookId = "book", progress = 80, chapterUid = 22, chapterIdx = 2,
+        chapterOffset = here.chapter_offset, updateTime = 10,
+    }, { sources = sources, capture_anchor = ON_THE_ROAD, book = { agreed_position = here } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "no jump")
+    eq(#f.notifications, 0, "nothing shown")
+    eq(f.sync:status().verified, true, "aligned")
+end)
+
 test("the first page of a chapter is offset 0", function()
     local f = fixture(nil, { sources = sources, capture_anchor = anchor_at{
         forward = "第二章 归途\n窗外的风雨。", backward = "", at_start = true, fragment_fraction = 0,
@@ -979,6 +1040,69 @@ test("reports repeat the cloud position until the reader moves", function()
     position = f.sync:position_for_report("book")
     eq(position.chapter_offset, offset_of("窗外的风雨。</p></body>"), "the reader's own position once it moved")
     eq(position.precise, true, "precise")
+end)
+
+-- 觅阅's passive exact position: a jump to a cloud position shows the page holding it; the text
+-- at the page's top is not that place. While the reader stays on that page, its position is the
+-- cloud's: closing or reopening there uploads nothing over the other device's exact place and
+-- counts as no move. Turning the page ends it.
+local REMOTE_FURTHER_DOWN = {
+    bookId = "book", progress = 23, chapterUid = 22, chapterIdx = 2,
+    chapterOffset = offset_of("窗外的风雨。</p></body>"), summary = "窗外的风雨。", updateTime = 10,
+}
+
+local function page_fixture(book, xpointer)
+    local anchor, page = AT_CHAPTER_ONE, xpointer
+    local f = fixture(REMOTE_FURTHER_DOWN, {
+        sources = sources,
+        book = book,
+        capture_anchor = function() return anchor() end,
+        goto_position = function()
+            anchor, page = ON_THE_ROAD, "/page/2"
+            return true, "text"
+        end,
+    })
+    f.document.getXPointer = function() return page end
+    if page == "/page/2" then anchor = ON_THE_ROAD end
+    return f, function(new_anchor, new_page) anchor, page = new_anchor, new_page end
+end
+
+test("the page a jump to the cloud left the reader on keeps the cloud's exact place", function()
+    local f = page_fixture(nil, "/page/1")
+    f.sync:on_reader_ready()
+    f.drain()
+    f.drain()
+    eq(#f.jumps + #f.notifications > 0, true, "followed the cloud")
+    local position = assert(f.sync:capture_local())
+    eq(position.chapter_offset, REMOTE_FURTHER_DOWN.chapterOffset, "the cloud's place, not the page top")
+    eq(position.summary, "窗外的风雨。", "and its text")
+    eq(f.book.exact_page and f.book.exact_page.xpointer, "/page/2", "kept with the book")
+    f.sync:on_close_document()
+    eq(#f.uploads, 0, "closing there uploads nothing")
+
+    -- Reopened on that page (KOReader restores it), the cloud unchanged: aligned, nothing moves.
+    local again = page_fixture({ exact_page = f.book.exact_page, agreed_position = f.book.agreed_position },
+        "/page/2")
+    again.sync:on_reader_ready()
+    again.drain()
+    eq(#again.jumps, 0, "no jump")
+    eq(#again.uploads, 0, "no upload over the other device's place")
+    eq(again.sync:status().verified, true, "aligned")
+end)
+
+test("turning the page after the jump: the reader's own position again", function()
+    local f, move = page_fixture(nil, "/page/1")
+    f.sync:on_reader_ready()
+    f.drain()
+    f.drain()
+    -- Back a page, to the chapter's start.
+    move(anchor_at{ fragment = 3, forward = "第二章 归途", backward = "", at_start = true }, "/page/1b")
+    local position = assert(f.sync:capture_local())
+    eq(position.chapter_uid, 22, "chapter 22")
+    eq(position.chapter_offset, 0, "the page's own place: the chapter start")
+    move(ON_THE_ROAD, "/page/2")
+    position = assert(f.sync:capture_local())
+    eq(position.chapter_offset, REMOTE_FURTHER_DOWN.chapterOffset, "back on that page: the cloud's place")
 end)
 
 test("a jump into another chapter file survives the new reader and uses its fresh source", function()

@@ -21,7 +21,6 @@ local BUSY_RETRY_SECONDS = 2
 local PENDING_NEWER_SLACK_SECONDS = 60
 local PENDING_MAX_FAILURES = 5
 local BUSY_RETRY_LIMIT = 10
-local SAME_THRESHOLD_PERCENT = 2
 local SOURCE_CONFLICT_THRESHOLD_PERCENT = 2
 -- WeRead stores 30 characters from the position as its summary (the Web Reader sends 20).
 local SUMMARY_CHARS = 30
@@ -317,9 +316,10 @@ function ProgressSync:capture_local()
         }
         cached = self.document_context
     end
-    -- The page's text located in the chapter source; else the legacy estimate from the
-    -- document percent.
-    local position = self:_anchored_position(cached)
+    -- The page a jump to the cloud left the reader on: the cloud's exact place (觅阅). Else the
+    -- page's text located in the chapter source; else the legacy estimate from the document
+    -- percent.
+    local position = self:_exact_here(book_id, path, book) or self:_anchored_position(cached)
     if not position then
         local fraction = self:_local_fraction()
         if fraction == nil then return nil, "position_unavailable" end
@@ -557,6 +557,7 @@ end
 
 -- Move the reader to `jump` in the open file: the precise position when the reader can
 -- find it, else the fraction (of the book for combined files, of the chapter otherwise).
+-- true, "precise" when the page shown holds the place itself (its text, or its chapter's start).
 function ProgressSync:_goto(jump, context)
     if type(self.goto_position) == "function" and jump.chapter_uid then
         local target = copy(jump)
@@ -565,11 +566,52 @@ function ProgressSync:_goto(jump, context)
         if ok and moved then
             log("info", "jumped to cloud position:", "how=", tostring(how),
                 "located=", tostring(jump.located))
-            return true
+            return true, (how == "text" or how == "start") and "precise" or nil
         end
         log("info", "precise jump unavailable:", tostring(ok and how or moved))
     end
     return self.goto_fraction(jump.fraction)
+end
+
+-- The open page's start (crengine's xpointer), or nil.
+function ProgressSync:_page_xpointer()
+    local document = self.get_document()
+    if not document or type(document.getXPointer) ~= "function" then return nil end
+    local ok, xpointer = pcall(document.getXPointer, document)
+    return ok and type(xpointer) == "string" and xpointer or nil
+end
+
+--- 觅阅's passive exact position. A jump to a cloud position shows the page holding it, and the
+--- text at the page's top is not that place. Kept with the book: while the reader stays on that
+--- page (the same file and page start), its position is the cloud's, so closing or reopening
+--- there neither uploads the page top over the other device's exact place nor counts as a move.
+--- page_position: captured on that page. Returns the exact position, or nil when none is kept.
+function ProgressSync:_remember_exact(book_id, page_position, remote)
+    if type(page_position) ~= "table" or type(remote) ~= "table" or remote.has_chapter_offset == false
+        or tostring(page_position.chapter_uid) ~= tostring(remote.chapter_uid) then
+        return nil
+    end
+    local path, xpointer = document_path(self.get_document()), self:_page_xpointer()
+    if not path or not xpointer then return nil end
+    local exact = copy(page_position)
+    exact.chapter_offset = tonumber(remote.chapter_offset) or exact.chapter_offset
+    exact.summary = remote.summary or exact.summary
+    exact.percent = tonumber(remote.percent) or exact.percent
+    exact.precise = true
+    self.exact_page = { book_id = tostring(book_id), path = path, xpointer = xpointer, position = exact }
+    self:_persist(book_id, { exact_page = self.exact_page })
+    return copy(exact)
+end
+
+--- The kept exact position when the reader is on its page (see _remember_exact), else nil.
+function ProgressSync:_exact_here(book_id, path, book)
+    local kept = self.exact_page
+    if not (type(kept) == "table" and kept.book_id == tostring(book_id)) then
+        kept = type(book) == "table" and book.exact_page or nil
+    end
+    if type(kept) ~= "table" or kept.path ~= path or type(kept.position) ~= "table" then return nil end
+    if self:_page_xpointer() ~= kept.xpointer then return nil end
+    return copy(kept.position)
 end
 
 function ProgressSync:_apply_remote(remote, context, options)
@@ -613,8 +655,9 @@ function ProgressSync:_apply_remote(remote, context, options)
         end
         return true
     end
-    local ok, err = self:_goto(jump, context)
-    if not ok then return false, err or "jump_failed" end
+    local ok, detail = self:_goto(jump, context)
+    if not ok then return false, detail or "jump_failed" end
+    local precise = detail == "precise"
     self:_note_own_position()
     self.dirty = false
     self:_mark_verified(
@@ -636,6 +679,8 @@ function ProgressSync:_apply_remote(remote, context, options)
     self.scheduler:scheduleIn(0.15, function()
         local position = self:capture_local()
         if position then
+            -- The page shown holds the cloud's place: that is where the reader is.
+            position = precise and self:_remember_exact(context.book_id, position, remote) or position
             self.local_position = position
             self.dirty = false
             self:_persist(context.book_id, {
@@ -769,7 +814,8 @@ end
 
 --- Which side wins when the two differ, as 觅阅 decides (nothing is asked): "local" or
 -- "remote", and why. Each side is compared with the position they last agreed on: only one
--- moved, that one; both moved, the later one; never agreed, the cloud (with an undo).
+-- moved, that one; both moved, the later one; never agreed, the cloud (with an undo). Moved
+-- means another place (PositionMapper.same_place), never another percent.
 function ProgressSync:_winner(local_position, remote, book_id)
     -- Pages turned since the book opened (the cloud answered late): reading here is newest.
     if self.moved_at then return "local", "reading_here" end
@@ -777,8 +823,8 @@ function ProgressSync:_winner(local_position, remote, book_id)
     book = type(book) == "table" and book or {}
     local baseline = book.agreed_position or book.last_uploaded_position
     if type(baseline) ~= "table" then return "remote", "never_agreed" end
-    local local_moved = PositionMapper.compare(local_position, baseline, SAME_THRESHOLD_PERCENT) ~= "same"
-    local remote_moved = PositionMapper.compare(remote, baseline, SAME_THRESHOLD_PERCENT) ~= "same"
+    local local_moved = not PositionMapper.same_place(local_position, baseline)
+    local remote_moved = not PositionMapper.same_place(remote, baseline)
     if local_moved and not remote_moved then return "local", "only_local_moved" end
     if remote_moved and not local_moved then return "remote", "only_remote_moved" end
     local local_at = tonumber(book.local_changed_at)
@@ -827,13 +873,10 @@ function ProgressSync:_resolve(local_position, remote, context, options)
     options = options or {}
     self.local_position = copy(local_position)
     self.remote_position = copy(remote)
-    local comparison = PositionMapper.compare(
-        local_position,
-        remote,
-        SAME_THRESHOLD_PERCENT
-    )
 
-    if comparison == "same" then
+    -- The same place: the chapter and its offset within a line (觅阅's rule). A percent apart
+    -- says nothing there: a long book's chapter is far less than one.
+    if PositionMapper.same_place(local_position, remote) then
         trace(trigger_of(options), "same", nil, percents(local_position, remote))
         self.dirty = false
         self:_mark_verified(
@@ -1264,13 +1307,14 @@ function ProgressSync:_apply_pending_jump(book_id)
             jump = fresh
         end
     end
-    local ok, err = self:_goto(jump, context)
+    local ok, detail = self:_goto(jump, context)
     if not ok then
         self.state = "error"
         trace("open", "pending_jump", "jump_failed")
-        self.notify("jump_failed", { error = err })
+        self.notify("jump_failed", { error = detail })
         return true
     end
+    local precise = detail == "precise"
     trace("open", "pending_jump", "applied", percents(local_position, pending.remote))
     self:_note_own_position()
     self.dirty = false
@@ -1293,6 +1337,8 @@ function ProgressSync:_apply_pending_jump(book_id)
     self.scheduler:scheduleIn(0.15, function()
         local position = self:capture_local()
         if position then
+            -- The page shown holds the cloud's place: that is where the reader is.
+            position = precise and self:_remember_exact(book_id, position, pending.remote) or position
             self.local_position = position
             self:_persist(book_id, { last_local_position = position })
         end

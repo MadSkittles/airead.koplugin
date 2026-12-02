@@ -14,6 +14,7 @@ local reading_fields = {
     chapter_idx = true,
     chapter_offset = true,
     chapter_uid = true,
+    exact_page = true,
     last_local_position = true,
     last_pull_at = true,
     last_remote_position = true,

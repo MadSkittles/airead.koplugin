@@ -341,6 +341,37 @@ function PositionMapper.compare(local_position, remote, threshold)
     return delta > 0 and "remote_ahead" or "local_ahead", delta
 end
 
+-- Within this many UTF-16 units of chapterOffset two positions are on the same line (觅阅 uses
+-- the same for WeRead's co).
+local SAME_PLACE_UNITS = 16
+-- Positions without their chapter (a cloud answer with the percent only) compare as before.
+local SAME_PLACE_PERCENT_WITHOUT_CHAPTER = 2
+
+-- WeRead's chapterOffset of a position when it has one: a precise position of this device (its
+-- text located in the chapter source) or a cloud answer that carried it. An estimate counts
+-- words into the chapter instead, and records of older versions mark neither.
+local function exact_offset(position)
+    if position.precise == true or position.has_chapter_offset == true then
+        return tonumber(position.chapter_offset)
+    end
+end
+
+--- Whether two positions are the same place, as 觅阅 decides: the same chapter and, when both
+--- carry WeRead's chapterOffset, within a line of each other. The percent does not decide: a
+--- long book's chapter is far less than a percent, and the cloud keeps its highest percent even
+--- when the reader went back. Without an offset on both sides the same chapter is the same place.
+function PositionMapper.same_place(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    if a.chapter_uid == nil or b.chapter_uid == nil then
+        return math.abs((tonumber(a.percent) or 0) - (tonumber(b.percent) or 0))
+            <= SAME_PLACE_PERCENT_WITHOUT_CHAPTER
+    end
+    if tostring(a.chapter_uid) ~= tostring(b.chapter_uid) then return false end
+    local offset_a, offset_b = exact_offset(a), exact_offset(b)
+    if offset_a and offset_b then return math.abs(offset_a - offset_b) <= SAME_PLACE_UNITS end
+    return true
+end
+
 function PositionMapper.same_position(left, right, tolerance)
     if type(left) ~= "table" or type(right) ~= "table" then return false end
     tolerance = math.max(0, tonumber(tolerance) or 0.5)

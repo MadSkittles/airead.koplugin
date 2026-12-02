@@ -480,6 +480,22 @@ class MockTests(unittest.TestCase):
         status, _ = self.request("/__progress", dict(bookId=BOOK_ID, chapterUid=99, paragraph=1))
         self.assertEqual(status, 400)
 
+    def test_progress_seeding_long_book(self):
+        # The long serial (120 chapters, each under one percent of the book) is seeded the same
+        # way: positions paragraphs apart in one chapter share their percent.
+        _, first = self.request("/__progress", dict(bookId=LONG_BOOK_ID, chapterUid=1060, paragraph=4))
+        _, later = self.request("/__progress", dict(bookId=LONG_BOOK_ID, chapterUid=1060, paragraph=10))
+        first, later = first["progress"], later["progress"]
+        self.assertTrue(chapter_html(1060)[first["chapterOffset"]:].startswith(QUOTE + "这是第1060章的第4段"))
+        self.assertEqual(first["chapterIdx"], 60)
+        self.assertEqual(first["progress"], 49)  # 59 of 120 chapters before it
+        self.assertEqual(later["progress"], first["progress"])
+        self.assertGreater(later["chapterOffset"], first["chapterOffset"] + 300)
+        _, progress = self.gateway("/book/getprogress", bookId=LONG_BOOK_ID)
+        self.assertEqual(progress["book"]["chapterOffset"], later["chapterOffset"])
+        status, _ = self.request("/__progress", dict(bookId=LONG_BOOK_ID, chapterUid=3, paragraph=1))
+        self.assertEqual(status, 400)  # a chapter of another book
+
     def test_reading_time_rules(self):
         # Modelled on the real server (scripts/verify_read_time.py): a report counts at most 60
         # seconds (more is not counted at all) and no more than the time since the last report.

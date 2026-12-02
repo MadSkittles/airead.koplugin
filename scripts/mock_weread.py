@@ -255,9 +255,12 @@ def seeded_progress(data):
     it), as WeRead would store it: UTF-16 chapterOffset, 30-character summary, Web Reader percent."""
     uid, paragraph, skip = int(data["chapterUid"]), int(data["paragraph"]), int(data.get("skip", 0))
     lines = 24 if is_txt(data.get("bookId")) else 18
-    if not 1 <= uid <= len(CHAPTERS) or not 0 <= paragraph <= lines or not 0 <= skip < 60:
-        raise ValueError("chapterUid 1..6, paragraph 0 (chapter start)..18 (TXT: 24), skip 0..59")
-    words = CHAPTERS[uid - 1]["wordCount"]
+    chapters = chapters_of(data.get("bookId"))
+    index = next((i for i, c in enumerate(chapters) if c["chapterUid"] == uid), None)
+    if index is None or not 0 <= paragraph <= lines or not 0 <= skip < 60:
+        raise ValueError("chapterUid of the book (1..6; long serial 1001..1120), paragraph 0 (chapter start)..18 "
+                         "(TXT: 24), skip 0..59")
+    words = chapters[index]["wordCount"]
     if is_txt(data.get("bookId")):
         text = chapter_text(uid)
         at = 0 if paragraph == 0 else text.index(f"　　{TXT_LINE}这是第{uid}章的第{paragraph}行") + skip
@@ -270,9 +273,9 @@ def seeded_progress(data):
         before = len(visible_from(source[:co], body, 10 ** 6)) if co else 0
         total = len(visible_from(source, body, 10 ** 6))
         summary = visible_from(source, co or body)
-    read = (uid - 1) * words + round(words * before / total)
-    return dict(chapterUid=uid, chapterIdx=uid, chapterOffset=co, summary=summary,
-                progress=100 * read // (words * len(CHAPTERS)), updateTime=int(time.time()))
+    read = sum(c["wordCount"] for c in chapters[:index]) + round(words * before / total)
+    return dict(chapterUid=uid, chapterIdx=chapters[index]["chapterIdx"], chapterOffset=co, summary=summary,
+                progress=100 * read // sum(c["wordCount"] for c in chapters), updateTime=int(time.time()))
 
 
 def annotation(uid):
