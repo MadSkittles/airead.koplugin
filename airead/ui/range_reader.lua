@@ -17,6 +17,7 @@ local PluginUtil = require("airead.lib.plugin_util")
 local RangeFiles = require("airead.lib.range_files")
 local RangePlan = require("airead.lib.range_plan")
 local ReaderAnchor = require("airead.lib.reader_anchor")
+local StandbyGuard = require("airead.lib.standby_guard")
 local WeRead = require("airead.lib.protocol")
 local logger = require("airead.lib.logger")
 
@@ -194,13 +195,16 @@ function M:openWeReadChapter(book, chapter, opts)
     local book_id = record.book_id or record.bookId
     local job = Downloader.rangeJob(book_id)
     -- Downloaded: open it (once more through here; a chapter that could not be fetched stops
-    -- there instead of being downloaded again).
+    -- there instead of being downloaded again). A download can end while the Kindle shows its
+    -- lock screen: nothing opens over it, the chapter waits until the device is awake.
     local reopen = function(ok, reason)
-        if not ok then return failed(reason) end
-        local next_opts = {}
-        for key, value in pairs(opts) do next_opts[key] = value end
-        next_opts.retried = true
-        UIManager:scheduleIn(0.1, function() self:openWeReadChapter(record, chapter, next_opts) end)
+        StandbyGuard.when_awake(function()
+            if not ok then return failed(reason) end
+            local next_opts = {}
+            for key, value in pairs(opts) do next_opts[key] = value end
+            next_opts.retried = true
+            UIManager:scheduleIn(0.1, function() self:openWeReadChapter(record, chapter, next_opts) end)
+        end)
     end
     if job and job_has(job, uid) then
         if self.downloader:promoteRange(book_id, reopen) then return true end
@@ -319,7 +323,10 @@ function M:maybeReadAhead()
             if ok then
                 self._read_ahead_failed_at = nil
                 if type(value) == "table" and (tonumber(value.fetched) or 0) > 0 and self.showPrefetchNotice then
-                    self:showPrefetchNotice(T(_("Downloaded the next %1 chapters of %2"), value.fetched, title), 1)
+                    -- Not over the lock screen (the read-ahead goes on while the Kindle is locked).
+                    StandbyGuard.when_awake(function()
+                        self:showPrefetchNotice(T(_("Downloaded the next %1 chapters of %2"), value.fetched, title), 1)
+                    end)
                 end
             elseif value ~= "manual_download" and value ~= "busy" then
                 self._read_ahead_failed_at = os.time()
@@ -381,7 +388,9 @@ function M:downloadChapterRange(book, chapters, first, last, on_done)
             return finish(true)
         end
         self.downloader:startRange(record, chapters, plan, {
-            on_complete = function(ok, value)
+            -- The list refreshed and the question asked once the device is awake (not over
+            -- the lock screen).
+            on_complete = function(ok, value) StandbyGuard.when_awake(function()
                 finish(ok)
                 if not ok then return end
                 local opened = chapters[first]
@@ -392,7 +401,7 @@ function M:downloadChapterRange(book, chapters, first, last, on_done)
                     ok_callback = function() self:openWeReadChapter(record, opened) end,
                     cancel_text = _("Close"),
                 })
-            end,
+            end) end,
         })
     end
     local planning = RangeFiles.with_waiting(record)

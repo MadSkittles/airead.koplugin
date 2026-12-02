@@ -295,9 +295,9 @@ downloader:_step({
     open_on_complete = true, started_at = 999,
 })
 eq(opened, nil, "nothing opens over the lock screen")
-eq(#scheduled, 1, "the book waits for the device to wake")
+eq(#scheduled, 2, "the shelf's cached marks and the book wait for the device to wake")
 device.screen_saver_mode = false
-table.remove(scheduled, 1)()
+while #scheduled > 0 do table.remove(scheduled, 1)() end
 eq(opened, "/cache/book/chapter-22.epub", "opened once awake")
 
 -- A free-form error is logged as "error" with its kind, never its text (it may name a path).

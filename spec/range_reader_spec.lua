@@ -9,13 +9,16 @@ local function expect(condition, message)
     if not condition then error(message or ("check " .. checks .. " failed"), 2) end
 end
 
-local scheduled, events = {}, {}
+local scheduled, events, shown = {}, {}, {}
+-- The Kindle's lock screen (Device.screen_saver_mode): nothing may appear over it.
+local device = { screen_saver_mode = false }
+package.preload["device"] = function() return device end
 package.preload["ui/event"] = function()
     return { new = function(_self, name, ...) return { name = name, args = { ... } } end }
 end
 package.preload["ui/uimanager"] = function()
     return { scheduleIn = function(_self, _delay, fn) scheduled[#scheduled + 1] = fn end,
-        show = function() end, close = function() end }
+        show = function(_self, widget) shown[#shown + 1] = widget end, close = function() end }
 end
 package.preload["ui/widget/confirmbox"] = function() return { new = function(_self, o) return o end } end
 local rendered = {}
@@ -174,5 +177,45 @@ files["/q/c4.epub"] = true
 starts = {}
 expect(host:readAheadAfter(legacy, chapters, 3) and starts[1].plan.files[1].first == 5
     and starts[1].plan.files[1].last == 13, "after the chapter files there: 5..13")
+
+-- A download that ends while the Kindle shows its lock screen opens nothing over it (as the
+-- downloader's own messages, airead.lib.standby_guard): the chapter opens once it is awake.
+opened, starts, scheduled = {}, {}, {}
+host.ui.document.file = "/q/other.epub"
+host:openWeReadChapter(book, chapters[55])
+device.screen_saver_mode = true
+starts[1].options.on_complete(true, { files = {} })
+table.remove(scheduled, 1)()
+expect(#opened == 0 and #scheduled == 1, "locked: it waits")
+device.screen_saver_mode = false
+book.cached_ranges[#book.cached_ranges + 1] = { path = "/q/庆余年 - range-3.epub", name = "range-3", uids = { "1055" } }
+files["/q/庆余年 - range-3.epub"] = true
+table.remove(scheduled, 1)()
+table.remove(scheduled, 1)()
+expect(opened[#opened] == "/q/庆余年 - range-3.epub", "awake: the chapter opens")
+-- The read-ahead's message waits too.
+local notices = {}
+host.showPrefetchNotice = function(_self, text) notices[#notices + 1] = text end
+starts, scheduled = {}, {}
+host.ui.document.file = range_path
+host._range_document, host._read_ahead_fragment, host._read_ahead_failed_at = nil, nil, nil
+host._range_opened = { path = range_path, at = os.time() - 5 }
+xpointer = "/body/DocFragment[9]/body/p[1]"
+host:maybeReadAhead()
+device.screen_saver_mode = true
+starts[1].options.on_complete(true, { fetched = 10, files = {} })
+expect(#notices == 0, "locked: no message")
+device.screen_saver_mode = false
+table.remove(scheduled, 1)()
+expect(#notices == 1, "awake: the message")
+-- 下载章节范围: the question "read now?" waits as well.
+starts, scheduled, shown = {}, {}, {}
+host:downloadChapterRange(book, chapters, 21, 23)
+device.screen_saver_mode = true
+starts[1].options.on_complete(true, { fetched = 3 })
+expect(#shown == 0, "locked: no question")
+device.screen_saver_mode = false
+table.remove(scheduled, 1)()
+expect(#shown == 1 and shown[1].ok_callback, "awake: read now?")
 
 print(("range_reader_spec: %d checks"):format(checks))

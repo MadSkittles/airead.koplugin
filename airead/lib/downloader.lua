@@ -108,8 +108,8 @@ end
 --   require_login(cookie, api_key), run_online_task(label, fn),
 --   background_worker,                         -- host framework
 -- }
--- Callbacks that show something or open a book.
-local AWAKE_CALLBACKS = { "show_info", "show_transient", "open_file" }
+-- Callbacks that show something or open a book (the shelf's cached marks repaint it).
+local AWAKE_CALLBACKS = { "show_info", "show_transient", "open_file", "refresh_shelf" }
 
 function Downloader:new(o)
     o = o or {}
