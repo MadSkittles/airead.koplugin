@@ -14,7 +14,7 @@ package.preload["airead.lib.logger"] = function()
     return quiet
 end
 package.preload["airead.lib.protocol"] = function() return { is_mp_book = function() return false end } end
-package.preload["ui/uimanager"] = function() return { scheduleIn = function() end } end
+package.preload["ui/uimanager"] = function() return { scheduleIn = function() end, tickAfterNext = function() end } end
 package.preload["airead.lib.plugin_util"] = function()
     return {
         tr = function(text) return text end, T = function(text) return text end, display_error = tostring,

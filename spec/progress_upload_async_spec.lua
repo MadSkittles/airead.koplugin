@@ -94,23 +94,36 @@ local function closing_reader(values)
     return sync, calls
 end
 
--- The close hands the upload over and returns; the position waits until the answer.
+-- The close returns at once; the position waits until the answer. The upload is handed over
+-- once the screen after the book (the App, the file browser) has been painted: started before,
+-- its process took the CPU from getting there (a Kindle has one core). Two ticks: KOReader
+-- paints between the tick that shows that screen and the next one.
 local values = { sync = { upload_on_close = true }, books = { book = { book_id = "book", title = "Book" } } }
 local reader, reader_calls = closing_reader(values)
 reader:on_close_document()
+expect(#reader_calls.handed_over == 0, "nothing started while the book closes")
+expect(values.books.book.pending_upload_position ~= nil, "the position waits for the answer")
+expect(#reader_calls.scheduled == 1 and reader_calls.scheduled[1].delay == 0, "the next tick")
+table.remove(reader_calls.scheduled, 1).callback()
+expect(#reader_calls.handed_over == 0, "not in the tick that shows the next screen")
+expect(#reader_calls.scheduled == 1 and reader_calls.scheduled[1].delay == 0, "the tick after its paint")
+
+-- Meanwhile the file manager's instance flushes what waits (1.5 s after the App opens): the
+-- position on its way is not sent again, before or after it is handed over.
+local manager, manager_calls = instance(values)
+local summary
+manager:flush_pending(function(result) summary = result end)
+expect(manager_calls.sent_here == 0 and #manager_calls.handed_over == 0, "the waiting upload is not sent twice")
+expect(summary and summary.kept == 1 and summary.sent == 0, "it is counted as waiting")
+
+table.remove(reader_calls.scheduled, 1).callback()
 expect(#reader_calls.handed_over == 1, "the upload went to the child process")
 expect(reader_calls.sent_here == 0, "nothing was sent from KOReader's thread")
 local upload = reader_calls.handed_over[1]
 expect(upload and upload.book_id == "book" and upload.elapsed == 0, "the book's position, no reading time")
-expect(values.books.book.pending_upload_position ~= nil, "the position waits for the answer")
-
--- Meanwhile the file manager's instance flushes what waits (1.5 s after the App opens): the
--- position on its way is not sent again.
-local manager, manager_calls = instance(values)
-local summary
 manager:flush_pending(function(result) summary = result end)
 expect(manager_calls.sent_here == 0 and #manager_calls.handed_over == 0, "the running upload is not sent twice")
-expect(summary and summary.kept == 1 and summary.sent == 0, "it is counted as waiting")
+expect(summary and summary.kept == 1 and summary.sent == 0, "still counted as waiting")
 
 -- The answer: accepted. The position is in the cloud and no longer waits.
 upload.on_done(true, { accepted = true })
@@ -125,6 +138,7 @@ expect(summary.kept == 0 and manager_calls.sent_here == 0, "nothing left to flus
 values = { sync = { upload_on_close = true }, books = { book = { book_id = "book", title = "Book" } } }
 reader, reader_calls = closing_reader(values)
 reader:on_close_document()
+run_scheduled(reader_calls)
 reader_calls.handed_over[1].on_done(false, { error = "server said no", error_kind = "server" })
 expect(values.books.book.pending_upload_position ~= nil, "a refused position keeps waiting")
 expect(values.books.book.last_sync_error == "server said no", "the reason is kept")
@@ -142,6 +156,7 @@ expect(summary and summary.sent == 1 and values.books.book.pending_upload_positi
 values = { sync = { upload_on_close = true }, books = { book = { book_id = "book", title = "Book" } } }
 reader, reader_calls = closing_reader(values)
 reader:on_close_document()
+run_scheduled(reader_calls)
 reader_calls.handed_over[1].on_done(false, { error = "read_report_busy", error_kind = "busy" })
 expect(#reader_calls.handed_over == 1 and #reader_calls.scheduled == 1, "tried again later")
 run_scheduled(reader_calls)
@@ -223,6 +238,7 @@ local plain, plain_calls = instance(values, { no_async = true })
 plain.verified, plain.current_book_id = true, "book"
 plain.local_position, plain.dirty = position("book", 22, 150, 25), true
 plain:on_close_document()
+run_scheduled(plain_calls)
 expect(plain_calls.sent_here == 1 and values.books.book.pending_upload_position == nil, "sent from here")
 
 print(string.format("progress_upload_async_spec: %d checks, %d failure(s)", checks, failures))

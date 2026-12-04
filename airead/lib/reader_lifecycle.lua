@@ -205,9 +205,27 @@ function M:onPosUpdate()
     if self._refreshAnnotationOverlay then self:_refreshAnnotationOverlay() end
 end
 
+--- KOReader reads input only between its tasks and paints: taps made while a book closes (seconds
+-- on a Kindle) wait, then land on what replaced it. The toolbar's ← is where the App's first tab
+-- (书城) is, and a restored details page has its ← there too. Two ticks on, after the paint of
+-- what the next tick showed, input is held off for KOReader's usual moment after a new screen
+-- (true: 0.8 s on e-ink): the taps that queued up are read then, and dropped.
+local function drop_taps_made_while_closing()
+    local ok, Device = pcall(require, "device")
+    local input = ok and type(Device) == "table" and Device.input or nil
+    UIManager:tickAfterNext(function()
+        if input and input.inhibitInputUntil then
+            input:inhibitInputUntil(true)
+        elseif UIManager.discardEvents then -- KOReader before Input:inhibitInputUntil
+            UIManager:discardEvents(true)
+        end
+    end)
+end
+
 function M:onCloseDocument()
     -- Remembered for the App opened next (how long the whole way back took).
     local started = Diagnostics.mark("close")
+    drop_taps_made_while_closing()
     local closing_file = self.ui and self.ui.document and self.ui.document.file
     if self.teardownWeReadReaderChrome then self:teardownWeReadReaderChrome() end
     -- Capture the immutable local position while the document is still alive.

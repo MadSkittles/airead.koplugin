@@ -691,7 +691,8 @@ function ProgressSync:_apply_remote(remote, context, options)
     return true
 end
 
-function ProgressSync:_upload_snapshot(position, reason, show_result)
+--- options.after_next_paint: start once KOReader has painted the screen that comes next.
+function ProgressSync:_upload_snapshot(position, reason, show_result, options)
     if type(position) ~= "table" then return false end
     local book_id = tostring(position.book_id or self.current_book_id or "")
     if book_id == "" or self.uploading then return false end
@@ -778,16 +779,25 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
             end
         end
     end
-    -- An upload nobody waits for (suspend, close, interval) is quiet background work: no
-    -- offline notice, no name lookup on KOReader's thread (it froze a Kindle woken offline).
-    local started = self.run_online("progress_upload", attempt,
-        not show_result and { silent_offline = true, background = true } or nil)
-    if not started then
-        UPLOADS_RUNNING[book_id] = nil
-        self.uploading = false
-        self.state = "offline"
+    local function start()
+        -- An upload nobody waits for (suspend, close, interval) is quiet background work: no
+        -- offline notice, no name lookup on KOReader's thread (it froze a Kindle woken offline).
+        local started = self.run_online("progress_upload", attempt,
+            not show_result and { silent_offline = true, background = true } or nil)
+        if not started then
+            UPLOADS_RUNNING[book_id] = nil
+            self.uploading = false
+            self.state = "offline"
+        end
+        return started == true
     end
-    return started == true
+    if options and options.after_next_paint then
+        -- Two ticks (KOReader's tickAfterNext): the paint of what the next tick shows comes in
+        -- between. Until then the position waits as pending, counted as on its way.
+        self.scheduler:scheduleIn(0, function() self.scheduler:scheduleIn(0, start) end)
+        return true
+    end
+    return start()
 end
 
 function ProgressSync:_keep_local(local_position, remote, options)
@@ -1459,7 +1469,9 @@ function ProgressSync:on_close_document()
             self.dirty = true
         end
         if self.dirty then
-            self:_upload_snapshot(position, "document_close", false)
+            -- Started now, the upload's process would take the CPU from showing the App or the
+            -- file browser (a Kindle has one core): it waits until that has been painted.
+            self:_upload_snapshot(position, "document_close", false, { after_next_paint = true })
         end
     end
     self.generation = self.generation + 1

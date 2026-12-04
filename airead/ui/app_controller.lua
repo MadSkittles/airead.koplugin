@@ -86,28 +86,41 @@ function M:suspendAiReadAppForReading()
     end
 end
 
---- Bring the App back on the file manager after a book opened from it is closed.
+--- Bring the App back on the file manager after a book opened from it is closed. This plugin
+-- instance is created with the file manager; onShow below does it once KOReader shows that, the
+-- next tick in case the event never comes.
 function M:maybeReopenAiReadApp()
+    if not AppState.reopen_tab or not self.ui or self.ui.document then return end
+    UIManager:nextTick(function() self:reopenAiReadApp() end)
+end
+
+--- KOReader tells the file manager it is shown (Show) before painting it. The App put on it now
+-- is painted instead (it covers the screen). Opened a tick later, the file manager was painted
+-- and refreshed first whenever the book closed from a task (the reading toolbar's ← runs on the
+-- next tick): a second full refresh on the way back.
+function M:onShow()
+    if self.ui and not self.ui.document then self:reopenAiReadApp() end
+end
+
+function M:reopenAiReadApp()
     if not AppState.reopen_tab or not self.ui or self.ui.document then return end
     local tab, pages = AppState.reopen_tab, AppState.reopen_pages
     AppState.reopen_tab, AppState.reopen_pages = nil, nil
-    UIManager:nextTick(function()
-        self:openAiReadApp(tab)
-        local shell = self.app_shell
-        if not shell or type(pages) ~= "table" or #pages == 0 then return end
-        -- The pages belong to the plugin instance of the file manager that opened the book; this
-        -- is a new one. Pages that reach the plugin through view.host follow it; a page without
-        -- (a generic list whose rows were built by the old instance) ends the restored pages.
-        for _i, view in ipairs(pages) do
-            if type(view) ~= "table" or view.host == nil then break end
-            view.host = self
-            shell.stack[#shell.stack + 1] = view
-        end
-        if #shell.stack == 0 then return end
-        local view = shell:currentView()
-        if view and view.onShow then view:onShow(shell) end
-        shell:refresh("flashui")
-    end)
+    self:openAiReadApp(tab)
+    local shell = self.app_shell
+    if not shell or type(pages) ~= "table" or #pages == 0 then return end
+    -- The pages belong to the plugin instance of the file manager that opened the book; this
+    -- is a new one. Pages that reach the plugin through view.host follow it; a page without
+    -- (a generic list whose rows were built by the old instance) ends the restored pages.
+    for _i, view in ipairs(pages) do
+        if type(view) ~= "table" or view.host == nil then break end
+        view.host = self
+        shell.stack[#shell.stack + 1] = view
+    end
+    if #shell.stack == 0 then return end
+    local view = shell:currentView()
+    if view and view.onShow then view:onShow(shell) end
+    shell:refresh("flashui")
 end
 
 ------------------------------------------------------------------------------

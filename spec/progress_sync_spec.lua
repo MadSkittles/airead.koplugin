@@ -333,6 +333,7 @@ test("pages turned before the cloud answered: no jump in the middle of reading",
     eq(#f.jumps, 0, "the reader stays")
     eq(#f.uploads, 0, "nothing sent yet")
     f.sync:on_close_document()
+    f.drain() -- handed over once the screen after the book has been painted
     eq(#f.uploads, 1, "it goes up on close")
 end)
 
@@ -379,6 +380,7 @@ test("page change uploads once on close", function()
     f.sync:on_page_update()
     eq(f.sync:status().dirty, true, "page change marks dirty")
     f.sync:on_close_document()
+    f.drain() -- handed over once the screen after the book has been painted
     eq(#f.uploads, 1, "close uploads once")
     eq(f.uploads[1].percent, 50, "close uploads current percent")
     eq(f.uploads[1].chapter_uid, 33, "close uploads current chapter")

@@ -34,10 +34,11 @@ local settings = {
     is_cookie_configured = function() return true end,
 }
 local handed_over = {}
+local ticks = {}
 local sync = ProgressSync:new{
     settings = settings,
     client = {},
-    scheduler = { scheduleIn = function() end },
+    scheduler = { scheduleIn = function(_self, _delay, callback) ticks[#ticks + 1] = callback end },
     get_document = function() return nil end,
     detect_book = function() return nil end,
     get_book = function() return nil end,
@@ -67,6 +68,8 @@ expect(patches[1] and patches[1].book_id == "book" and patches[1].patch.last_loc
 expect(patches[2] and patches[2].patch.pending_upload_position.percent == 25
     and patches[2].patch.pending_upload_reason == "document_close", "what waits")
 
+-- Handed over once the screen after the book has been painted (two ticks on).
+while #ticks > 0 do table.remove(ticks, 1)() end
 handed_over[1](true, { accepted = true })
 expect(collection_uses == 0, "nor does the answer")
 local answer = patches[3] and patches[3].patch

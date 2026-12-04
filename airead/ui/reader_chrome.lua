@@ -878,6 +878,9 @@ function M:chromeState()
 end
 
 function M:chromeExit()
+    -- Once: the toolbar's ← runs on the next tick, so two taps read together (made while
+    -- KOReader was busy) give two, and KOReader's onHome reads the closed reader's document.
+    if not (self.ui and self.ui.document) then return end
     self:stopWeReadAutoTurn()
     -- onHome = close + show the file browser (where the App reopens on its tab); a bare
     -- onClose would leave nothing on screen when the book was opened at start-up.
