@@ -81,6 +81,15 @@ function UpdaterUI:available_version()
     return self.updater:available_version()
 end
 
+--- The update channel, "release" or "pre-release" (airead.lib.updater).
+function UpdaterUI:channel()
+    return self.updater:channel()
+end
+
+function UpdaterUI:set_channel(channel)
+    self.updater:set_channel(channel)
+end
+
 function UpdaterUI:_run_subprocess(message, task, callback, trap_widget)
     local ok_trapper, Trapper = pcall(require, "ui/trapper")
     if ok_trapper and Trapper and Trapper.wrap and not coroutine.running() then
