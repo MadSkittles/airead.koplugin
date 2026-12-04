@@ -1,4 +1,5 @@
--- Focused tests for paginated chapter actions and visible multi-selection state.
+-- Focused tests for paginated chapter actions and the 下载章节范围 picker: tap the first and the
+-- last chapter, the chapters between are downloaded into one file.
 
 package.path = "./?.lua;" .. package.path
 
@@ -95,8 +96,8 @@ local host = {
         shown[#shown + 1] = { title = title, items = items, options = options }
         return fake_menu
     end,
-    confirmAndDownloadChapters = function(_self, _book, _targets, _suffix, options)
-        downloaded_options = options
+    downloadChapterRange = function(_self, _book, _chapters, first, last, on_done)
+        downloaded_options = { first = first, last = last, on_done = on_done }
     end,
     showTransientInfo = function() end,
     openChapter = function(_self, _book, chapter, on_downloaded)
@@ -134,40 +135,41 @@ host:showChapterDownloadSelection(book, chapters, function()
     host:showChapterList(book)
 end)
 local selection_menu = shown[1]
-expect(selection_menu.items[1].text_func() == "[Download] Selected chapters (0)",
+expect(selection_menu.items[1].text_func() == "Tap the first and the last chapter to download",
     "selection page starts with a distinct download action")
-expect(selection_menu.items[6].text_func() == "[Download] Selected chapters (0)",
+expect(selection_menu.items[6].text_func() == selection_menu.items[1].text_func(),
     "download action repeats at the top of the second page")
 
+-- Rows 2..5 are chapters 1..4; row 7 (second page) is chapter 5.
+selection_menu.items[3].callback()
+expect(selection_menu.items[3].text_func():find("[✓]", 1, true) == 1
+    and selection_menu.items[3].mandatory_func() == "First", "the first chapter of the range")
+expect(selection_menu.items[1].text_func() == "[Download] Chapters 2–2 (1)", "one chapter so far")
+selection_menu.items[7].callback()
+expect(selection_menu.items[7].mandatory_func() == "Last" and selection_menu.items[4].text_func():find("[✓]", 1, true) == 1
+    and selection_menu.items[2].text_func():find("[  ]", 1, true) == 1, "the chapters between are in it")
+expect(selection_menu.items[1].text_func() == "[Download] Chapters 2–5 (4)", "the range")
 selection_menu.items[2].callback()
-expect(selection_menu.items[2].text_func():find("[✓]", 1, true) == 1,
-    "selected chapter gets an explicit visible marker")
-expect(selection_menu.items[2].mandatory_func() == "Selected",
-    "selected chapter gets a visible right-side status")
-expect(selection_menu.items[1].text_func() == "[Download] Selected chapters (1)",
-    "download action count updates after selection")
-
+expect(selection_menu.items[1].text_func() == "[Download] Chapters 1–1 (1)", "a third tap starts again")
 selection_menu.items[2].callback()
-expect(selection_menu.items[2].text_func():find("[  ]", 1, true) == 1,
-    "tapping a selected chapter removes its marker")
-expect(selection_menu.items[1].text_func() == "[Download] Selected chapters (0)",
-    "download action count decreases after deselection")
-selection_menu.items[2].callback()
+expect(selection_menu.items[1].text_func() == "Tap the first and the last chapter to download",
+    "tapping the first chapter again clears it")
+selection_menu.items[5].callback()
+selection_menu.items[3].callback()
+expect(selection_menu.items[1].text_func() == "[Download] Chapters 2–4 (3)", "picked backwards")
 
 selection_menu.items[1].callback()
-expect(downloaded_options and downloaded_options.separate_chapters == true,
-    "multi-selection starts a separate-chapter download")
-expect(downloaded_options.offer_read == nil,
-    "multi-selection preserves the read-after-download prompt")
+expect(downloaded_options and downloaded_options.first == 2 and downloaded_options.last == 4,
+    "the range is downloaded into one file")
+expect(closed == 1, "the picker closes")
 existing_files["/cache/chapter-1.epub"] = true
 persisted_books["book-1"] = {
     cached_chapters = { ["1"] = "/cache/chapter-1.epub" },
 }
-downloaded_options.on_complete(true)
-expect(closed == 1 and returned_to_parent,
-    "successful multi-download closes selection and returns to parent list")
+downloaded_options.on_done(true)
+expect(returned_to_parent, "a successful download returns to the parent list")
 expect(catalog_view_data.chapters[1].status == "Cached",
-    "successful multi-download refreshes cached chapter status")
+    "a successful download refreshes cached chapter status")
 
 print(string.format(
     "chapter_list_ui_spec: %d checks, %d failure(s)", checks, failures))

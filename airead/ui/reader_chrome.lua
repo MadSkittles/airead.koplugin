@@ -89,12 +89,15 @@ function M:setupWeReadReaderChrome(book_id, opts)
             overrides = { "tap_backward" },
         },
     })
-    -- "(<)" in the top bar closes the book (only while the top bar is shown).
+    -- "(<)" in the top bar closes the book (only while the top bar is shown). The zone is KOReader's
+    -- whole top-left corner (1/8 of the screen down): the top 4% alone was less than the bar (on a
+    -- 1072x1448 Kindle the bar is 75 px, the icon 12..63, 4% 58), and the taps below went to
+    -- KOReader's corner gesture (toggle page flipping, nothing for an EPUB) and did nothing.
     self.ui:registerTouchZones({
         {
             id = "airead_chrome_topbar_back",
             ges = "tap",
-            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 0.04 },
+            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 1 / 8 },
             handler = function() return self:onAiReadTopBarBack() end,
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
@@ -664,6 +667,15 @@ function M:uninstallWeReadFooter()
     end
 end
 
+-- The book percentage's chapter fields in `ctx` (airead.lib.app.reading_model.book_percent).
+local function chapter_fields(ctx, chapter)
+    if not chapter then return end
+    ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
+    if chapter.range then
+        ctx.range_first, ctx.range_count = chapter.range.first, chapter.range.last - chapter.range.first + 1
+    end
+end
+
 -- The chapter context of the footer's percent, worked out once per document (false: none, e.g.
 -- a local book: its own pages count).
 function M:chromeFooterChapter()
@@ -680,10 +692,7 @@ function M:chromeFooterRightText(page, count, status)
     if status.page then parts[#parts + 1] = string.format("%d / %d", page, count) end
     if status.percent then
         local ctx = { page = page, page_count = count }
-        local chapter = self:chromeFooterChapter()
-        if chapter then
-            ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
-        end
+        chapter_fields(ctx, self:chromeFooterChapter())
         parts[#parts + 1] = ReadingModel.percent_text(ReadingModel.book_percent(ctx))
     end
     return table.concat(parts, "  ")
@@ -796,6 +805,7 @@ end
 
 function M:chromeBook()
     if not self._chrome_book_id then return nil end
+    if self.settings.get_book then return self.settings:get_book(self._chrome_book_id) end
     return self.settings:get("books", {})[tostring(self._chrome_book_id)]
 end
 
@@ -826,20 +836,29 @@ function M:chromeChapterContext()
     if not (book and doc) then return nil end
     local chapters = self:ensureChaptersLoaded(book)
     if type(chapters) ~= "table" or #chapters == 0 then return nil end
-    local index, _chapter, full_book = self:getChapterInfoFromFile(book, doc.file)
-    return { index = index, count = #chapters, full_book = full_book, chapters = chapters, book = book }
+    local index, _chapter, full_book, range = self:getChapterInfoFromFile(book, doc.file)
+    if range and self.rangeCurrentIndex then
+        -- A 章节版 file: the chapter at the top of the page, as for one chapter per file.
+        index = self:rangeCurrentIndex({ range = range })
+        full_book = false
+    end
+    return { index = index, count = #chapters, full_book = full_book, chapters = chapters, book = book,
+        range = range }
 end
+
 
 function M:chromeState()
     local doc = self.ui.document
     local page, page_count = self.ui:getCurrentPage() or 1, doc:getPageCount() or 1
     local ctx = { page = page, page_count = page_count }
     local chapter = self:chromeChapterContext()
-    if chapter then
-        ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
-    end
+    chapter_fields(ctx, chapter)
     local percent = ReadingModel.book_percent(ctx)
     local total_pages = (ctx.full_book or not ctx.chapter_count) and page_count or page_count * ctx.chapter_count
+    if ctx.range_count and ctx.chapter_count then
+        -- A 章节版 file: its pages are those of range_count chapters.
+        total_pages = math.floor(page_count / ctx.range_count * ctx.chapter_count)
+    end
     local speed = self.ui.statistics and tonumber(self.ui.statistics.avg_time)
     local info = self._chrome_readinfo or {}
     local settings = chrome_settings(self)
@@ -856,10 +875,15 @@ function M:chromeState()
             or ((not chapter or chapter.full_book) and percent >= 95) or false,
         finished = self._chrome_local and self:chromeLocalFinished()
             or (not self._chrome_local and self:chromeWeReadFinished()),
+        -- 下载章节 for a WeRead book read chapter by chapter (a full book has them all).
+        download_chapters = not self._chrome_local and chapter ~= nil and not chapter.full_book or false,
     }
 end
 
 function M:chromeExit()
+    -- Once: the toolbar's ← runs on the next tick, so two taps read together (made while
+    -- KOReader was busy) give two, and KOReader's onHome reads the closed reader's document.
+    if not (self.ui and self.ui.document) then return end
     self:stopWeReadAutoTurn()
     -- onHome = close + show the file browser (where the App reopens on its tab); a bare
     -- onClose would leave nothing on screen when the book was opened at start-up.
@@ -906,6 +930,7 @@ function M:chromeAdjacentChapter(delta)
         self:showTransientInfo(delta > 0 and _("Already the last chapter") or _("Already the first chapter"), 2)
         return
     end
+    -- Inside a 章节版 file this goes to the chapter in it; past its ends, to the next file.
     self:appOpenChapterNow(chapter.book, target)
 end
 
@@ -1124,9 +1149,9 @@ end
 
 ------------------------------------------------------------------------------
 -- 段间距 / 首行缩进: CSS appended to KOReader's style tweaks for WeRead books, so every
--- stylesheet rebuild keeps it. Values are per book; the last change is the default for
--- new books. Installed from onReadSettings (before the first render): applying CSS
--- after the book is ready can make KOReader reload the document over and over.
+-- stylesheet rebuild keeps it. Values are per book; a long press on the row makes one the
+-- default for new books. Installed from onReadSettings (before the first render): applying
+-- CSS after the book is ready can make KOReader reload the document over and over.
 
 function M:chromeTypesetValues()
     local defaults = chrome_settings(self).typeset_defaults
@@ -1143,6 +1168,8 @@ function M:chromeTypesetValues()
     }
 end
 
+--- This book's 段间距 / 首行缩进 (a long press makes a value the default for new books:
+--- chromeSetTypesetDefault).
 function M:chromeSetTypesetValue(key, value)
     local doc_settings = self.ui and self.ui.doc_settings
     if doc_settings then
@@ -1151,12 +1178,54 @@ function M:chromeSetTypesetValue(key, value)
         book[key] = value
         doc_settings:saveSetting("airead_typeset", book)
     end
+    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
+end
+
+local function save_typeset_default(self, key, value)
     local settings = chrome_settings(self)
     settings.typeset_defaults = type(settings.typeset_defaults) == "table" and settings.typeset_defaults or {}
     settings.typeset_defaults[key] = value
     self.settings:set("reader_chrome", settings)
     self.settings:flush()
-    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
+end
+
+-- KOReader's own defaults for new books, as a long press in its bottom menu writes them: the
+-- crengine option under the "copt_" prefix (read by Configurable:loadDefaults).
+local KOREADER_DEFAULTS = {
+    font_size = { "copt_font_size" },
+    font_base_weight = { "copt_font_base_weight" },
+    line_spacing = { "copt_line_spacing" },
+    h_margins = { "copt_h_page_margins", pair = true },
+    v_margins = { "copt_t_page_margin", "copt_b_page_margin" },
+}
+
+--- Long press on a 排版 row: its value (the one shown, a tap still waiting included) becomes
+--- the default for books opened for the first time; books already opened keep theirs.
+--- Returns the row's label and the value as shown, for the message.
+function M:chromeSetTypesetDefault(key)
+    if key == "indent" then
+        local on = self:chromeIndentOn()
+        save_typeset_default(self, "indent", on)
+        return _("First-line indent"), on and _("On") or _("Off")
+    end
+    for _i, spec in ipairs(TYPESET) do
+        if spec.key == key then
+            local conf = self.ui.document.configurable or {}
+            local pending = self._typeset_pending or {}
+            local value = pending[key] or tonumber(typeset_value(conf, spec, self)) or spec.min
+            if spec.css then
+                save_typeset_default(self, key, value)
+            else
+                local targets = KOREADER_DEFAULTS[key]
+                for _j, setting in ipairs(targets) do
+                    G_reader_settings:saveSetting(setting, targets.pair and { value, value } or value)
+                end
+            end
+            local text = spec.css and string.format("%g", value)
+                or (string.format(spec.step < 1 and "%.1f" or "%d", value):gsub("%.0$", ""))
+            return _(spec.label), text .. (spec.suffix or "")
+        end
+    end
 end
 
 function M:chromeIndentOn()

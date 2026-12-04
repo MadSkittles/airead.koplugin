@@ -7,6 +7,7 @@ local Menu = require("ui/widget/menu")
 local UIManager = require("ui/uimanager")
 
 local Crypto = require("airead.lib.crypto")
+local Diagnostics = require("airead.lib.diagnostics")
 local ErrorText = require("airead.lib.error_text")
 local PluginUtil = require("airead.lib.plugin_util")
 local _ = PluginUtil.tr
@@ -153,9 +154,39 @@ function M:showOffline(label)
     self:showInfo(T(_("%1 failed:\n%2"), label, _("No network connection. Please connect Wi-Fi and try again.")))
 end
 
+-- An online check that takes this long is written to the diagnostics log even when it passed.
+local SLOW_ONLINE_CHECK_SECONDS = 2
+
+--- Whether background work may use the network now, without waiting: the link, then a recent
+--- answer of airead.lib.net_probe (its name lookup runs in a child process). A mock server on the
+--- LAN has no name to look up: the link decides.
+function M:backgroundNetworkReady()
+    if not self:isNetworkConnected() then return false end
+    if self.settings and self.settings.mock_endpoint then return true end
+    return require("airead.lib.net_probe").usable()
+end
+
+--- options.silent_offline: no offline notice; options.task: a code for the diagnostics log;
+--- options.background: work nobody waits for (sync, checks): it never makes KOReader wait on a
+--- name lookup (backgroundNetworkReady) and counts as offline until the network is known usable.
 function M:runOnlineTask(label, callback, delay, options)
-    if not self:isNetworkOnline() then
+    local task = options and options.task
+    local asked_at = os.time()
+    local online
+    if options and options.background then
+        online = self:backgroundNetworkReady()
+    else
+        online = self:isNetworkOnline()
+    end
+    local waited = os.time() - asked_at
+    -- The check looks a host name up on KOReader's own thread: a slow one froze the reader.
+    if not online or waited >= SLOW_ONLINE_CHECK_SECONDS then
+        Diagnostics.record("online_check", { result = online == true, seconds = waited, task = task,
+            background = options and options.background or nil })
+    end
+    if not online then
         if not (options and options.silent_offline) then
+            Diagnostics.record("offline_notice", { task = task })
             self:showOffline(label)
         end
         return false
@@ -163,6 +194,7 @@ function M:runOnlineTask(label, callback, delay, options)
     UIManager:scheduleIn(delay or 0.1, function()
         local ok, err = xpcall(callback, debug.traceback)
         if not ok then
+            Diagnostics.record("task_failed", { task = task, kind = ErrorText.kind(err) or "error" })
             self:closeBusy()
             logger.err("network task failed:", label, log_error(err))
             self:showNetworkFailure(label, err, function() self:runOnlineTask(label, callback, delay, options) end)

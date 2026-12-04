@@ -591,7 +591,9 @@ function Content.cleanup_stale_downloads(settings)
                 if name:match("^%.weread%-download%-%d+%-%d+$") then
                     local cleaned = remove_tree(dir .. "/" .. name)
                     if cleaned then removed = removed + 1 end
-                elseif name:match("%.epub%.part$") then
+                elseif name:match("%.epub%.part$") or name:match("%.epub%.new$") or name:match("%.epub%.new%.part$") then
+                    -- A 章节版 file still waiting when KOReader stopped: its chapters stay in the
+                    -- range workspace, and the next download packs them again.
                     if os.remove(dir .. "/" .. name) then removed = removed + 1 end
                 elseif name:match("%.epub%.weread%-backup$") then
                     local backup = dir .. "/" .. name
@@ -660,6 +662,9 @@ local function write_epub(path, entries)
                     -- while leaving err unset. A real libarchive failure sets
                     -- err, so accept only this error-free EOF case.
                     if not added and archive.err == nil then added = true end
+                elseif entry.load then
+                    -- Read when packed, so only one chapter is in memory at a time.
+                    added = archive:addFileFromMemory(entry.name, entry.load(), mtime)
                 else
                     added = archive:addFileFromMemory(entry.name, entry.data or "", mtime)
                 end
@@ -1054,13 +1059,18 @@ function Content.save_chapter_epub(settings, book, chapter, xhtml, assets, css)
     return path
 end
 
-function Content.save_book_epub(settings, book, chapters, chapter_bodies, suffix, assets, css, cover_data)
+-- options: path (where to write it; default the book folder, named after `suffix`),
+-- register = false (the caller keeps the book record).
+-- chapter_bodies.__workspace_text_dir: chapter files ready to pack, a whole folder;
+-- chapter_bodies.__chapter_files: { [list index] = ready chapter file }, each read when packed.
+function Content.save_book_epub(settings, book, chapters, chapter_bodies, suffix, assets, css, cover_data, options)
+    options = options or {}
     local book_id = book.book_id or book.bookId
     local dir = Content.book_resolved_dir(settings, book_id, book)
     Fs.make_dir(dir)
     book.cache_dir = dir
     local book_title = book.title or "WeRead"
-    local path = dir .. "/" .. filename_safe(book_title .. " - " .. (suffix or "book")) .. ".epub"
+    local path = options.path or (dir .. "/" .. filename_safe(book_title .. " - " .. (suffix or "book")) .. ".epub")
     local author = book.author or "WeRead"
     local description_meta = ""
     local description = xml_escape(book.intro)
@@ -1078,6 +1088,7 @@ function Content.save_book_epub(settings, book, chapters, chapter_bodies, suffix
     -- string table for the entire book at the final packaging step.
     local workspace_text_dir = type(chapter_bodies) == "table"
         and chapter_bodies.__workspace_text_dir or nil
+    local chapter_files = type(chapter_bodies) == "table" and chapter_bodies.__chapter_files or nil
     local entries = {
         { name = "mimetype", data = "application/epub+zip" },
         { name = "META-INF/container.xml", data = [[<?xml version="1.0" encoding="utf-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>]] },
@@ -1113,7 +1124,15 @@ function Content.save_book_epub(settings, book, chapters, chapter_bodies, suffix
         local filename = string.format("text/chapter-%03d.xhtml", chapter_index)
         local id = item_id("chapter_", uid)
         local title = chapter.title or ("Chapter " .. uid)
-        if not workspace_text_dir then
+        if chapter_files then
+            local file_path = chapter_files[chapter_index]
+            table.insert(entries, { name = "OEBPS/" .. filename, load = function()
+                local file = assert(io.open(file_path, "rb"))
+                local data = file:read("*a")
+                file:close()
+                return data
+            end })
+        elseif not workspace_text_dir then
             local chapter_xhtml = [[<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="zh-CN">
@@ -1191,8 +1210,109 @@ function Content.save_book_epub(settings, book, chapters, chapter_bodies, suffix
         })
     end
     write_epub(path, entries)
-    Content.register_annotation_document(book, path, chapters)
+    if options.register ~= false then Content.register_annotation_document(book, path, chapters) end
     return path
+end
+
+------------------------------------------------------------------------------
+-- 章节版 (chapter ranges, airead.lib.range_plan): every chapter of a book's ranges stays
+-- rendered in one workspace in the book folder, under its catalogue index, so a range grows
+-- (or two join) by packing the chapters again instead of fetching them twice. A range's EPUB
+-- numbers its chapters by their place in the range, without a cover page (the book's cover is
+-- kept beside it, Content.ensure_book_cover), so chapter k of the range is DocFragment k.
+
+local RANGE_WORKSPACE = ".airead-range"
+
+function Content.open_range_workspace(settings, book)
+    local book_id = book.book_id or book.bookId
+    local book_dir = Content.book_resolved_dir(settings, book_id, book)
+    book.cache_dir = book_dir
+    local path = book_dir .. "/" .. RANGE_WORKSPACE
+    local workspace = { path = path, text_dir = path .. "/text", asset_dir = path .. "/images",
+        incoming_dir = path .. "/incoming" }
+    for _i, dir in ipairs({ workspace.text_dir, workspace.asset_dir, workspace.incoming_dir }) do
+        if not Fs.make_dir(dir) then error("could not create directory: " .. dir) end
+    end
+    return workspace
+end
+
+--- The book's range workspace as open_range_workspace describes it, without making it (to
+--- look at what it holds).
+function Content.range_workspace(settings, book)
+    local path = Content.book_resolved_dir(settings, book.book_id or book.bookId, book) .. "/" .. RANGE_WORKSPACE
+    return { path = path, text_dir = path .. "/text", asset_dir = path .. "/images", incoming_dir = path .. "/incoming" }
+end
+
+function Content.range_chapter_path(workspace, index)
+    return workspace.text_dir .. "/" .. string.format("chapter-%05d.xhtml", tonumber(index) or 0)
+end
+
+--- Whether chapter `chapter` (catalogue index `index`) is rendered in the workspace.
+function Content.range_chapter_exists(workspace, chapter, index)
+    local file = io.open(Content.range_chapter_path(workspace, index), "rb")
+    if not file then return false end
+    -- The marker is in the first lines (full_download_chapter_xhtml).
+    local head = file:read(512) or ""
+    file:close()
+    return head:find(workspace_chapter_marker(chapter), 1, true) ~= nil
+end
+
+function Content.save_range_chapter(workspace, chapter, index, xhtml)
+    local path = Content.range_chapter_path(workspace, index)
+    local ok, err = atomic_write(path, full_download_chapter_xhtml(chapter, index, xhtml))
+    if not ok then error(err or "could not save chapter") end
+    return path
+end
+
+Content.save_range_css = Content.save_full_download_css
+Content.load_range_css = Content.load_full_download_css
+
+--- Where range `name` ("range", "range-2", ...) of the book is kept: "<书名>【章节版】.epub", then
+--- "<书名>【章节版】(2).epub", ... in the order the book's files were made. The name never says
+--- which chapters: a file keeps its name (and KOReader its reading position) as it grows.
+--- Files made before keep theirs ("<书名> - range.epub"): the record holds their path.
+function Content.range_epub_path(settings, book, name)
+    local dir = Content.book_resolved_dir(settings, book.book_id or book.bookId, book)
+    local number = tostring(name or "range"):match("^range%-(%d+)$")
+    local label = number and ("【章节版】(" .. number .. ")") or "【章节版】"
+    return dir .. "/" .. filename_safe((book.title or "WeRead") .. label) .. ".epub"
+end
+
+--- Where a book's 完整版 is written: "<书名>【完整版】.epub" in its folder. A book downloaded
+--- before keeps its file and name ("<书名> - full.epub"), where KOReader keeps its reading
+--- position and highlights.
+function Content.full_epub_path(settings, book)
+    local dir = Content.book_resolved_dir(settings, book.book_id or book.bookId, book)
+    local function present(path)
+        local file = type(path) == "string" and io.open(path, "rb")
+        if file then file:close() end
+        return file and true or false
+    end
+    local recorded = book.cached_full_book
+    if type(recorded) == "string" and recorded:match("^(.*)/[^/]*$") == dir and present(recorded) then
+        return recorded
+    end
+    local title = book.title or "WeRead"
+    local legacy = dir .. "/" .. filename_safe(title .. " - full") .. ".epub"
+    if present(legacy) then return legacy end
+    return dir .. "/" .. filename_safe(title .. "【完整版】") .. ".epub"
+end
+
+--- Pack `list` ({ { chapter, index } }, catalogue order, every chapter in `workspace`) as an
+--- EPUB at `path`, with the book's stylesheet and the images of the workspace.
+function Content.save_range_epub(settings, book, list, workspace, path, name)
+    local chapters, files = {}, {}
+    for position, entry in ipairs(list or {}) do
+        if not Content.range_chapter_exists(workspace, entry.chapter, entry.index) then
+            error("chapter missing from the range workspace: " .. tostring(entry.chapter and entry.chapter.chapterUid))
+        end
+        chapters[position] = entry.chapter
+        files[position] = Content.range_chapter_path(workspace, entry.index)
+    end
+    if #chapters == 0 then error("No readable chapter found") end
+    return Content.save_book_epub(settings, book, chapters, { __chapter_files = files }, name or "range",
+        Content.full_download_workspace_assets(workspace), Content.load_range_css(workspace), nil,
+        { path = path, register = false })
 end
 
 function Content.rewrite_image_sources(xhtml, src_map)

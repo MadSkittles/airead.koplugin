@@ -333,6 +333,7 @@ test("pages turned before the cloud answered: no jump in the middle of reading",
     eq(#f.jumps, 0, "the reader stays")
     eq(#f.uploads, 0, "nothing sent yet")
     f.sync:on_close_document()
+    f.drain() -- handed over once the screen after the book has been painted
     eq(#f.uploads, 1, "it goes up on close")
 end)
 
@@ -379,6 +380,7 @@ test("page change uploads once on close", function()
     f.sync:on_page_update()
     eq(f.sync:status().dirty, true, "page change marks dirty")
     f.sync:on_close_document()
+    f.drain() -- handed over once the screen after the book has been painted
     eq(#f.uploads, 1, "close uploads once")
     eq(f.uploads[1].percent, 50, "close uploads current percent")
     eq(f.uploads[1].chapter_uid, 33, "close uploads current chapter")
@@ -696,7 +698,55 @@ test("automatic pull retries when the online task cannot start", function()
     eq(#f.queue, 1, "failed automatic online task queues one retry")
     eq(f.queue[1].delay, PULL_RETRY_DELAY_SECONDS, "retry remains delayed")
     eq(run_options.silent_offline, true, "automatic preflight stays silent")
+    eq(run_options.background, true, "automatic pull is background work (no name lookup on the UI thread)")
     eq(#f.notifications, 0, "automatic start failure does not notify")
+end)
+
+test("a manual sync waits for the network like any action", function()
+    local run_options
+    local f = fixture({}, {
+        is_online = function() return true end,
+        run_online = function(_kind, _callback, options)
+            run_options = options
+            return false
+        end,
+    })
+    eq(f.sync:sync_now(), false, "the manual sync could not start")
+    eq(run_options and run_options.background, nil, "manual pull is not background work")
+    eq(f.notifications[#f.notifications] and f.notifications[#f.notifications].code, "offline",
+        "manual sync says it is offline")
+end)
+
+test("uploads nobody waits for are quiet background work", function()
+    local by_kind = {}
+    local f = fixture({
+        bookId = "book",
+        progress = 25,
+        chapterUid = 22,
+        chapterIdx = 2,
+        chapterOffset = 150,
+        updateTime = 10,
+    }, {
+        run_online = function(kind, callback, options)
+            by_kind[kind] = options or {}
+            callback()
+            return true
+        end,
+    })
+    f.sync:on_reader_ready()
+    f.drain()
+    f.document.page = 40
+    f.sync:on_suspend()
+    eq(#f.uploads, 1, "suspend uploads")
+    local upload = by_kind.progress_upload or {}
+    eq(upload.silent_offline, true, "a suspend upload never shows an offline notice")
+    eq(upload.background, true, "nor makes KOReader wait on a name lookup")
+    -- An upload someone asked for (show_result) still says when it is offline.
+    by_kind.progress_upload = nil
+    f.sync:_upload_snapshot(f.uploads[1], "manual", true)
+    upload = by_kind.progress_upload or {}
+    eq(upload.silent_offline, nil, "an asked-for upload reports offline")
+    eq(upload.background, nil, "and is not background work")
 end)
 
 test("a queued automatic retry does not resolve again after a manual sync", function()
@@ -776,6 +826,67 @@ test("a located page uploads the source offset, the text there and the Web Reade
         "Web Reader percent")
     eq(position.precise, true, "precise")
     eq(position.book_id, "book", "book id")
+end)
+
+-- The same place is the chapter and its offset, as 觅阅 decides, not the percent: a long book's
+-- chapter is far less than a percent, so positions a page apart in one chapter were "the same"
+-- and the cloud's position was never followed there.
+-- A long book: chapter 22 is far less than a percent of it.
+local long_catalog = {
+    { chapterUid = 11, chapterIdx = 1, wordCount = 100 },
+    { chapterUid = 22, chapterIdx = 2, wordCount = 300 },
+    { chapterUid = 33, chapterIdx = 3, wordCount = 100000 },
+}
+local function long_chapters() return long_catalog end
+
+local function here_position(options)
+    options = options or {}
+    local f = fixture(nil, { sources = sources, capture_anchor = ON_THE_ROAD, get_chapters = options.get_chapters })
+    local position = assert(f.sync:capture_local())
+    return { chapter_uid = 22, chapter_offset = position.chapter_offset, percent = position.percent,
+        precise = true }
+end
+
+test("the cloud elsewhere in the same chapter: followed when only it moved", function()
+    local here = here_position({ get_chapters = long_chapters })
+    eq(here.percent, 0, "the whole chapter is within the book's first percent")
+    local f = fixture({
+        bookId = "book", progress = 0, chapterUid = 22, chapterIdx = 2,
+        chapterOffset = offset_of("第二章"), updateTime = 10,
+    }, { sources = sources, capture_anchor = ON_THE_ROAD, get_chapters = long_chapters,
+        book = { agreed_position = here } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.choices, 0, "nothing asked")
+    eq(#f.jumps, 1, "the cloud's place in this chapter, at the same percent")
+    eq(f.book.agreed_position.chapter_offset, offset_of("第二章"), "agreed on the cloud's place")
+end)
+
+test("the same line in the cloud: aligned, no jump", function()
+    local here = here_position()
+    local f = fixture({
+        bookId = "book", progress = here.percent, chapterUid = 22, chapterIdx = 2,
+        chapterOffset = here.chapter_offset + 5, updateTime = 10,
+    }, { sources = sources, capture_anchor = ON_THE_ROAD, book = { agreed_position = here } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "no jump")
+    eq(f.sync:status().verified, true, "aligned")
+end)
+
+test("the cloud's highest percent alone does not move the reader", function()
+    -- WeRead keeps the highest percent a book reached: back at an earlier page, the cloud still
+    -- says 80 while its position is this one.
+    local here = here_position()
+    local f = fixture({
+        bookId = "book", progress = 80, chapterUid = 22, chapterIdx = 2,
+        chapterOffset = here.chapter_offset, updateTime = 10,
+    }, { sources = sources, capture_anchor = ON_THE_ROAD, book = { agreed_position = here } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "no jump")
+    eq(#f.notifications, 0, "nothing shown")
+    eq(f.sync:status().verified, true, "aligned")
 end)
 
 test("the first page of a chapter is offset 0", function()
@@ -933,6 +1044,69 @@ test("reports repeat the cloud position until the reader moves", function()
     eq(position.precise, true, "precise")
 end)
 
+-- 觅阅's passive exact position: a jump to a cloud position shows the page holding it; the text
+-- at the page's top is not that place. While the reader stays on that page, its position is the
+-- cloud's: closing or reopening there uploads nothing over the other device's exact place and
+-- counts as no move. Turning the page ends it.
+local REMOTE_FURTHER_DOWN = {
+    bookId = "book", progress = 23, chapterUid = 22, chapterIdx = 2,
+    chapterOffset = offset_of("窗外的风雨。</p></body>"), summary = "窗外的风雨。", updateTime = 10,
+}
+
+local function page_fixture(book, xpointer)
+    local anchor, page = AT_CHAPTER_ONE, xpointer
+    local f = fixture(REMOTE_FURTHER_DOWN, {
+        sources = sources,
+        book = book,
+        capture_anchor = function() return anchor() end,
+        goto_position = function()
+            anchor, page = ON_THE_ROAD, "/page/2"
+            return true, "text"
+        end,
+    })
+    f.document.getXPointer = function() return page end
+    if page == "/page/2" then anchor = ON_THE_ROAD end
+    return f, function(new_anchor, new_page) anchor, page = new_anchor, new_page end
+end
+
+test("the page a jump to the cloud left the reader on keeps the cloud's exact place", function()
+    local f = page_fixture(nil, "/page/1")
+    f.sync:on_reader_ready()
+    f.drain()
+    f.drain()
+    eq(#f.jumps + #f.notifications > 0, true, "followed the cloud")
+    local position = assert(f.sync:capture_local())
+    eq(position.chapter_offset, REMOTE_FURTHER_DOWN.chapterOffset, "the cloud's place, not the page top")
+    eq(position.summary, "窗外的风雨。", "and its text")
+    eq(f.book.exact_page and f.book.exact_page.xpointer, "/page/2", "kept with the book")
+    f.sync:on_close_document()
+    eq(#f.uploads, 0, "closing there uploads nothing")
+
+    -- Reopened on that page (KOReader restores it), the cloud unchanged: aligned, nothing moves.
+    local again = page_fixture({ exact_page = f.book.exact_page, agreed_position = f.book.agreed_position },
+        "/page/2")
+    again.sync:on_reader_ready()
+    again.drain()
+    eq(#again.jumps, 0, "no jump")
+    eq(#again.uploads, 0, "no upload over the other device's place")
+    eq(again.sync:status().verified, true, "aligned")
+end)
+
+test("turning the page after the jump: the reader's own position again", function()
+    local f, move = page_fixture(nil, "/page/1")
+    f.sync:on_reader_ready()
+    f.drain()
+    f.drain()
+    -- Back a page, to the chapter's start.
+    move(anchor_at{ fragment = 3, forward = "第二章 归途", backward = "", at_start = true }, "/page/1b")
+    local position = assert(f.sync:capture_local())
+    eq(position.chapter_uid, 22, "chapter 22")
+    eq(position.chapter_offset, 0, "the page's own place: the chapter start")
+    move(ON_THE_ROAD, "/page/2")
+    position = assert(f.sync:capture_local())
+    eq(position.chapter_offset, REMOTE_FURTHER_DOWN.chapterOffset, "back on that page: the cloud's place")
+end)
+
 test("a jump into another chapter file survives the new reader and uses its fresh source", function()
     -- KOReader opens the target chapter in a new reader (new plugin instance); the chapter's
     -- source only exists once it is downloaded.
@@ -1029,7 +1203,76 @@ test("the diagnostics log keeps each sync decision", function()
     local text = file and file:read("*a") or ""
     if file then file:close() end
     eq(text:match("progress_sync [^\n]*") or text,
-        "progress_sync outcome=local reason=only_local_moved", "the decision, as codes")
+        "progress_sync local_percent=25 outcome=local reason=only_local_moved remote_percent=50 trigger=open",
+        "the decision, as codes")
+    Diagnostics.configure(nil)
+    os.execute("rm -rf '" .. dir .. "'")
+end)
+
+-- Every way a progress check ends leaves one line (codes and percents, never a title or an id),
+-- so an exported log tells why a book did not go to its cloud position.
+test("the diagnostics log tells where each progress check stopped", function()
+    local Diagnostics = require("airead.lib.diagnostics")
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    Diagnostics.configure(dir)
+    local function last_pull()
+        local file = io.open(dir .. "/diagnostics.log", "rb")
+        local text = file and file:read("*a") or ""
+        if file then file:close() end
+        local line
+        for found in text:gmatch("progress_pull[^\n]*") do line = found end
+        return line
+    end
+    local remote = { bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150,
+        updateTime = 10 }
+
+    local f = fixture(remote)
+    f.sync.detect_book = function() return nil end
+    f.sync:on_reader_ready()
+    eq(last_pull(), "progress_pull outcome=scheduled trigger=open", "the open was seen")
+    f.drain()
+    eq(last_pull(), "progress_pull outcome=skipped reason=not_weread trigger=open", "not a WeRead book")
+
+    f = fixture(remote, { is_online = function() return false end })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(last_pull(), "progress_pull outcome=offline reason=link trigger=open", "no Wi-Fi link")
+    f.step()
+    eq(last_pull(), "progress_pull attempt=1 outcome=offline reason=link trigger=retry", "a retry, counted")
+    f.step()
+    f.step()
+    eq(last_pull(), "progress_pull attempt=3 outcome=gave_up trigger=retry", "retries used up")
+
+    f = fixture(remote, { run_online = function() return false end })
+    f.sync:on_reader_ready()
+    f.step()
+    eq(last_pull(), "progress_pull outcome=offline reason=online_check trigger=open", "the online check failed")
+
+    f = fixture(remote)
+    f.sync.client = {
+        get_progress = function() error("WeRead API HTTP 502 for /book/getprogress") end,
+        get_web_progress = function() error("WeRead API HTTP 502 for /web/book/getProgress") end,
+    }
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(last_pull(), "progress_pull outcome=failed reason=server trigger=open", "the cloud could not be read")
+
+    f = fixture(remote)
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(last_pull(), "progress_pull local_percent=25 outcome=same remote_percent=25 trigger=open", "already in step")
+    f.sync.pulling = true
+    f.sync:sync_now()
+    eq(last_pull(), "progress_pull outcome=skipped reason=busy trigger=manual", "a check still running")
+
+    f = fixture(remote, { book = { pending_upload_position = { percent = 40, chapter_uid = 33, chapter_offset = 10,
+        captured_at = 20 } } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(last_pull(), "progress_pull local_percent=25 outcome=resent_pending remote_percent=25 trigger=open",
+        "a position left waiting went up instead")
     Diagnostics.configure(nil)
     os.execute("rm -rf '" .. dir .. "'")
 end)

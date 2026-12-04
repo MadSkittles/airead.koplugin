@@ -10,6 +10,7 @@ local Keepalive = require("airead.lib.keepalive")
 local TrustedClock = require("airead.lib.trusted_clock")
 local Diagnostics = require("airead.lib.diagnostics")
 local ErrorText = require("airead.lib.error_text")
+local NetErrors = require("airead.lib.net_errors")
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then
@@ -684,7 +685,13 @@ function Client:get_binary(url, opts)
     error(http_error(self, code, text, resp_headers))
 end
 
+--- Whether `err` is a child process's expired web session (see renewal_disabled).
+Client.is_renewal_needed = NetErrors.renewal_needed
+
+--- In a child process (renewal_disabled set there) an expired session is reported to KOReader's
+--- own process instead: the renewal writes the settings file, which belongs to that process.
 function Client:renew_cookie()
+    if self.renewal_disabled then error(NetErrors.RENEWAL_NEEDED, 0) end
     local result, code, resp_headers = self:post_json("https://weread.qq.com/web/login/renewal", {
         rq = "%2Fweb%2Fbook%2Fread",
         ql = false,

@@ -18,10 +18,11 @@ local function gesture(kind, x, y)
     }))
 end
 
+-- Widgets taking a tap (a row's long-press wrapper has no tap callback and is left out).
 local function tappables(widget, out)
     out = out or {}
     if type(widget) ~= "table" then return out end
-    if widget.onTapApp and widget.dimen then out[#out + 1] = widget end
+    if widget.onTapApp and widget.dimen and widget.callback then out[#out + 1] = widget end
     for index = 1, #widget do tappables(widget[index], out) end
     return out
 end

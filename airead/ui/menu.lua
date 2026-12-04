@@ -483,7 +483,7 @@ function M:getSettingsMenuItems()
                                 {
                                     text_func = function()
                                         local count = tonumber(self.settings:get("cache").prefetch_chapter_count)
-                                        return T(_("Chapters to prefetch: %1"), count or 1)
+                                        return T(_("Chapters to prefetch: %1"), count or 10)
                                     end,
                                     enabled_func = function()
                                         return self.settings:get("cache").auto_prefetch_next_chapter
@@ -491,13 +491,14 @@ function M:getSettingsMenuItems()
                                     end,
                                     sub_item_table_func = function()
                                         local items = {}
-                                        for _i, count in ipairs({ 1, 10, 50, 100 }) do
+                                        -- 章节版 files read ahead ten chapters at a time at least.
+                                        for _i, count in ipairs({ 10, 20, 50, 100 }) do
                                             items[#items + 1] = {
-                                                text = count == 1 and _("1 chapter") or T(_("%1 chapters"), count),
+                                                text = T(_("%1 chapters"), count),
                                                 keep_menu_open = true,
                                                 checked_func = function()
                                                     return (tonumber(self.settings:get("cache").prefetch_chapter_count)
-                                                        or 1) == count
+                                                        or 10) == count
                                                 end,
                                                 callback = function(touchmenu_instance)
                                                     local cache = self.settings:get("cache")
@@ -971,6 +972,27 @@ function M:getUpdateMenuItems()
                     ok_callback = function() apply(true) end,
                 })
             end),
+    })
+    -- The update channel, named like GitHub's: Release, or Pre-release (the pre-releases before
+    -- each release as well).
+    local function channel_name(channel)
+        return channel == "pre-release" and _("Pre-release") or _("Release")
+    end
+    local channels = {}
+    for _i, channel in ipairs({ "release", "pre-release" }) do
+        channels[#channels + 1] = {
+            text = channel_name(channel),
+            radio = true,
+            checked_func = function() return self.updater:channel() == channel end,
+            callback = self:safeCallback(_("Update channel"), function()
+                self.updater:set_channel(channel)
+            end),
+        }
+    end
+    table.insert(items, {
+        text_func = function() return T(_("Update channel: %1"), channel_name(self.updater:channel())) end,
+        keep_menu_open = true,
+        sub_item_table = channels,
     })
     return items
 end

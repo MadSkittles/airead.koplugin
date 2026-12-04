@@ -37,9 +37,10 @@ local defaults = {
         download_mp_images = false,
         download_underlines_and_thoughts = false,
         prefetch_annotations = false,
-        auto_prefetch_next_chapter = false,
-        -- 相邻章节预加载: chapters kept downloaded after the one being read (1, 10, 50 or 100).
-        prefetch_chapter_count = 1,
+        -- 相邻章节预加载: the chapters after the one being read come into the same 章节版 file in
+        -- the background (airead.ui.range_reader), at least ten at a time.
+        auto_prefetch_next_chapter = true,
+        prefetch_chapter_count = 10,
         show_prefetch_notifications = true,
         show_annotations = true,
         -- When true, taps in the left/right edge zones never open thought popups
@@ -84,6 +85,7 @@ local defaults = {
     },
     update = {
         auto_check = false,
+        channel = "", -- "release" or "pre-release"; empty: the kind of version that runs
         prefer_proxy = true,
         last_check = 0,
         skipped_version = "",
@@ -190,7 +192,15 @@ function Settings:new()
         cache_changed = true
     end
     if cache.auto_prefetch_next_chapter == nil then
-        cache.auto_prefetch_next_chapter = false
+        cache.auto_prefetch_next_chapter = true
+        cache_changed = true
+    end
+    -- 章节版: reading on inside one file needs 相邻章节预加载, which was off by default before;
+    -- it is turned on once for every install, ten chapters at a time at least.
+    if not obj.store:readSetting("read_ahead_on", nil) then
+        cache.auto_prefetch_next_chapter = true
+        if (tonumber(cache.prefetch_chapter_count) or 1) < 10 then cache.prefetch_chapter_count = 10 end
+        obj.store:saveSetting("read_ahead_on", true)
         cache_changed = true
     end
     if cache.show_prefetch_notifications == nil then
@@ -218,6 +228,18 @@ function Settings:new()
         obj.store:flush()
     end
     local legacy_changed = false
+    -- 1.0.0 had both progress switches off by default, and KOReader saves a default the first
+    -- time it is read: on a device upgraded from it, books never went to their cloud position.
+    -- Once, both off becomes both on (the 1.1.0 defaults); one off was a choice and stays.
+    if not obj.store:readSetting("progress_switches_fixed", nil) then
+        local sync = obj.store:readSetting("sync", nil)
+        if type(sync) == "table" and sync.pull_on_open == false and sync.upload_on_close == false then
+            sync.pull_on_open, sync.upload_on_close = true, true
+            obj.store:saveSetting("sync", sync)
+        end
+        obj.store:saveSetting("progress_switches_fixed", true)
+        legacy_changed = true
+    end
     for _, key in ipairs({
         "config_auth_fingerprint",
         "config_preferences_fingerprint",
@@ -262,6 +284,59 @@ function Settings:get(key, default)
         books[book_id] = BookStore.load(self, book_id, index)
     end
     return books
+end
+
+--- One book's record (nil when there is none), without reading the others' record files.
+function Settings:get_book(book_id)
+    local indexes = self.store:readSetting("books", {}) or {}
+    local key = tostring(book_id or "")
+    if indexes[key] ~= nil then return BookStore.load(self, key, indexes[key]) end
+    local number = tonumber(key)
+    if number and indexes[number] ~= nil then return BookStore.load(self, number, indexes[number]) end
+    return nil
+end
+
+--- Change some fields of one book's record (field → value; false removes the field), reading and
+--- writing that book's files only: get/set("books") decode and encode every record, and a long
+--- book's chapter lists make one 100 KB. Fields of the reading state (where the book was left,
+--- what waits to be uploaded) touch its reading_state.json alone. A book without a record is
+--- added through the collection.
+function Settings:patch_book(book_id, patch)
+    local key = tostring(book_id or "")
+    local indexes = self.store:readSetting("books", {}) or {}
+    local index_key = key
+    if indexes[index_key] == nil and tonumber(key) and indexes[tonumber(key)] ~= nil then
+        index_key = tonumber(key)
+    end
+    local index = indexes[index_key]
+    local function apply(book)
+        for field, value in pairs(patch) do
+            if value == false then book[field] = nil else book[field] = deepcopy(value) end
+        end
+        return book
+    end
+    if index == nil then
+        local books = self:get("books")
+        books[key] = apply(books[key] or { book_id = key })
+        self:set("books", books)
+        self:flush()
+        return true
+    end
+    if BookStore.reading_only(patch) then
+        local ok, err = BookStore.patch_reading_state(self, key, index, patch)
+        if not ok then error("Could not save book data: " .. tostring(err)) end
+        return true
+    end
+    -- Answers worked out from the records (detectWeReadBook) are asked again.
+    self.books_generation = (self.books_generation or 0) + 1
+    local ok, saved_index = BookStore.save(self, key, apply(BookStore.load(self, key, index)))
+    if not ok then error("Could not save book data: " .. tostring(saved_index)) end
+    if type(index) ~= "table" or saved_index.cache_dir ~= index.cache_dir then
+        indexes[index_key] = saved_index
+        self.store:saveSetting("books", indexes)
+        self:flush()
+    end
+    return true
 end
 
 --- Each book's folder from the index alone, without reading the record files: { [book_id] = dir }.

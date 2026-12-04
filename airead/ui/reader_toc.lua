@@ -32,9 +32,10 @@ end
 function M:jumpToWeReadTocEntry(shell, entry)
     if shell then shell:close() end
     if not entry then return end
-    if entry.chapter and not entry.current then
-        local chapter = self:chromeChapterContext()
-        return self:appOpenChapterNow(chapter and chapter.book or self:chromeBook(), entry.chapter)
+    local chapter = entry.chapter and self:chromeChapterContext()
+    if entry.chapter and (not entry.current or (chapter and chapter.range)) then
+        -- Another chapter, or (in a 章节版 file) the start of this one: the reader may come back.
+        return self:appOpenChapterNow(chapter and chapter.book or self:chromeBook(), entry.chapter, { remember = true })
     end
     if self.ui.link then self.ui.link:addCurrentLocationToStack() end
     if entry.chapter then

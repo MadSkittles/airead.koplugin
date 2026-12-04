@@ -207,7 +207,9 @@ function Worker:_launch(request)
                 while remaining > 0 do
                     if cancelled() then error("__weread_worker_cancelled__", 0) end
                     local slice = math.min(remaining, 0.1)
-                    if type(FFIUtil.usleep) == "function" then
+                    -- KOReader's usleep is the C function itself on Linux (type "cdata"),
+                    -- a Lua function on Windows.
+                    if FFIUtil.usleep ~= nil then
                         FFIUtil.usleep(math.floor(slice * 1000000))
                     end
                     remaining = remaining - slice

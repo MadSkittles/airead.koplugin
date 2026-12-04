@@ -14,6 +14,13 @@ expect(Reading.book_percent({ page = 1, page_count = 10, chapter_index = 3, chap
 expect(Reading.book_percent({ page = 10, page_count = 10, chapter_index = 4, chapter_count = 4 }) == 100,
     "last page of last chapter = 100%")
 expect(Reading.book_percent({ page = 5, page_count = 10 }) == 50, "no chapter info falls back to pages")
+-- A 章节版 file with chapters 51..60 of 100: its pages spread over those ten chapters.
+expect(Reading.book_percent({ page = 1, page_count = 101, chapter_count = 100, range_first = 51, range_count = 10 }) == 50,
+    "range start")
+expect(math.abs(Reading.book_percent({ page = 51, page_count = 101, chapter_count = 100, range_first = 51, range_count = 10 }) - 55) < 1e-9,
+    "range middle")
+expect(Reading.book_percent({ page = 101, page_count = 101, chapter_count = 100, range_first = 51, range_count = 10 }) == 60,
+    "range end")
 expect(Reading.book_percent({}) == 0, "empty context")
 
 expect(Reading.percent_text(71.9) == "71%" and Reading.percent_text(nil) == "0%", "percent text floors")

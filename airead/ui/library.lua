@@ -3,6 +3,7 @@ local BookReviews = require("airead.lib.book_reviews")
 local BookReviewsView = require("airead.ui.book_reviews_view")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Content = require("airead.lib.content")
+local Diagnostics = require("airead.lib.diagnostics")
 local ShelfGroups = require("airead.lib.shelf_groups")
 local InputDialog = require("ui/widget/inputdialog")
 local logger = require("airead.lib.logger")
@@ -1407,7 +1408,7 @@ function M:showChapterList(book, on_close)
                         tostring(#refreshed_chapters)), 2)
                 end, true)
             end),
-            on_select_download = self:safeCallback(_("Select chapters to download"), function()
+            on_select_download = self:safeCallback(_("Download a chapter range"), function()
                 self:showChapterDownloadSelection(book, chapters, function()
                     showCatalog(chapters, view)
                 end)
@@ -1436,23 +1437,15 @@ function M:showChapterList(book, on_close)
     end)
 end
 
+--- 下载章节范围: tap the first and the last chapter of the range (a third tap starts again);
+--- the chapters between are downloaded into one file (airead.ui.range_reader).
 function M:showChapterDownloadSelection(book, chapters, on_downloaded)
-    local selected = {}
+    local first, last
     local menu
-    local function selectedChapters()
-        local result = {}
-        for _i, chapter in ipairs(chapters) do
-            local uid = tostring(chapter.chapterUid or chapter.chapterId or _i)
-            if selected[uid] then
-                result[#result + 1] = chapter
-            end
-        end
-        return result
-    end
-    local function selectedCount()
-        local count = 0
-        for _uid in pairs(selected) do count = count + 1 end
-        return count
+    local function bounds()
+        if not first then return nil end
+        local to = last or first
+        return math.min(first, to), math.max(first, to)
     end
 
     local items = {}
@@ -1461,25 +1454,20 @@ function M:showChapterDownloadSelection(book, chapters, on_downloaded)
     local function appendDownloadAction()
         items[#items + 1] = {
             text_func = function()
-                return T(_("[Download] Selected chapters (%1)"),
-                    tostring(selectedCount()))
+                local from, to = bounds()
+                if not from then return _("Tap the first and the last chapter to download") end
+                return T(_("[Download] Chapters %1–%2 (%3)"), from, to, to - from + 1)
             end,
             bold = true,
-            select_enabled_func = function() return selectedCount() > 0 end,
+            select_enabled_func = function() return first ~= nil end,
             separator = true,
-            callback = self:safeCallback(_("Download selected chapters"), function()
-                local targets = selectedChapters()
-                if #targets == 0 then return end
-                self:confirmAndDownloadChapters(book, targets, "chapters", {
-                    separate_chapters = true,
-                    on_complete = function(ok)
-                        if not ok then return end
-                        UIManager:scheduleIn(0.1, function()
-                            if menu then UIManager:close(menu) end
-                            if on_downloaded then on_downloaded() end
-                        end)
-                    end,
-                })
+            callback = self:safeCallback(_("Download chapters"), function()
+                local from, to = bounds()
+                if not from then return end
+                if menu then UIManager:close(menu) end
+                self:downloadChapterRange(book, chapters, from, to, function(ok)
+                    if ok and on_downloaded then on_downloaded() end
+                end)
             end),
         }
     end
@@ -1491,28 +1479,34 @@ function M:showChapterDownloadSelection(book, chapters, on_downloaded)
             local uid = tostring(chapter.chapterUid or chapter.chapterId or chapter_index)
             local cached = book.cached_chapters and book.cached_chapters[uid]
             local is_cached = file_exists(cached)
+            local function inside()
+                local from, to = bounds()
+                return from and chapter_index >= from and chapter_index <= to
+            end
             items[#items + 1] = {
                 text_func = function()
-                    local marker = selected[uid] and "[✓] " or "[  ] "
-                    return marker .. (chapter.title or T(_("Chapter %1"), uid))
+                    return (inside() and "[✓] " or "[  ] ") .. (chapter.title or T(_("Chapter %1"), uid))
                 end,
                 mandatory_func = function()
-                    if selected[uid] then return _("Selected") end
+                    if chapter_index == first then return _("First") end
+                    if chapter_index == last then return _("Last") end
                     return is_cached and _("Cached")
                         or T(_("%1 words"), tostring(chapter.wordCount or 0))
                 end,
                 callback = self:safeCallback(chapter.title or _("Chapter"), function()
-                    if selected[uid] then
-                        selected[uid] = nil
+                    if not first or last then
+                        first, last = chapter_index, nil
+                    elseif chapter_index == first then
+                        first = nil
                     else
-                        selected[uid] = true
+                        last = chapter_index
                     end
                     if menu then menu:updateItems() end
                 end),
             }
         end
     end
-    menu = self:showList(_("Select chapters to download"), items,
+    menu = self:showList(_("Download a chapter range"), items,
         _("No chapters."), { items_per_page = perpage })
 end
 
@@ -1556,6 +1550,15 @@ function M:openFile(path)
         self:showInfo(_("No cached file."))
         return
     end
+    -- Asked through a reader closed since (a download or question ended after the reader went
+    -- back to the App): a closed reader keeps no document and has no openFile, and opening
+    -- through it ended KOReader. The reader is elsewhere now: nothing opens.
+    if not self.ui.document and not self.ui.openFile then
+        logger.warn("open skipped: the reader that asked was closed")
+        return
+    end
+    -- The reader tells the diagnostics log how long the open took (reader_ready open_ms).
+    Diagnostics.mark("open")
     self:closeWeReadUI()
     self:carryTypographyTo(path)
     if self.ui.document then
@@ -1640,19 +1643,18 @@ function M:openBookForReading(book)
     return false
 end
 
--- Open a chapter, preferring its cached file and falling back to a download.
+-- Open a chapter: in the file holding it, else downloaded into a 章节版 file
+-- (airead.ui.range_reader). on_downloaded() runs when a download for it did not open it.
 function M:openChapter(book, chapter, on_downloaded)
     local chapter_uid = chapter.chapterUid or chapter.chapterId
     local cached = book.cached_chapters and book.cached_chapters[tostring(chapter_uid)]
-    if cached and file_exists(cached) then
-        self:openFile(cached)
-    elseif self.downloader:promotePrefetch(book, chapter) then
-        -- The downloader promotes the background task to a visible progress
-        -- dialog and opens the chapter as soon as the same task completes.
-        return
-    else
-        self:downloadChapterAndRead(book, chapter, on_downloaded)
+    if cached and file_exists(cached) and type(book.cached_ranges) ~= "table" then
+        return self:openFile(cached)
     end
+    return self:openWeReadChapter(book, chapter, {
+        remember = true,
+        on_failed = function() if on_downloaded then on_downloaded() end end,
+    })
 end
 
 -- Open a chapter selected by cloud-progress resolution. Unlike ordinary
@@ -1667,6 +1669,8 @@ function M:openProgressTargetChapter(book, chapter)
     local cached = chapter_uid and book.cached_chapters
         and book.cached_chapters[tostring(chapter_uid)]
     if cached and file_exists(cached) then
+        -- A 章节版 file opens at the chapter; progress sync then goes to the place in it.
+        if type(book.cached_ranges) == "table" then return self:openWeReadChapter(book, chapter) ~= false end
         self:openFile(cached)
         return true
     end
@@ -1682,13 +1686,9 @@ function M:openProgressTargetChapter(book, chapter)
         ok_text = _("Download target chapter"),
         ok_callback = self:safeCallback(_("Download target chapter"), function()
             UIManager:close(confirm)
-            self.downloader:start(book, { chapter }, "chapter", {
-                single_chapter = true,
-                open_on_complete = true,
-                on_complete = function(ok, reason)
-                    if not ok and self.progress_sync then
-                        self.progress_sync:cancel_pending_jump(reason)
-                    end
+            self:openWeReadChapter(book, chapter, {
+                on_failed = function(reason)
+                    if self.progress_sync then self.progress_sync:cancel_pending_jump(reason) end
                 end,
             })
         end),

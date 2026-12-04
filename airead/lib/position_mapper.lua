@@ -82,6 +82,21 @@ function PositionMapper.catalog(chapters)
     return catalog(chapters)
 end
 
+-- The open file's chapters when it holds some of the book's, in order (a 章节版 file; uids in
+-- `document`): { items, total (words), before = { [uid] = words before it in the file } }.
+local function part_of(map, document)
+    if type(document) ~= "table" or #document == 0 or #document >= #map.chapters then return nil end
+    local part = { items = {}, total = 0, before = {} }
+    for _i, uid in ipairs(document) do
+        local item = map.by_uid[tostring(uid)]
+        if not item then return nil end
+        part.before[tostring(uid)] = part.total
+        part.items[#part.items + 1] = item
+        part.total = part.total + item.words
+    end
+    return part
+end
+
 function PositionMapper.normalize_remote(value, book_id, source, _chapters)
     local node = find_progress_node(value, book_id)
     if not node then return nil, "progress_not_found" end
@@ -179,7 +194,19 @@ function PositionMapper.local_to_remote(chapters, fraction, options)
     local selected
     local offset
     local overall_fraction
-    if options.is_full_book then
+    local part = options.is_full_book and part_of(map, options.document_chapters)
+    if part then
+        -- A file with some of the chapters: the fraction is of its own text.
+        local target, before = fraction * part.total, 0
+        selected = part.items[1]
+        for index, item in ipairs(part.items) do
+            selected = item
+            if target < before + item.words or index == #part.items then break end
+            before = before + item.words
+        end
+        offset = clamp(math.floor(target - before), 0, selected.words)
+        overall_fraction = (selected.before + offset) / map.total_words
+    elseif options.is_full_book then
         local target = fraction * map.total_words
         -- Cumulative word counts are nondecreasing. The first end strictly
         -- after the target also skips empty chapters at a boundary.
@@ -227,7 +254,8 @@ end
 --- Where a cloud position is in a local file. options.within is the share of the chapter's
 -- text before the position, found in the chapter source; without the source it is estimated
 -- from the cloud percent (its lower bound, so the reader lands at or before the position).
--- fraction: of the book for full-book files, of the chapter for single-chapter files.
+-- fraction: of the book for full-book files, of the chapter for single-chapter files, of the
+-- file for a file with some of the chapters (options.document_chapters, their uids in order).
 function PositionMapper.remote_to_local(chapters, remote, options)
     options = options or {}
     if type(remote) ~= "table" then return nil, "remote_invalid" end
@@ -246,6 +274,30 @@ function PositionMapper.remote_to_local(chapters, remote, options)
         overall_fraction = (target.before + target.words * within) / map.total_words
     end
 
+    local part = options.is_full_book and part_of(map, options.document_chapters)
+    if part then
+        -- A file with some of the chapters: the place in it, or the chapter to open.
+        if not target then return nil, "remote_chapter_not_found" end
+        local before = part.before[tostring(target.uid)]
+        if before == nil then
+            return {
+                fraction = within,
+                overall_fraction = clamp(overall_fraction, 0, 1),
+                within = within,
+                chapter = target.source,
+                same_chapter = false,
+                requires_chapter_open = true,
+            }
+        end
+        return {
+            fraction = part.total > 0 and clamp((before + target.words * within) / part.total, 0, 1) or 0,
+            overall_fraction = clamp(overall_fraction, 0, 1),
+            within = within,
+            chapter = target.source,
+            same_chapter = false,
+            requires_chapter_open = false,
+        }
+    end
     if options.is_full_book then
         return {
             fraction = clamp(overall_fraction, 0, 1),
@@ -287,6 +339,37 @@ function PositionMapper.compare(local_position, remote, threshold)
     end
     if math.abs(delta) <= threshold then return "same", delta end
     return delta > 0 and "remote_ahead" or "local_ahead", delta
+end
+
+-- Within this many UTF-16 units of chapterOffset two positions are on the same line (觅阅 uses
+-- the same for WeRead's co).
+local SAME_PLACE_UNITS = 16
+-- Positions without their chapter (a cloud answer with the percent only) compare as before.
+local SAME_PLACE_PERCENT_WITHOUT_CHAPTER = 2
+
+-- WeRead's chapterOffset of a position when it has one: a precise position of this device (its
+-- text located in the chapter source) or a cloud answer that carried it. An estimate counts
+-- words into the chapter instead, and records of older versions mark neither.
+local function exact_offset(position)
+    if position.precise == true or position.has_chapter_offset == true then
+        return tonumber(position.chapter_offset)
+    end
+end
+
+--- Whether two positions are the same place, as 觅阅 decides: the same chapter and, when both
+--- carry WeRead's chapterOffset, within a line of each other. The percent does not decide: a
+--- long book's chapter is far less than a percent, and the cloud keeps its highest percent even
+--- when the reader went back. Without an offset on both sides the same chapter is the same place.
+function PositionMapper.same_place(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    if a.chapter_uid == nil or b.chapter_uid == nil then
+        return math.abs((tonumber(a.percent) or 0) - (tonumber(b.percent) or 0))
+            <= SAME_PLACE_PERCENT_WITHOUT_CHAPTER
+    end
+    if tostring(a.chapter_uid) ~= tostring(b.chapter_uid) then return false end
+    local offset_a, offset_b = exact_offset(a), exact_offset(b)
+    if offset_a and offset_b then return math.abs(offset_a - offset_b) <= SAME_PLACE_UNITS end
+    return true
 end
 
 function PositionMapper.same_position(left, right, tolerance)

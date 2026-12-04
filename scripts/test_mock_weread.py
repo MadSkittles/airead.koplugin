@@ -10,8 +10,8 @@ from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
 
 from fetch_weread_epub import decode_content_shards, decode_style_shard, weread_e
-from mock_weread import (BOOK_ID, CHAPTERS, QUOTE, STORE_BOOK_ID, TXT_BOOK_ID, MockServer, annotation, chapter_html,
-                         chapter_text, shards)
+from mock_weread import (BOOK_ID, CHAPTERS, LONG_BOOK_ID, QUOTE, STORE_BOOK_ID, TXT_BOOK_ID, MockServer, annotation,
+                         chapter_html, chapter_text, shards)
 
 
 class MockTests(unittest.TestCase):
@@ -49,7 +49,22 @@ class MockTests(unittest.TestCase):
         self.request("/__control", dict(delay=0, match="", status=503, times=0,
                                         empty_shelf=False, empty_annotations=False, captcha=False,
                                         mp_shelf=False, eink_expire=0, eink_decline=False, mp_verify=False,
-                                        eink_revoked=False))
+                                        eink_revoked=False, long_book=False))
+
+    def test_long_serial_has_its_own_chapters(self):
+        # 章节版 tests: a 120-chapter book, on the shelf with the long_book control.
+        ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]
+        self.assertNotIn(LONG_BOOK_ID, ids)
+        self.request("/__control", dict(long_book=True))
+        ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]
+        self.assertIn(LONG_BOOK_ID, ids)
+        _, infos = self.request("/web/book/chapterInfos", dict(bookIds=[LONG_BOOK_ID]))
+        chapters = infos["data"][0]["updated"]
+        self.assertEqual(len(chapters), 120)
+        self.assertEqual(chapters[0]["chapterUid"], 1001)
+        params = dict(b=weread_e(LONG_BOOK_ID), c=weread_e(1050))
+        parts = [self.request("/web/book/chapter/" + part, params)[1].decode() for part in ("e_0", "e_1", "e_3")]
+        self.assertEqual(decode_content_shards(*parts), chapter_html(1050))
 
     def test_public_account_entries_only_with_mp_shelf(self):
         ids = [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]]
@@ -218,10 +233,15 @@ class MockTests(unittest.TestCase):
         self.assertIn(target, [b["bookId"] for b in self.gateway("/shelf/sync")[1]["books"]])
 
     def test_wechat_articles(self):
-        # 微信文章 over the e-ink protocol: /config grants WeChat articles, /mp/list pages by maxIdx
-        # (smallest idx so far), /review/single gives the article page on mp.weixin.qq.com.
+        # 微信文章 over the e-ink protocol: /config grants WeChat articles; /mp/list without a count
+        # answers the whole 文章收藏 (no idx, oldest saved first), with one it pages by maxIdx
+        # (smallest idx so far); /review/single gives the article page on mp.weixin.qq.com.
         _, config = self.proxy("https://i.weread.qq.com/config?synckey=0")
         self.assertIs(config["accountsets"]["mpBookGranted"], True)
+        _, whole = self.proxy("https://i.weread.qq.com/mp/list?listType=0&showWx=1&synckey=0")
+        self.assertEqual((len(whole["lists"]), whole["removedKeys"]), (60, []))
+        self.assertFalse(any("idx" in item for item in whole["lists"]))
+        self.assertEqual(whole["lists"][-1]["reviewId"], "MP_WXS_39000_fav00")
         _, first = self.proxy("https://i.weread.qq.com/mp/list?count=50&listType=0&showWx=1&synckey=0")
         self.assertEqual((len(first["lists"]), first["continueFlag"]), (50, 1))
         cursor = min(item["idx"] for item in first["lists"])
@@ -459,6 +479,22 @@ class MockTests(unittest.TestCase):
         self.assertTrue(seeded["progress"]["summary"].startswith("第3章"), seeded["progress"]["summary"])
         status, _ = self.request("/__progress", dict(bookId=BOOK_ID, chapterUid=99, paragraph=1))
         self.assertEqual(status, 400)
+
+    def test_progress_seeding_long_book(self):
+        # The long serial (120 chapters, each under one percent of the book) is seeded the same
+        # way: positions paragraphs apart in one chapter share their percent.
+        _, first = self.request("/__progress", dict(bookId=LONG_BOOK_ID, chapterUid=1060, paragraph=4))
+        _, later = self.request("/__progress", dict(bookId=LONG_BOOK_ID, chapterUid=1060, paragraph=10))
+        first, later = first["progress"], later["progress"]
+        self.assertTrue(chapter_html(1060)[first["chapterOffset"]:].startswith(QUOTE + "这是第1060章的第4段"))
+        self.assertEqual(first["chapterIdx"], 60)
+        self.assertEqual(first["progress"], 49)  # 59 of 120 chapters before it
+        self.assertEqual(later["progress"], first["progress"])
+        self.assertGreater(later["chapterOffset"], first["chapterOffset"] + 300)
+        _, progress = self.gateway("/book/getprogress", bookId=LONG_BOOK_ID)
+        self.assertEqual(progress["book"]["chapterOffset"], later["chapterOffset"])
+        status, _ = self.request("/__progress", dict(bookId=LONG_BOOK_ID, chapterUid=3, paragraph=1))
+        self.assertEqual(status, 400)  # a chapter of another book
 
     def test_reading_time_rules(self):
         # Modelled on the real server (scripts/verify_read_time.py): a report counts at most 60

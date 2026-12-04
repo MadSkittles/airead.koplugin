@@ -62,8 +62,9 @@ expect(Updater.compare_versions("1.2.2", "1.2.3") == -1,
     "older version was not detected")
 expect(Updater.compare_versions("invalid", "1.2.3") == nil,
     "invalid version should be rejected")
-expect(Updater.compare_versions("1.2.3-beta", "1.2.3") == nil,
-    "non-release version should be rejected")
+-- A pre-release (a version with a label) comes before its release (updater_channel_spec).
+expect(Updater.compare_versions("1.2.3-beta", "1.2.3") == -1,
+    "a pre-release should come before its release")
 
 local direct_first = Updater.candidate_urls(Updater.API_URL, false)
 expect(#direct_first == 4 and direct_first[1] == Updater.API_URL

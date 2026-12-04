@@ -85,6 +85,34 @@ function M:appCacheCategories(now)
     return CacheModel.categories(self:appCacheEntries(), cover_bytes, now or os.time(), protected)
 end
 
+--- 选择书籍: the downloaded books, the largest first (airead.lib.app.cache_model.book_rows).
+function M:appCacheBooks()
+    local books = self.settings:get("books", {})
+    local titles = {}
+    for book_id, book in pairs(books) do
+        if type(book) == "table" then titles[tostring(book_id)] = book.title end
+    end
+    local protected = CacheModel.unsynced(books, self.settings:get("pending_write_books", {}))
+    return CacheModel.book_rows(self:appCacheEntries(), titles, protected)
+end
+
+--- Clear the chosen books (`ids`); one with something unsynced is kept. Returns { cleared, kept }.
+function M:clearAppCacheBooks(ids)
+    local protected = CacheModel.unsynced(self.settings:get("books", {}), self.settings:get("pending_write_books", {}))
+    local result = { cleared = 0, kept = 0 }
+    for _i, book_id in ipairs(ids or {}) do
+        if protected[tostring(book_id)] or self:clearBookCache(book_id) == false then
+            result.kept = result.kept + 1
+        else
+            result.cleared = result.cleared + 1
+        end
+    end
+    require("airead.ui.app.widgets").toast(result.kept > 0
+        and T(_("Cleared %1 books; %2 with unsynced notes or reading progress were kept"), result.cleared, result.kept)
+        or T(_("Cleared %1 books"), result.cleared))
+    return result
+end
+
 --- 清理 one category (the page confirms first).
 function M:clearAppCacheCategory(category)
     if category.key == "images" then

@@ -78,11 +78,12 @@ expect(stored.sync.pull_on_open == true and stored.sync.upload_on_close == true
 host:setProgressPull(false)
 expect(stored.sync.pull_on_open == false and stored.sync.upload_on_close == true, "pull off, upload kept")
 
--- 相邻章节预加载: off, or how many chapters ahead (1 / 10 / 50 / 100).
+-- 相邻章节预加载: off, or how many chapters ahead (10 / 20 / 50 / 100; 章节版 files read ahead ten
+-- chapters at a time at least).
 host:setPrefetch(false)
 expect(host:prefetchSubtitle() == "Off", host:prefetchSubtitle())
 host:setPrefetch(true)
-expect(host:prefetchCount() == 1 and host:prefetchSubtitle() == "Download the next chapter in the background",
+expect(host:prefetchCount() == 10 and host:prefetchSubtitle() == "Download the next 10 chapters in the background",
     host:prefetchSubtitle())
 host:setPrefetchCount(50)
 expect(stored.cache.prefetch_chapter_count == 50 and host:prefetchCount() == 50, "50 chapters ahead")
@@ -91,10 +92,10 @@ host:choosePrefetch(nil)
 local prefetch_dialog = dialogs[#dialogs]
 local prefetch_options = {}
 for _i, row in ipairs(prefetch_dialog.buttons) do prefetch_options[#prefetch_options + 1] = row[1].text end
-expect(table.concat(prefetch_options, ",") == "Off,1 chapter,10 chapters,✓ 50 chapters,100 chapters",
+expect(table.concat(prefetch_options, ",") == "Off,10 chapters,20 chapters,✓ 50 chapters,100 chapters",
     table.concat(prefetch_options, ","))
 prefetch_dialog.buttons[3][1].callback()
-expect(host:prefetchOn() and host:prefetchCount() == 10, "10 chosen")
+expect(host:prefetchOn() and host:prefetchCount() == 20, "20 chosen")
 host:choosePrefetch(nil)
 dialogs[#dialogs].buttons[1][1].callback()
 expect(not host:prefetchOn(), "off chosen")
@@ -162,6 +163,22 @@ expect(version_row.subtitle == "aiRead 1.0.0 · v1.0.1 available", version_row.s
 version_row.link()
 expect(update_calls == 2, "tapping the row offers the found version")
 
+-- 更新通道: Release or Pre-release, named like GitHub's; the chooser marks the current one.
+local channel = "release"
+host.updater.channel = function() return channel end
+host.updater.set_channel = function(_self, value) channel = value end
+local channel_row = host:updateChannelRow()
+expect(channel_row.title == "Update channel" and channel_row.subtitle == "Release · Releases only",
+    tostring(channel_row.subtitle))
+channel_row.link()
+local chooser = dialogs[#dialogs]
+expect(chooser.title == "Update channel" and chooser.buttons[1][1].text == "✓ Release"
+    and chooser.buttons[2][1].text == "Pre-release", "the chooser marks the current channel")
+chooser.buttons[2][1].callback()
+expect(channel == "pre-release", "Pre-release chosen")
+expect(host:updateChannelRow().subtitle == "Pre-release · Also the pre-releases before a release",
+    tostring(host:updateChannelRow().subtitle))
+
 -- 启动时打开 aiRead: KOReader opens the App when it starts; off until turned on.
 expect(host:openOnStartOn() == false, "open on start is off by default")
 local start_row = host:openOnStartRow()
@@ -189,7 +206,7 @@ end
 stored.account = { name = "" }
 local page_titles, account_subtitle = settings_rows()
 expect(page_titles == "Reading settings,System settings,Font size,Open aiRead on startup,Clear cache,Account,"
-    .. "Version update,More settings", page_titles)
+    .. "Version update,Update channel,More settings", page_titles)
 expect(account_subtitle == "Login status and account", tostring(account_subtitle))
 stored.account = { name = "书友" }
 account_subtitle = select(2, settings_rows())

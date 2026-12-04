@@ -32,6 +32,19 @@ table.sort(by_key.books.ids)
 expect(by_key.books.size == 7000 and table.concat(by_key.books.ids, ",") == "1,2,3", "all books except unsynced")
 expect(by_key.books.skipped == 1 and by_key.stale.skipped == 1, "skipped books counted")
 
+-- 选择书籍: each downloaded book (public accounts have their row), the largest first; a book
+-- with something unsynced is listed but cannot be chosen.
+local rows = Cache.book_rows(entries, { ["1"] = "雪国", ["2"] = "边城" }, { ["4"] = true })
+local order = {}
+for index, row in ipairs(rows) do order[index] = row.book_id end
+expect(table.concat(order, ",") == "4,3,2,1", "largest first, no public account: " .. table.concat(order, ","))
+expect(rows[4].title == "雪国" and rows[3].title == "边城" and rows[2].title == "3", "titles (the id without one)")
+expect(rows[1].protected and not rows[2].protected, "unsynced: listed, protected")
+expect(rows[4].last_read == now - 40 * DAY and rows[2].last_read == nil, "last read kept")
+local total = Cache.selection(rows, { ["1"] = true, ["3"] = true, ["4"] = true, ["gone"] = true })
+expect(total.count == 2 and total.size == 5000 and #total.ids == 2, "the chosen books that can be cleared")
+expect(Cache.selection(rows, {}).count == 0, "none chosen")
+
 -- Sizes as the reference page shows them.
 expect(Cache.size_text(0) == "0.00M" and Cache.size_text(nil) == "0.00M", "empty")
 expect(Cache.size_text(279971) == "273.41K", "kilobytes")

@@ -9,7 +9,7 @@ local DEFAULT_INTERVAL = 30
 local MIN_INTERVAL, MAX_INTERVAL, INTERVAL_STEP = 5, 300, 5
 
 --- Book progress in percent (0..100).
--- ctx = { page, page_count, chapter_index, chapter_count, full_book }
+-- ctx = { page, page_count, chapter_index, chapter_count, full_book, range_first, range_count }
 -- A single downloaded chapter maps its pages into that chapter's share of the book.
 function ReadingModel.book_percent(ctx)
     ctx = type(ctx) == "table" and ctx or {}
@@ -17,6 +17,13 @@ function ReadingModel.book_percent(ctx)
     if not page or not count or count <= 0 then return 0 end
     local fraction = math.max(0, math.min(1, page / count))
     local index, chapters = tonumber(ctx.chapter_index), tonumber(ctx.chapter_count)
+    local range_first, range_count = tonumber(ctx.range_first), tonumber(ctx.range_count)
+    if range_first and range_count and chapters and chapters > 0 then
+        -- A 章节版 file: chapters range_first.. of the book, the pages spread over them.
+        local within = count > 1 and (page - 1) / (count - 1) or 1
+        if page <= 1 then within = 0 end
+        return math.max(0, math.min(100, ((range_first - 1) + within * range_count) / chapters * 100))
+    end
     if ctx.full_book or not index or not chapters or chapters <= 0 then
         return fraction * 100
     end

@@ -19,9 +19,12 @@ package.preload["airead.lib.content"] = function() return {} end
 package.preload["airead.lib.logger"] = function()
     return { info = function() end, warn = function() end, err = function() end, dbg = function() end }
 end
+local calls = {}
+package.preload["airead.lib.net_probe"] = function()
+    return { invalidate = function() calls[#calls + 1] = "forget the network" end }
+end
 
 local App = require("airead.ui.app_controller")
-local calls = {}
 local host = setmetatable({
     appFlushPendingProgress = function() calls[#calls + 1] = "progress" end,
     syncAllWeReadWrites = function() calls[#calls + 1] = "notes" end,
@@ -29,5 +32,5 @@ local host = setmetatable({
     progress_sync = { recheck_if_unverified = function() calls[#calls + 1] = "open book" end },
 }, { __index = App })
 host:onNetworkConnected()
-expect(table.concat(calls, ",") == "progress,notes,reading time,open book", table.concat(calls, ","))
+expect(table.concat(calls, ",") == "forget the network,progress,notes,reading time,open book", table.concat(calls, ","))
 print(("app_reconnect_spec: %d checks"):format(checks))

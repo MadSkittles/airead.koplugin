@@ -3,7 +3,8 @@
 30天未读书籍 / 全部书籍) with its size and a 「清理」 pill, gray when there is nothing to
 clear. 清理 asks first, then clears and measures again. Sizes from the reference video
 (1.0.0): content 32 px from the screen edges, rows 170 px apart, 30 px sizes, 142x78 px
-pills.
+pills. 「选择书籍」 below them opens the downloaded books to clear some of them
+(airead/ui/app/cache_books_page.lua).
 
 host: appCacheCategories() -> categories (airead.lib.app.cache_model), clearAppCacheCategory(c)
 ]]
@@ -80,12 +81,24 @@ function CachePage:row(width, category)
         { height = ROW_H, text_top = TEXT_TOP, sub_size = Theme.ref(30) })
 end
 
+-- 「选择书籍」: how many books there are; opens the list to choose from.
+function CachePage:chooseRow(width)
+    local count = 0
+    for _i, category in ipairs(self.categories or {}) do
+        if category.key == "books" then count = #category.ids + (category.skipped or 0) end
+    end
+    return W.linkRow(width, _("Choose books"), T(_("%1 downloaded books"), count), function()
+        if self.shell then self.shell:push(require("airead.ui.app.cache_books_page"):new(self.host)) end
+    end, { height = ROW_H, text_top = TEXT_TOP, sub_size = Theme.ref(30) })
+end
+
 function CachePage:render(width, _height)
     local inner = width - 2 * px(INSET)
     local body = VerticalGroup:new{ align = "left", W.pageTitle(inner, _("Clear cache"), Theme.ref(120)) }
     for _i, category in ipairs(self.categories or {}) do
         body[#body + 1] = self:row(inner, category)
     end
+    body[#body + 1] = self:chooseRow(inner)
     return HorizontalGroup:new{ W.hspace(INSET), body }
 end
 

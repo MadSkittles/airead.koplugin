@@ -233,6 +233,13 @@ function ReaderToolbar:progressPanel(width)
     local group = VerticalGroup:new{
         align = "left", stats, W.vspace(Theme.ref(29)), seek, W.vspace(Theme.ref(46)), interval, W.vspace(16), toggle,
     }
+    if state.download_chapters then
+        group[#group + 1] = W.vspace(10)
+        group[#group + 1] = W.pillButton(_("Download chapters") .. "  ›", function()
+            self:close()
+            self.host:chromeDownloadAhead()
+        end, { width = width, height = 42 })
+    end
     if state.last_chapter then
         group[#group + 1] = W.vspace(10)
         group[#group + 1] = W.pillButton(state.finished and _("Unmark as finished") or _("Mark as finished"),
@@ -269,7 +276,16 @@ function ReaderToolbar:sliderRow(width, row, adjust, opts)
         group[#group + 1] = RightContainer:new{ dimen = Geom:new{ w = value_w, h = h },
             W.text(row.value_text or "", Theme.font_sub + 1) }
     end
+    -- opts.hold(key): a long press anywhere on the row (the −/+ cells keep their taps).
+    if opts.hold then return W.tappable(group, nil, function() opts.hold(row.key) end) end
     return group
+end
+
+--- Long press on a 排版 row: its value becomes the default for new books, as a long press in
+--- KOReader's own bottom menu does.
+function ReaderToolbar:makeTypesetDefault(key)
+    local label, value = self.host:chromeSetTypesetDefault(key)
+    if label then W.toast(T(_("Default for new books: %1 %2"), label, value)) end
 end
 
 function ReaderToolbar:typesetPanel(width)
@@ -288,13 +304,14 @@ function ReaderToolbar:typesetPanel(width)
             W.tappable(indent, function()
                 self.host:chromeToggleIndent()
                 self:refresh()
-            end), px(Theme.ref(96))),
+            end, function() self:makeTypesetDefault("indent") end), px(Theme.ref(96))),
         W.hline(width, Theme.light),
         W.vspace(Theme.ref(11)),
     }
     local adjust = function(key, delta) self.host:chromeAdjustTypeset(key, delta) end
+    local hold = function(key) self:makeTypesetDefault(key) end
     for _i, row in ipairs(self.host:chromeTypesetRows()) do
-        group[#group + 1] = self:sliderRow(width, row, adjust)
+        group[#group + 1] = self:sliderRow(width, row, adjust, { hold = hold })
     end
     -- "Noto Serif ›" (fonts) and "阅读状态栏 ›" as in the reference App, then KOReader's own
     -- bottom menu, for its settings and defaults.
