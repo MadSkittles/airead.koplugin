@@ -32,9 +32,19 @@ local ANNOTATION_HIDE_CSS =
 -- this from onReaderReady starts partial rerendering; its seamless reload then
 -- creates a new plugin instance and repeats the same rerender forever.
 function M:onReadSettings()
-    if not self.ui or not self.ui.document or not self:detectWeReadBook() then
+    if not self.ui or not self.ui.document then
         return
     end
+    if not self:detectWeReadBook() then
+        -- 本机书籍 read with the App interface have the top bar too.
+        if self.reserveWeReadTopBarEarly and self.localBookUsesAppChrome
+            and self:localBookUsesAppChrome(self.ui.document.file, self.ui.doc_settings) then
+            self:reserveWeReadTopBarEarly()
+        end
+        return
+    end
+    -- The App top bar's room, so the first layout is the one read (and the one cached on close).
+    if self.reserveWeReadTopBarEarly then self:reserveWeReadTopBarEarly() end
     -- 段间距 / 首行缩进 (reader chrome) ride on the style tweaks; install before rendering.
     local typeset_css = self.installWeReadTypesetCss and self:installWeReadTypesetCss() or false
     if self.applyWeReadColumnsEarly then self:applyWeReadColumnsEarly() end
