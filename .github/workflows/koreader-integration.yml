@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - beta
     paths:
       - main.lua
       - _meta.lua

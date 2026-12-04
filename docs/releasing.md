@@ -19,7 +19,7 @@ Before the next and every subsequent release, complete the
 checks, test the candidate package in an isolated KOReader profile, execute all
 core cases and applicable extended cases, and retain screenshots, logs, and a
 result record. Complete the applicable Kindle checks as well. Do this before
-pushing the release commit; a version bump on `main` can trigger publication.
+pushing the release commit; a version bump on `beta` or `main` can trigger publication.
 
 从下一次发版开始，先执行 [macOS 模拟器发版前测试](macos-release-testing.md)，
 再推送发布提交。核心用例和适用扩展项必须有实际结果；FAIL/BLOCKED 不能当作通过。
@@ -32,7 +32,7 @@ pushing the release commit; a version bump on `main` can trigger publication.
 bash scripts/package_release.sh
 ```
 
-The default output is `dist/airead.koplugin-vX.Y.Z.zip`, where `X.Y.Z` comes
+The default output is `dist/airead.koplugin-v<version>.zip`, where the version comes
 from `_meta.lua`. A custom output path may be passed as the first argument.
 
 ## Manual GitHub package / 手动打包
@@ -50,25 +50,39 @@ days. It does not create a tag or GitHub Release.
 
 ## Automatic release / 自动发布
 
-To publish a release:
+Two kinds of versions are published, named like GitHub's and like the
+updater's channels:
 
-1. Update `_meta.lua` and `main.lua` to the same new `X.Y.Z` version.
-2. Add a non-empty `## [X.Y.Z]` section to `CHANGELOG.md`. Write only the
+- a **pre-release**, `X.Y.Z-label` (for example `1.2.0-beta.1`), published
+  from `beta` as a GitHub pre-release; it is never marked as the latest
+  release;
+- a **release**, `X.Y.Z`, published from `main` once `beta` is taken into it.
+
+Every change goes into `beta` first, through a pull request; `main` only takes
+`beta` (see `CLAUDE.md`, Branches and Pull Requests).
+
+To publish one:
+
+1. Update `_meta.lua` and `main.lua` to the same new version.
+2. Add a non-empty `## [<version>]` section to `CHANGELOG.md`. Write only the
    curated content below that heading; the workflow adds the
    `## 新功能与改进` heading automatically.
-3. Complete the pre-release validation above, then commit and push the change
-   to `main`.
-4. The normal `CI` and pinned KOReader integration workflows run.
+3. Complete the pre-release validation above, then merge the change into
+   `beta` through a pull request. For a release, take `beta` into `main`
+   through a pull request as well.
+4. The normal `CI` and pinned KOReader integration workflows run on the push.
 5. After the KOReader integration succeeds, the `Release` workflow confirms
    that normal CI also passed for the same commit.
-6. If `vX.Y.Z` does not already exist, it creates the package, checksum, tag,
-   and GitHub Release.
+6. If `v<version>` does not already exist, it creates the package, checksum,
+   tag, and the GitHub Release (from `main`) or pre-release (from `beta`). A
+   release version on `beta`, or a pre-release version on `main`, publishes
+   nothing.
 
 Pushes that keep an existing version do not publish anything. Reusing an
 existing release tag fails deliberately; bump to a new version instead.
 Automatic packages use the versioned filename
-`airead.koplugin-vX.Y.Z.zip`. The zip and its `.sha256` checksum are separate
-workflow artifacts and separate GitHub Release assets.
+`airead.koplugin-v<version>.zip`. The zip and its `.sha256` checksum are
+separate workflow artifacts and separate GitHub Release assets.
 
 The workflow extracts the matching version section from `CHANGELOG.md`, adds
 the `## 新功能与改进` heading, and passes it to `gh release create --notes`.

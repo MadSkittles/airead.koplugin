@@ -54,14 +54,16 @@ Do not modify `README.md` without explicit user confirmation of the specific cha
 
 ### Branches and Pull Requests
 
-`main` is protected by two rulesets:
+Two protected branches: `beta` for pre-releases and `main` (the default branch) for releases. Every change goes into `beta` first, through a pull request; `main` only takes `beta`.
 
 - "Protect main" applies to everyone, admins included: no direct or force pushes and no deleting `main`. Changes land through a pull request whose CI "Basic checks" job passed on a branch that is up to date with `main` (`gh pr update-branch` when it is behind). History stays linear.
-- "Outside pull requests need the owner's approval": pull requests from anyone but the owner need the owner's approval, given again after new pushes. The owner (repository admin) bypasses it: Claude may merge the owner's pull requests once CI passes, and other people's only after the owner approved them.
-- Commit on a branch, push it, and open a pull request with `gh pr create`.
+- "Protect beta" is the same for `beta`, except that it also takes merge commits: they bring `main` back into `beta` after a release, nothing else.
+- "Outside pull requests need the owner's approval" covers both branches: pull requests from anyone but the owner need the owner's approval, given again after new pushes. The owner (repository admin) bypasses it: Claude may merge the owner's pull requests once CI passes, and other people's only after the owner approved them.
+- Branch from `beta`, push, and open a pull request into it: `gh pr create -R MadSkittles/airead.koplugin --base beta`. Always name the repository: a clone may have other remotes, and `gh` could pick one of them.
 - Merge with squash only, with the noreply author: `gh pr merge <n> --squash --author-email 7587356+MadSkittles@users.noreply.github.com`. A rebase merge on GitHub records the merger's primary email as committer, so it is not allowed.
-- After merging, update the local `main` with `git pull --ff-only` and delete the branch.
-- The KOReader integration test runs on the push to `main` after a merge (only when plugin files changed) and gates the Release workflow.
+- A release takes `beta` into `main`: a pull request from `beta`, squash-merged the same way. Then bring `main` back into `beta`, so that the next one shows only what is new: branch `sync/main` from `beta`, `git merge origin/main`, open a pull request into `beta` and merge it with a merge commit (`gh pr merge <n> --merge --author-email 7587356+MadSkittles@users.noreply.github.com`).
+- After merging, update the local branch with `git pull --ff-only` and delete the work branch.
+- CI runs on pull requests and on pushes to both branches. The KOReader integration test runs on pushes to `beta` and `main` (only when plugin files changed) and gates the Release workflow: a version `X.Y.Z-label` on `beta` becomes a GitHub pre-release, `X.Y.Z` on `main` a release.
 - CI uses Ubuntu's LuaJIT, built with Lua 5.2 compatibility: there `os.execute` returns `true`/`nil`, while KOReader's LuaJIT returns the exit status. Spec helpers must accept both.
 
 ### Module Namespace
@@ -168,17 +170,19 @@ rg -n "wrk-|wr_skey[=]|wr_rt[=]|wr_vid[=]|ptcz[=]|x-wrpa|thirdwx" -S .
 
 ## Release Workflow
 
+There are two kinds of versions, named like GitHub's and like the updater's channels: a pre-release (`X.Y.Z-beta.N`), published from `beta`, and a release (`X.Y.Z`), published from `main` once `beta` is taken into it.
+
 When the user asks to publish a new version:
 
-1. Pull the latest remote `main` with a fast-forward-only update and verify the worktree is clean.
-2. Compare the latest release tag with `main`, then draft a concise, user-facing Chinese Changelog. Avoid implementation jargon and thank the relevant contributors.
+1. Pull the latest remote `beta` and `main` with fast-forward-only updates and verify the worktree is clean.
+2. Compare the latest release or pre-release tag with `beta`, then draft a concise, user-facing Chinese Changelog. Avoid implementation jargon and thank the relevant contributors. Read the tags from `origin` (`git ls-remote --tags origin`): tags fetched from another remote may share names.
 3. Show the draft to the user and wait for explicit approval. Do not change version files, commit, push, tag, or publish before approval.
-4. After approval, add the matching version section to `CHANGELOG.md` and update both `_meta.lua` and `main.lua` to the same version.
+4. After approval, add the matching version section (`## [X.Y.Z-beta.N]` or `## [X.Y.Z]`) to `CHANGELOG.md` and update both `_meta.lua` and `main.lua` to the same version.
 5. Run the repository's release checks: Lua specs, namespace checks, Luacheck, Python compilation, release-note extraction, package verification, and sensitive-information scanning.
    Before opening the release pull request, also complete `docs/macos-release-testing.md`: all core cases, applicable extended cases and Kindle checks, with a candidate-package result record. Do not treat the PluginLoader CI or mocked specs as UI acceptance, and report missing fixtures or unexecuted required cases as BLOCKED. Revalidate affected cases after code changes.
-6. Commit the release changes on a release branch, open a pull request, and merge it (squash, noreply author) once CI passes. Do not create the release tag manually; let GitHub Actions create the tag and GitHub Release.
-7. Wait for normal CI, the pinned KOReader integration test, and the Release workflow on `main` after the merge. Verify the tag, release URL, package, and checksum before reporting success.
-8. Generate a vertical release poster in the established warm ivory, forest-green, minimalist editorial style. Give the main feature the strongest visual emphasis and summarize other improvements in smaller cards. Keep contributor acknowledgements in the Changelog unless the user asks to place them on the poster.
+6. Commit the release changes on a release branch from `beta`, open a pull request into `beta`, and merge it (squash, noreply author) once CI passes. For a release, then take `beta` into `main` and bring `main` back into `beta` (see Branches and Pull Requests). Do not create the release tag manually; let GitHub Actions create the tag and the GitHub Release or pre-release.
+7. Wait for normal CI, the pinned KOReader integration test, and the Release workflow on the publishing branch (`beta` for a pre-release, `main` for a release). Verify the tag, release URL, package, and checksum before reporting success.
+8. For a release (and a pre-release when the user asks), generate a vertical release poster in the established warm ivory, forest-green, minimalist editorial style. Give the main feature the strongest visual emphasis and summarize other improvements in smaller cards. Keep contributor acknowledgements in the Changelog unless the user asks to place them on the poster.
 
 ## Unimplemented Features (WIP)
 
