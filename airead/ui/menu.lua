@@ -188,17 +188,19 @@ function M:getMainMenuItems()
             }
         end
         reader_items[#reader_items + 1] = {
-            text = _("Show underlines and thoughts"),
+            -- 划线想法与笔记: the master switch (airead.ui.annotation_switches); each book's own
+            -- switch is in the reading toolbar's 排版 panel.
+            text = _("Underlines, thoughts and notes"),
             checked_func = function()
                 -- The checkbox reflects the user's display preference.  Annotation
                 -- data may still be downloading (or may be unavailable for this
                 -- document), but that must not make a checked preference render
                 -- as unchecked.
-                return self.settings:get("cache", {}).show_annotations ~= false
+                return self:annotationsMasterOn()
             end,
             keep_menu_open = true,
             check_callback_updates_menu = true,
-            callback = self:safeCallback(_("Show underlines and thoughts"), function(touchmenu_instance)
+            callback = self:safeCallback(_("Underlines, thoughts and notes"), function(touchmenu_instance)
                 self:toggleAnnotationVisibility()
                 if touchmenu_instance then touchmenu_instance:updateItems() end
             end),
