@@ -317,15 +317,6 @@ function Overlay:paintTo(bb, x, y)
     }
 end
 
-function Overlay:hitTest(pos)
-    for index = #self.visible, 1, -1 do
-        local entry = self.visible[index]
-        if inside(entry.rect, pos, self.hit_padding) then
-            return entry.record
-        end
-    end
-end
-
 --- Every record under `pos` (each once): yours first (drawn over the others), then the
 --- others in reverse drawing order.
 function Overlay:hitTestAll(pos)

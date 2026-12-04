@@ -111,24 +111,10 @@ function M:_onXPointerOverlayTap(ges)
         return false
     end
     if is_page_turn_edge(self, ges.pos) then return false end
-    local record = overlay:hitTest(ges.pos)
-    if not record then return false end
-    local items = record.items
-    local context = self._annotation_context
-    if context and not items then
-        items = context.store:get(context.book_id, "thought",
-            record.chapter_uid .. ":" .. record.range)
-    end
-    if type(items) ~= "table" or #items == 0 then
-        items = {
-            {
-                abstract = record.text,
-                author = _("WeRead"),
-                content = _("No thoughts were returned for this underline."),
-                likes_count = 0,
-            },
-        }
-    end
+    -- Every passage under the tap: your thoughts first, then the other readers'
+    -- (airead.ui.own_notes_controller); only your plain underlines: the page turns.
+    local items = self:annotationTapItems(overlay:hitTestAll(ges.pos))
+    if not items then return false end
     require("airead.ui.thought_popup").show(ThoughtPopupConfig.build(self, items))
     return true
 end

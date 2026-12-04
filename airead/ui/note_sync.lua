@@ -26,10 +26,8 @@ local M = {}
 local FLUSH_DELAY = 0.2
 
 --- Stable key of a local highlight or page bookmark (KOReader keeps datetime and the
--- position for its lifetime).
-function M.localId(item)
-    return tostring(item and item.datetime or "") .. "|" .. tostring(item and (item.pos0 or item.page) or "")
-end
+-- position for its lifetime); your notes in the text leave out the ones uploaded under it.
+M.localId = require("airead.lib.own_notes").local_id
 
 function M:weReadAnnotationStore()
     if not self._weread_store then
@@ -497,6 +495,8 @@ function M:weReadNotesRefresh(on_done)
             reviews = ok_reviews and slim_reviews(reviews) or kept.reviews,
         })
         if on_done then on_done() end
+        -- Your notes in the text follow (airead.ui.own_notes_controller; the same copy).
+        if self.scheduleAutomaticAnnotations then self:scheduleAutomaticAnnotations("own notes", 0.5) end
     end, nil, { silent_offline = true }) ~= false
 end
 

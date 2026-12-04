@@ -256,6 +256,7 @@ local zh = {
     ["Download thoughts"] = "下载想法",
     ["Downloading thoughts · chapter %1/%2"] = "正在下载想法 · 章节 %1/%2",
     ["No thoughts were returned for this underline."] = "没有下载到这条划线对应的想法。",
+    ["My thought"] = "我的想法",
     ["Some thoughts could not be downloaded. Tap the underline again to retry."] = "部分想法下载失败，请再次点击划线重试。",
     ["Confirm"] = "确认",
     ["Account management"] = "账号管理",

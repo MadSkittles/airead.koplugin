@@ -2,6 +2,7 @@
 local UIManager = require("ui/uimanager")
 local Content = require("airead.lib.content")
 local Chapters = require("airead.lib.annotation_chapters")
+local OwnNotes = require("airead.lib.own_notes")
 local PluginUtil = require("airead.lib.plugin_util")
 local logger = require("airead.lib.logger")
 local _ = PluginUtil.tr
@@ -280,7 +281,13 @@ function M:_refreshAnnotationOverlay()
         local uid = Chapters.uid(context.chapters[index])
         local key = context.store:projectionKey(context.document_key, uid)
         local projection = context.store:get(context.book_id, "projection", key)
-        for _, record in ipairs(projection and projection.records or {}) do
+        local chapter = projection and projection.records or {}
+        -- Your own notes with the other readers', in passage order.
+        local own = context.store:get(context.book_id, "own_projection", key)
+        if own and own.records and #own.records > 0 then
+            chapter = OwnNotes.merge_by_range(chapter, own.records)
+        end
+        for _, record in ipairs(chapter) do
             records[#records + 1] = record
         end
     end
@@ -838,6 +845,11 @@ function M:automateAnnotations(reason)
     if #matches > 0 then
         self:_runAnnotationJob(context, { automatic_match = true, chapters = matches })
         return "match"
+    end
+    -- The other readers' done here: your own notes (airead.ui.own_notes_controller).
+    if self.automateOwnNotes then
+        local own = self:automateOwnNotes(context, current)
+        if own then return "own " .. own end
     end
     return nil
 end

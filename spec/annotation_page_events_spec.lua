@@ -20,8 +20,9 @@ for index = 1, 5000 do
 end
 context.store = {
     projectionKey = function(_, _, uid) return uid end,
-    get = function(_, _, _, uid)
+    get = function(_, _, kind, uid)
         reads = reads + 1
+        if kind ~= "projection" then return nil end
         return { records = { { chapter_uid = uid, pos0 = tonumber(uid) * 10, pos1 = tonumber(uid) * 10 + 1 } } }
     end,
 }
@@ -64,6 +65,7 @@ page = 201
 host.ui.document.getPageXPointer = function() return nil end
 before = reads
 host:onPageUpdate()
-assert(loaded() == "19,20,21" and reads == before + 3,
+-- Three chapters, each read twice (the other readers' underlines and your own notes).
+assert(loaded() == "19,20,21" and reads == before + 6,
     "missing page anchor caused an unbounded annotation load")
 print("annotation_page_events_spec: page/scroll/jump/cache and 5000-chapter CPU bounds passed")

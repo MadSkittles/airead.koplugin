@@ -230,8 +230,9 @@ local settled = annotation_requests()
 control { match = '', delay = 0, times = 0 }
 reopen(true)
 pump_for(5)
-assert(not plugin._external_annotation_sync and annotation_requests() == settled,
-    'a reopen downloaded the chapters again')
+-- Your own notes may still be fetched and matched after the other readers' work.
+pump_until(function() return not plugin._external_annotation_sync end, 15)
+assert(annotation_requests() == settled, 'a reopen downloaded the chapters again')
 print(string.format('PASS: shown again, background download (%d UI ticks, maximum gap %.3fs) then matched '
     .. 'here; reopen asks nothing more', ticks, max_gap))
 -- A switch off stops a running download and the one queued after it; what was saved stays.
@@ -271,6 +272,63 @@ pump_for(0.4)
 assert(not plugin._external_annotation_sync and annotation_requests() == before_unavailable,
     'unavailable subprocess fell back to UI network work')
 plugin.prefetch_worker.runner = runner
+-- Your notes made in the WeRead app (the mock: underlines in chapters 2 and 4, a thought in
+-- chapter 3): fetched in the background process once the other readers' work is done (kept:
+-- the 笔记 page's copy), matched here for the chapters around the reader and drawn in their
+-- own style; a tap on your thought shows it first. Not fetched again within ten minutes.
+local function own_requests()
+    local count = 0
+    for _, row in ipairs(control().requests) do
+        if row.api == '/book/bookmarklist' or row.api == '/review/list/mine' then count = count + 1 end
+    end
+    return count
+end
+local kept = assert(plugin:ownNotesKept('900001'), 'your notes were not fetched')
+assert(#kept.marks.updated == 2 and #kept.reviews.reviews == 1, 'your notes were not kept whole')
+local fetched = own_requests()
+assert(fetched >= 2, 'your notes were not asked of WeRead')
+context = plugin:_prepareAnnotationContext(false); store = context.store
+reader:handleEvent(Event:new('GotoXPointer', assert(context.ranges['3']).start_xpointer))
+local own_key = store:projectionKey(context.document_key, '3')
+pump_until(function()
+    return not plugin._external_annotation_sync and store:get('900001', 'own_projection', own_key) ~= nil
+end, 30)
+local mine = store:get('900001', 'own_projection', own_key).records
+assert(#mine == 1 and mine[1].style == 'own_review', 'your thought was not matched in chapter 3')
+assert(own_requests() == fetched, 'your notes were fetched again within ten minutes')
+-- Its page: drawn (a solid line, a mark at its end), and a tap on it shows your thought first.
+reader:handleEvent(Event:new('GotoXPointer', mine[1].pos0))
+pump_for(0.3)
+UIManager:forceRePaint()
+shot('09-own-thought-drawn')
+local tap, widest, painted = nil, 0, {}
+for _, entry in ipairs(plugin._xpointer_overlay.visible) do
+    local rect = entry.rect
+    painted[#painted + 1] = string.format('%s@%d,%d+%d', tostring(entry.record.style), rect.x, rect.y, rect.w)
+    if entry.record.style == 'own_review' and rect.w > widest then
+        tap, widest = { x = rect.x + math.floor(rect.w / 2), y = rect.y + math.floor(rect.h / 2) }, rect.w
+    end
+end
+assert(tap, string.format('your thought was not drawn (%d records; painted: %s)',
+    #plugin._xpointer_overlay.records, table.concat(painted, ' ')))
+-- The passage may sit in a page-turn edge of this layout (taps there turn the page, for
+-- everyone's underlines): the setting that keeps edge taps for thoughts.
+local cache = plugin.settings:get('cache')
+local edge = cache.ignore_edge_thought_taps
+cache.ignore_edge_thought_taps = false
+plugin.settings:set('cache', cache)
+assert(plugin:_onXPointerOverlayTap({ pos = tap }), 'a tap on your thought did nothing')
+cache.ignore_edge_thought_taps = edge
+plugin.settings:set('cache', cache)
+pump_for(0.3)
+local popup = UIManager._window_stack[#UIManager._window_stack].widget
+assert(popup.items and popup.items[1].author == '我的想法'
+    and tostring(popup.items[1].content):find('沿途的灯光', 1, true), 'your thought was not first')
+shot('10-own-thought-popup')
+UIManager:close(popup)
+pump_for(0.2)
+print('PASS: your notes fetched in the background process, matched by chapter, drawn in their own style; '
+    .. 'a tap shows your thought first')
 -- The rest counts every request: the automatic work is held off again.
 plugin.automateAnnotations = function() return nil end
 print('PASS: a switch off stops the running and the queued download; progress survives; unavailable worker never runs in UI')

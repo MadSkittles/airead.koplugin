@@ -100,6 +100,28 @@ function OwnNotes.revision(rows)
     return tostring(#parts) .. "-" .. tostring(Crypto.fnv1a32(table.concat(parts, "\n")))
 end
 
+--- Stable key of a local KOReader highlight or page bookmark (KOReader keeps datetime and the
+--- position for its lifetime): the key its upload is kept under (remote_bookmark / remote_review).
+function OwnNotes.local_id(item)
+    return tostring(item and item.datetime or "") .. "|" .. tostring(item and (item.pos0 or item.page) or "")
+end
+
+--- A chapter's records of the other readers and yours together, in passage order (the overlay
+--- keeps them in document order).
+function OwnNotes.merge_by_range(others, own)
+    local all = {}
+    for _i, record in ipairs(others or {}) do all[#all + 1] = { record = record, at = #all } end
+    for _i, record in ipairs(own or {}) do all[#all + 1] = { record = record, at = #all } end
+    table.sort(all, function(a, b)
+        local left, right = range_start(a.record.range), range_start(b.record.range)
+        if left ~= right then return left < right end
+        return a.at < b.at
+    end)
+    local out = {}
+    for index, entry in ipairs(all) do out[index] = entry.record end
+    return out
+end
+
 --- The located records (airead.lib.external_annotations, by range) in the "own" style:
 --- own_review with its thoughts, else own_mark.
 function OwnNotes.records(rows, located)
