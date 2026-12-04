@@ -1004,6 +1004,13 @@ local zh = {
     ["Images, articles and downloaded books"] = "图片、文章与书籍缓存",
     ["Current account: %1"] = "当前账号：%1",
     ["Version update"] = "版本更新",
+    -- The update channels keep GitHub's names on purpose: Release and Pre-release.
+    ["Update channel"] = "更新通道",
+    ["Update channel: %1"] = "更新通道：%1",
+    ["Release"] = "Release",
+    ["Pre-release"] = "Pre-release",
+    ["Releases only"] = "只接收正式发布的版本",
+    ["Also the pre-releases before a release"] = "也接收正式发布前的预发布版本",
     ["More settings"] = "更多设置",
     ["All aiRead plugin settings"] = "aiRead 插件的全部设置",
     ["aiRead %1 · v%2 available"] = "aiRead %1 · 可更新到 v%2",

@@ -99,6 +99,7 @@ local thought_popup = {
     contrast = 9,
 }
 local available_version
+local update_channel = "release"
 local annotations_visible = false
 local annotation_menu_updates = 0
 local prefetch_cancellations = 0
@@ -121,7 +122,11 @@ local host = {
     },
     downloader = { cancelPrefetch = function() end },
     cancelAnnotationPrefetch = function() prefetch_cancellations = prefetch_cancellations + 1 end,
-    updater = { available_version = function() return available_version end },
+    updater = {
+        available_version = function() return available_version end,
+        channel = function() return update_channel end,
+        set_channel = function(_self, value) update_channel = value end,
+    },
     isAnnotationPrefetchEnabled = function()
         return cache.prefetch_annotations == true
     end,
@@ -258,8 +263,8 @@ local last_settings_item = settings_items[#settings_items]
 expect(last_settings_item and last_settings_item.text == "About",
     "about is the last settings menu item")
 local about_items = last_settings_item and last_settings_item.sub_item_table_func()
-expect(about_items and #about_items == 5,
-    "about contains version, author and three update settings")
+expect(about_items and #about_items == 6,
+    "about contains version, author and four update settings")
 for index, item in ipairs(about_items or {}) do
     expect(item.keep_menu_open == true,
         "about item " .. index .. " keeps the menu open")
@@ -272,9 +277,19 @@ expect(about_items[3] and about_items[3].text == "Check for updates"
         and about_items[4].text == "Automatically check once an hour"
         and about_items[5].text == "Prefer proxy for updates",
     "update settings follow the author at the same level")
+-- The update channel, Release or Pre-release, chosen in its submenu.
+local channel_item = about_items[6]
+expect(channel_item and channel_item.text_func() == "Update channel: %1", "the update channel comes last")
+local channels = channel_item.sub_item_table
+expect(channels[1].text == "Release" and channels[2].text == "Pre-release"
+    and channels[1].radio and channels[1].checked_func() and not channels[2].checked_func(),
+    "Release and Pre-release, the current one checked")
+channels[2].callback()
+expect(update_channel == "pre-release" and channels[2].checked_func(), "Pre-release chosen")
+update_channel = "release"
 available_version = "0.7.0"
 local update_available_items = last_settings_item.sub_item_table_func()
-expect(#update_available_items == 5
+expect(#update_available_items == 6
         and update_available_items[3].text == "Update to v%1",
     "available update replaces the check item without adding another item")
 available_version = nil

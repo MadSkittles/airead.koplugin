@@ -973,6 +973,27 @@ function M:getUpdateMenuItems()
                 })
             end),
     })
+    -- The update channel, named like GitHub's: Release, or Pre-release (the pre-releases before
+    -- each release as well).
+    local function channel_name(channel)
+        return channel == "pre-release" and _("Pre-release") or _("Release")
+    end
+    local channels = {}
+    for _i, channel in ipairs({ "release", "pre-release" }) do
+        channels[#channels + 1] = {
+            text = channel_name(channel),
+            radio = true,
+            checked_func = function() return self.updater:channel() == channel end,
+            callback = self:safeCallback(_("Update channel"), function()
+                self.updater:set_channel(channel)
+            end),
+        }
+    end
+    table.insert(items, {
+        text_func = function() return T(_("Update channel: %1"), channel_name(self.updater:channel())) end,
+        keep_menu_open = true,
+        sub_item_table = channels,
+    })
     return items
 end
 

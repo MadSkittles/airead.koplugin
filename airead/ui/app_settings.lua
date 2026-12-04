@@ -353,6 +353,41 @@ function M:versionUpdateRow()
     }
 end
 
+-- An update channel by its GitHub name, and what it brings.
+local function update_channel_label(channel)
+    if channel == "pre-release" then return _("Pre-release"), _("Also the pre-releases before a release") end
+    return _("Release"), _("Releases only")
+end
+
+--- 设置 → 更新通道: Release (releases only) or Pre-release (the pre-releases before each
+--- release as well), named like GitHub's.
+function M:updateChannelRow(shell)
+    local name, what = update_channel_label(self.updater and self.updater:channel())
+    return {
+        title = _("Update channel"),
+        subtitle = name .. " · " .. what,
+        link = function() self:chooseUpdateChannel(shell) end,
+    }
+end
+
+function M:chooseUpdateChannel(shell)
+    local current = self.updater and self.updater:channel()
+    local dialog
+    local buttons = {}
+    for _i, channel in ipairs({ "release", "pre-release" }) do
+        buttons[#buttons + 1] = { {
+            text = (channel == current and "✓ " or "") .. update_channel_label(channel),
+            callback = function()
+                UIManager:close(dialog)
+                if channel ~= current then self.updater:set_channel(channel) end
+                if shell then shell:refresh() end
+            end,
+        } }
+    end
+    dialog = require("ui/widget/buttondialog"):new{ title = _("Update channel"), buttons = buttons }
+    UIManager:show(dialog)
+end
+
 ------------------------------------------------------------------------------
 -- 同步阅读数据 → 阅读时间上报 as an App page (the original menu's switches, interval, target
 -- book and status).
@@ -472,6 +507,7 @@ function M:appSettingsPage()
         { title = _("Account"), subtitle = name and T(_("Current account: %1"), name) or _("Login status and account"),
             link = function() self:showAppAccount() end },
         self:versionUpdateRow(),
+        self:updateChannelRow(shell),
         { title = _("More settings"), subtitle = _("All aiRead plugin settings"),
             link = function()
                 if not self:showAppMenuEntry(_("Settings")) then self:showInfo(_("Settings are not available here.")) end

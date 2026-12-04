@@ -85,6 +85,7 @@ local defaults = {
     },
     update = {
         auto_check = false,
+        channel = "", -- "release" or "pre-release"; empty: the kind of version that runs
         prefer_proxy = true,
         last_check = 0,
         skipped_version = "",

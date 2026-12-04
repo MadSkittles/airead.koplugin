@@ -163,6 +163,22 @@ expect(version_row.subtitle == "aiRead 1.0.0 · v1.0.1 available", version_row.s
 version_row.link()
 expect(update_calls == 2, "tapping the row offers the found version")
 
+-- 更新通道: Release or Pre-release, named like GitHub's; the chooser marks the current one.
+local channel = "release"
+host.updater.channel = function() return channel end
+host.updater.set_channel = function(_self, value) channel = value end
+local channel_row = host:updateChannelRow()
+expect(channel_row.title == "Update channel" and channel_row.subtitle == "Release · Releases only",
+    tostring(channel_row.subtitle))
+channel_row.link()
+local chooser = dialogs[#dialogs]
+expect(chooser.title == "Update channel" and chooser.buttons[1][1].text == "✓ Release"
+    and chooser.buttons[2][1].text == "Pre-release", "the chooser marks the current channel")
+chooser.buttons[2][1].callback()
+expect(channel == "pre-release", "Pre-release chosen")
+expect(host:updateChannelRow().subtitle == "Pre-release · Also the pre-releases before a release",
+    tostring(host:updateChannelRow().subtitle))
+
 -- 启动时打开 aiRead: KOReader opens the App when it starts; off until turned on.
 expect(host:openOnStartOn() == false, "open on start is off by default")
 local start_row = host:openOnStartRow()
@@ -190,7 +206,7 @@ end
 stored.account = { name = "" }
 local page_titles, account_subtitle = settings_rows()
 expect(page_titles == "Reading settings,System settings,Font size,Open aiRead on startup,Clear cache,Account,"
-    .. "Version update,More settings", page_titles)
+    .. "Version update,Update channel,More settings", page_titles)
 expect(account_subtitle == "Login status and account", tostring(account_subtitle))
 stored.account = { name = "书友" }
 account_subtitle = select(2, settings_rows())
