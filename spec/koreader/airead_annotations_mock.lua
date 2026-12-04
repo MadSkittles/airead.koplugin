@@ -81,11 +81,14 @@ Content.save_catalog_cache(client, settings, book, chapters)
 local path = Content.fetch_chapters_epub(client, settings, book, chapters, { suffix = 'annotation-test' })
 settings:set('books', { [book.bookId] = book }); settings:flush()
 local reader, plugin
-local function open_reader()
+local function open_reader(automatic)
     reader = require('apps/reader/readerui'):new { dimen = Screen:getSize(),
         document = require('document/documentregistry'):openDocument(path) }
     UIManager:show(reader)
     plugin = assert(reader.airead)
+    -- The manual sections count every request: the automatic work (划线想法与笔记 on) is held
+    -- off, except in the section about it.
+    if not automatic then plugin.automateAnnotations = function() return nil end end
     pump_for(0.3)
 end
 open_reader()
@@ -151,27 +154,51 @@ picker = plugin:chooseAnnotationChapters()
 assert(picker.model.by_uid['2'].state == 'matched' and picker.model.count == 0)
 shot('05-retrieved-default-unchecked')
 picker:onClose()
--- An unfinished chapter and a cached source with no positions coexist on open.
+-- 划线想法与笔记, automatic work in the real runtime. Hidden: nothing is asked of WeRead.
+-- Shown: the chapters around the reader are downloaded in the background process (pages keep
+-- turning) and then matched here; a reopen asks nothing more. Turning a switch off stops a
+-- running download and the one queued after it; without a background process nothing is
+-- downloaded on the reader's thread instead.
+local Event = require('ui/event')
+local function requests_for(api, chapter)
+    local count = 0
+    for _, row in ipairs(control().requests) do
+        if row.api == api and tostring(row.chapter) == tostring(chapter) then count = count + 1 end
+    end
+    return count
+end
+local function reopen(automatic)
+    reader:onClose(); open_reader(automatic)
+end
+-- The reader goes to chapter 4, where an unfinished download waits (its underlines saved).
+context = plugin:_prepareAnnotationContext(false); store = context.store
+reader:handleEvent(Event:new('GotoXPointer', assert(context.ranges['4']).start_xpointer))
+pump_for(0.3)
 local ok, data = plugin.client:get_chapter_underlines('900001', 4)
 assert(ok)
 store:put('900001', 'download', '4', { underlines = data.underlines, next_batch = 1, revision = '1' }, '4')
-local before_open = annotation_requests()
-for _, switches in ipairs({ { false, false }, { true, false }, { false, true } }) do
-    local cache = plugin.settings:get('cache')
-    cache.auto_prefetch_next_chapter, cache.prefetch_annotations = unpack(switches)
-    plugin.settings:set('cache', cache); plugin.settings:flush()
-    reader:onClose(); open_reader()
-    assert(not plugin._external_annotation_sync and annotation_requests() == before_open,
-        'opening with a disabled switch started annotation work')
-    assert(plugin:_annotationStore():get('900001', 'download', '4'), 'opening lost checkpoint')
+local underlines_4 = requests_for('/book/underlines', 4)
+local before_hidden = annotation_requests()
+for _, hidden in ipairs({ 'master', 'book' }) do
+    if hidden == 'master' then
+        plugin:setAnnotationsMasterOn(false)
+    else
+        plugin:setAnnotationsMasterOn(true)
+        plugin:setBookAnnotationsOn(false)
+    end
+    reopen(true)
+    pump_for(4)
+    assert(not plugin._external_annotation_sync and annotation_requests() == before_hidden,
+        'hidden underlines were downloaded (' .. hidden .. ' switch off)')
+    assert(plugin:_annotationStore():get('900001', 'download', '4'), 'opening lost the checkpoint')
 end
-print('PASS: three disabled-switch combinations, real close/reopen, saved results and checkpoints retained')
-local cache = plugin.settings:get('cache')
-cache.auto_prefetch_next_chapter, cache.prefetch_annotations = true, true
-plugin.settings:set('cache', cache); plugin.settings:flush()
+print('PASS: master switch off, then this book only: real reopens ask WeRead nothing; checkpoint kept')
+-- This book's switch on again: the work starts at once, in the background process.
 control { match = '/book/readreviews', delay = 2, times = 0 }
-reader:onClose(); open_reader()
-assert(plugin._external_annotation_sync and plugin._external_annotation_sync.worker_handle)
+plugin:setBookAnnotationsOn(true)
+pump_until(function()
+    return plugin._external_annotation_sync and plugin._external_annotation_sync.worker_handle
+end)
 assert(not plugin._external_annotation_sync.progress, 'background showed progress UI')
 local ticks, max_gap, previous = 0, 0, socket.gettime()
 local function tick()
@@ -180,32 +207,35 @@ local function tick()
     if plugin._external_annotation_sync then UIManager:scheduleIn(0.1, tick) end
 end
 UIManager:scheduleIn(0.1, tick)
-reader.rolling:onGotoPage(2)
+local page = reader:getCurrentPage()
+reader.rolling:onGotoPage(page + 1)
 pump_for(0.2)
-assert(reader:getCurrentPage() == 2)
-shot('06-page-turn-during-background-resume')
-pump_until(function() return not plugin._external_annotation_sync end)
+assert(reader:getCurrentPage() == page + 1)
+shot('06-page-turn-during-automatic-download')
+pump_until(function() return not plugin._external_annotation_sync end, 30)
 assert(ticks >= 10 and max_gap < 0.6, 'background worker blocked UI ticks')
-context = plugin:_prepareAnnotationContext(false); store = context.store
-assert(store:get('900001', 'source_status', '4')
-    and not store:get('900001', 'projection', store:projectionKey(context.document_key, '4')),
-    'background download matched document positions')
-local after_background = annotation_requests()
-reader:onClose(); open_reader()
-assert(not plugin._external_annotation_sync and annotation_requests() == after_background,
-    'complete source auto-matched or redownloaded on reopen')
-print(string.format('PASS: background HTTP/SQLite, page turn, %d UI ticks, maximum gap %.3fs; positions remain manual', ticks, max_gap))
+-- Downloaded: matched here, without a question, a moment later.
+pump_until(function()
+    context = plugin:_prepareAnnotationContext(false); store = context.store
+    return not plugin._external_annotation_sync
+        and context.statuses[store:projectionKey(context.document_key, '4')] ~= nil
+        and context.statuses[store:projectionKey(context.document_key, '5')] ~= nil
+end, 30)
+assert(requests_for('/book/underlines', 4) == underlines_4, 'the saved underlines were downloaded again')
+assert(requests_for('/book/underlines', 5) >= 1 and store:get('900001', 'source_status', '5'),
+    'the next chapter was not downloaded')
+dismiss_info()
+shot('07-matched-automatically')
+local settled = annotation_requests()
 control { match = '', delay = 0, times = 0 }
--- Turning either preference off cancels an active child and its queued successor.
-local tr = require('airead.lib.plugin_util').tr
-local function menu_item(items, title)
-    for _, item in ipairs(items) do if item.text == tr(title) then return item end end
-    error('missing menu: ' .. title)
-end
-for index, uid in ipairs({ 3, 5 }) do
-    cache = plugin.settings:get('cache')
-    cache.auto_prefetch_next_chapter, cache.prefetch_annotations = true, true
-    plugin.settings:set('cache', cache); plugin.settings:flush()
+reopen(true)
+pump_for(5)
+assert(not plugin._external_annotation_sync and annotation_requests() == settled,
+    'a reopen downloaded the chapters again')
+print(string.format('PASS: shown again, background download (%d UI ticks, maximum gap %.3fs) then matched '
+    .. 'here; reopen asks nothing more', ticks, max_gap))
+-- A switch off stops a running download and the one queued after it; what was saved stays.
+for index, uid in ipairs({ 3, 6 }) do
     control { match = '/book/readreviews', delay = 2, times = 0 }
     plugin:prefetchChapterAnnotations(book, chapters[uid])
     -- Wait on the worker's progress channel, rather than reopening SQLite
@@ -216,35 +246,34 @@ for index, uid in ipairs({ 3, 5 }) do
         return state and state.stage == 'thoughts'
     end)
     pump_for(0.5)
-    plugin:prefetchChapterAnnotations(book, chapters[6])
+    plugin:prefetchChapterAnnotations(book, chapters[1])
     assert(plugin._annotation_pending_prefetch)
-    local menus = plugin:getSettingsMenuItems()
-    local downloads = menu_item(menus, 'Download settings').sub_item_table_func()
-    local switches = menu_item(downloads, 'Chapter prefetch').sub_item_table_func()
-    switches[index == 1 and 2 or 1].callback()
+    if index == 1 then plugin:setAnnotationsMasterOn(false) else plugin:setBookAnnotationsOn(false) end
     assert(plugin._external_annotation_sync.cancelled and not plugin._annotation_pending_prefetch)
-    reader.rolling:onGotoPage(3)
+    page = reader:getCurrentPage()
+    reader.rolling:onGotoPage(page + 1)
     pump_for(0.2)
-    assert(reader:getCurrentPage() == 3)
+    assert(reader:getCurrentPage() == page + 1)
     pump_until(function() return not plugin._external_annotation_sync end, 8)
     assert(store:get('900001', 'download', tostring(uid))
         and not store:get('900001', 'source_status', tostring(uid))
-        and not store:get('900001', 'download', '6'), 'disabled prefetch lost progress or launched pending work')
+        and not store:get('900001', 'download', '1'), 'a switch off lost progress or launched queued work')
+    control { match = '', delay = 0, times = 0 }
+    if index == 1 then plugin:setAnnotationsMasterOn(true) else plugin:setBookAnnotationsOn(true) end
+    pump_until(function() return not plugin._external_annotation_sync end, 15)
 end
-control { match = '', delay = 0, times = 0 }
-cache = plugin.settings:get('cache')
-cache.auto_prefetch_next_chapter, cache.prefetch_annotations = true, true
-plugin.settings:set('cache', cache)
+-- No background process: nothing is downloaded on the reader's thread instead.
 local runner, before_unavailable = plugin.prefetch_worker.runner, annotation_requests()
 plugin.prefetch_worker.runner = nil -- fault at the subprocess-launch boundary
-plugin:onUnifiedAnnotationsReady()
+store:put('900001', 'source_status', '5', nil)
+plugin:automateAnnotations('test')
 pump_for(0.4)
 assert(not plugin._external_annotation_sync and annotation_requests() == before_unavailable,
     'unavailable subprocess fell back to UI network work')
 plugin.prefetch_worker.runner = runner
-cache.auto_prefetch_next_chapter, cache.prefetch_annotations = false, false
-plugin.settings:set('cache', cache); plugin.settings:flush()
-print('PASS: each real settings callback cancels active/queued prefetch; progress survives; unavailable worker never runs in UI')
+-- The rest counts every request: the automatic work is held off again.
+plugin.automateAnnotations = function() return nil end
+print('PASS: a switch off stops the running and the queued download; progress survives; unavailable worker never runs in UI')
 -- Refetch is deliberate replacement; an empty success must clear old thoughts.
 control { empty_annotations = true }
 plugin:startUnifiedAnnotationSync { chapters = { chapters[2] }, clear_existing = true }
