@@ -82,6 +82,8 @@ host.prefetch_worker = {
     cancel = function() return true end,
 }
 for k,v in pairs(Controller) do host[k] = v end
+-- The 划线想法与笔记 switches (airead.ui.annotation_switches): the master switch here.
+host.annotationsShown = function() return cache.show_annotations ~= false end
 local store = helper.new()
 host.annotation_store = store
 host.external_annotations_db = store.legacy
@@ -254,6 +256,7 @@ do
         _usesUnifiedAnnotations = function() return true end,
         _refreshAnnotationOverlay = function() overlays = overlays + 1 end,
         isNetworkConnected = function() return online end,
+        annotationsShown = function() return preferences.show_annotations ~= false end,
     }, { __index = Controller })
     local worker_available = true
     automatic.prefetch_worker = {
@@ -285,13 +288,21 @@ do
             "disabled automatic work reached a worker or the UI scheduler")
     end
     preferences.auto_prefetch_next_chapter, preferences.prefetch_annotations = true, true
+    -- Hidden by the 划线想法与笔记 switches: nothing is downloaded automatically either.
+    preferences.show_annotations = false
+    automatic:onUnifiedAnnotationsReady()
+    automatic:prefetchChapterAnnotations({ book_id = "automatic" }, { chapterUid = "new" })
+    assert(#launched == 0 and #network == 0 and #scheduled == queued_before,
+        "hidden underlines were downloaded automatically")
+    preferences.show_annotations = nil
     online = false
     automatic:onUnifiedAnnotationsReady()
     assert(#launched == 0)
     online = true
     automatic:onUnifiedAnnotationsReady()
+    -- Six overlay refreshes: one per onUnifiedAnnotationsReady above (the hidden one included).
     assert(#launched == 1 and launched[1].kind == "annotation"
-        and #network == 0 and #scheduled == queued_before and overlays == 5)
+        and #network == 0 and #scheduled == queued_before and overlays == 6)
     local result = launched[1].task({ checkCancelled = function() end,
         emit = function(state) assert(state.stage ~= "match") end, sleep = function() end })
     launched[1].on_done({ ok = true, value = result })

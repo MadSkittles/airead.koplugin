@@ -155,7 +155,7 @@ end
 -- as if annotations are already displayed. Legacy EPUBs with baked-in markup
 -- continue to use the global preference until their unified migration finishes.
 function M:_annotationsVisibleForCurrentDocument()
-    if self.settings:get("cache", {}).show_annotations == false then return false end
+    if not self:annotationsShown() then return false end
     if not self:_usesUnifiedAnnotations() then
         return self:detectWeReadBook() ~= nil
     end
@@ -600,10 +600,13 @@ function M:startUnifiedAnnotationSync(options)
         end
         context.store:put(context.book_id, "meta", "enabled", true)
         context.store:put(context.book_id, "manual_only", context.document_key, nil)
+        -- Matching asked for: both switches on, so its results show.
         local cache = self.settings:get("cache")
         cache.show_annotations = true
         self.settings:set("cache", cache)
         self.settings:flush()
+        context.store:put(context.book_id, "meta", "hidden", nil)
+        if self.forgetAnnotationSwitchCache then self:forgetAnnotationSwitchCache() end
         if self._xpointer_overlay then self._xpointer_overlay:setEnabled(true) end
         self:_runAnnotationJob(context, options)
     end
@@ -708,9 +711,11 @@ function M:isAnnotationPrefetchEnabled()
     return self.settings:get("cache").prefetch_annotations == true
 end
 
+--- Automatic downloads: the prefetch switches, the 划线想法与笔记 switches (master and this
+--- book's), and a network link.
 function M:canPrefetchAnnotations()
     return self.settings:get("cache").auto_prefetch_next_chapter == true
-        and self:isAnnotationPrefetchEnabled() and self:isNetworkConnected()
+        and self:isAnnotationPrefetchEnabled() and self:annotationsShown() and self:isNetworkConnected()
 end
 
 function M:cancelAnnotationPrefetch()

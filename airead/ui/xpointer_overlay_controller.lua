@@ -50,10 +50,9 @@ function M:_setupXPointerOverlayPrototype()
         or not self.ui.view or type(self.ui.view.registerViewModule) ~= "function" then
         return false
     end
-    local cache = self.settings:get("cache", {})
     local overlay = Overlay:new{
         records = current_records(self),
-        enabled = cache.show_annotations ~= false,
+        enabled = self:annotationsShown(),
     }
     self.ui.view:registerViewModule(VIEW_MODULE, overlay)
     self._xpointer_overlay = overlay
@@ -177,6 +176,8 @@ function M:bindExternalAnnotationsBook(touchmenu_instance)
                                 self._unified_annotations_active = nil
                                 local saved, save_err = self.external_annotations_db:saveDocument(path, old)
                                 if not saved then error(save_err) end
+                                -- The book's switch belongs to the book it is bound to now.
+                                if self.forgetAnnotationSwitchCache then self:forgetAnnotationSwitchCache() end
                                 local cleared, clear_err =
                                     self.external_annotations_db:clearSyncCheckpoint(path)
                                 if not cleared then error(clear_err) end
