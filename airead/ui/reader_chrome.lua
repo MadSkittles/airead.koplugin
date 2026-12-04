@@ -89,12 +89,15 @@ function M:setupWeReadReaderChrome(book_id, opts)
             overrides = { "tap_backward" },
         },
     })
-    -- "(<)" in the top bar closes the book (only while the top bar is shown).
+    -- "(<)" in the top bar closes the book (only while the top bar is shown). The zone is KOReader's
+    -- whole top-left corner (1/8 of the screen down): the top 4% alone was less than the bar (on a
+    -- 1072x1448 Kindle the bar is 75 px, the icon 12..63, 4% 58), and the taps below went to
+    -- KOReader's corner gesture (toggle page flipping, nothing for an EPUB) and did nothing.
     self.ui:registerTouchZones({
         {
             id = "airead_chrome_topbar_back",
             ges = "tap",
-            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 0.04 },
+            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 1 / 8 },
             handler = function() return self:onAiReadTopBarBack() end,
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
