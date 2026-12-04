@@ -450,7 +450,6 @@ function M:getSettingsMenuItems()
                                                 self.settings:set("cache", cache)
                                                 self.settings:flush()
                                                 if not enabled then
-                                                    self:cancelAnnotationPrefetch()
                                                     self.downloader:cancelPrefetch(
                                                         "setting_disabled")
                                                 elseif self._current_weread_book_id then
@@ -523,39 +522,6 @@ function M:getSettingsMenuItems()
                                         end
                                         return items
                                     end,
-                                },
-                                {
-                                    text = _("Prefetch underlines and thoughts"),
-                                    keep_menu_open = true,
-                                    check_callback_updates_menu = true,
-                                    enabled_func = function()
-                                        return self.settings:get("cache").auto_prefetch_next_chapter
-                                            == true
-                                    end,
-                                    checked_func = function()
-                                        return self:isAnnotationPrefetchEnabled()
-                                    end,
-                                    callback = self:safeCallback(
-                                        _("Prefetch underlines and thoughts"),
-                                        function(touchmenu_instance)
-                                            local function apply(enabled)
-                                                self:setAnnotationPrefetchEnabled(enabled)
-                                                if touchmenu_instance then
-                                                    touchmenu_instance:updateItems()
-                                                end
-                                            end
-                                            if self:isAnnotationPrefetchEnabled() then
-                                                apply(false)
-                                                return
-                                            end
-                                            UIManager:show(ConfirmBox:new{
-                                                text = _("Prefetching underlines and thoughts adds extra requests and may significantly increase prefetch time. Continue?"),
-                                                ok_text = _("Confirm"),
-                                                ok_callback = self:safeCallback(
-                                                    _("Confirm"), function() apply(true) end),
-                                                cancel_text = _("Cancel"),
-                                            })
-                                        end),
                                 },
                                 {
                                     text = _("Show prefetch notifications"),

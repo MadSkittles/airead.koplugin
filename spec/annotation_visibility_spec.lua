@@ -44,7 +44,7 @@ local rows = {}
 local enabled
 local guides, flushes = 0, 0
 local notice
-local chapters_matched = 1
+local bound = true
 local host = setmetatable({
     settings = {
         get = function(_self, key)
@@ -67,12 +67,12 @@ local host = setmetatable({
         }
     end,
     _cancelUnifiedAnnotationSync = function() end,
+    -- Shown again: the automatic work starts; with no WeRead book bound a match is offered
+    -- first (true: a question is on screen).
     ensureAnnotationDisplay = function()
         guides = guides + 1
-        return true
+        return not bound
     end,
-    _annotation_context = {},
-    _annotationSummary = function() return { chapters = chapters_matched } end,
     showTransientInfo = function(_self, text) notice = text end,
 }, { __index = function(_t, key) return Switches[key] or Controller[key] end })
 
@@ -90,7 +90,7 @@ expect(enabled == true, "shown again")
 host:toggleAnnotationVisibility()
 expect(cache.show_annotations == false and enabled == false and notice == "Underlines, thoughts and notes off",
     "master off: hidden, reported")
-expect(guides == 0, "hiding never opens the matching guide")
+expect(guides == 1, "hiding starts nothing (the one call was the book shown again)")
 
 -- Master on while this book is hidden: still hidden.
 host:setBookAnnotationsOn(false)
@@ -99,10 +99,12 @@ host:toggleAnnotationVisibility()
 expect(cache.show_annotations == true and enabled == false and notice == "Underlines, thoughts and notes on",
     "master on, book off: still hidden")
 
--- Showing a document with nothing matched yet opens the guide instead of a toast.
-chapters_matched = 0
-notice = nil
+-- Shown again with no WeRead book bound: the match question instead of a toast.
 host:setBookAnnotationsOn(true)
-expect(enabled == true and guides == 1 and notice == nil, "unmatched: the guide, no toast")
+host:toggleAnnotationVisibility()
+bound = false
+notice = nil
+host:toggleAnnotationVisibility()
+expect(cache.show_annotations == true and enabled == true and notice == nil, "unbound: the question, no toast")
 
 print(("annotation_visibility_spec: %d checks"):format(checks))

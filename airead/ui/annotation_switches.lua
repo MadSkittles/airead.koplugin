@@ -54,8 +54,10 @@ function M:annotationsShown()
 end
 
 -- After a switch changed: hidden closes the thought popup and stops downloads and matching
--- (their progress stays saved); then the text shows the new state. Shown again with nothing
--- matched yet opens the matching guide. Returns shown, guided.
+-- (their progress stays saved); then the text shows the new state. Shown again: what is
+-- matched shows at once and the chapters around the reader are downloaded and matched
+-- automatically (ensureAnnotationDisplay); a document bound to no WeRead book is offered a
+-- match first (guided). Returns shown, guided.
 function M:_annotationSwitchesChanged(shown_before)
     local shown = self:annotationsShown()
     if not document_path(self) then return shown, false end
@@ -65,12 +67,8 @@ function M:_annotationSwitchesChanged(shown_before)
         if self._cancelUnifiedAnnotationSync then self:_cancelUnifiedAnnotationSync() end
     end
     if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
-    if shown and not shown_before and self.ensureAnnotationDisplay then
-        local context = self._annotation_context
-        local summary = context and self._annotationSummary and self:_annotationSummary(context)
-        if (not summary or summary.chapters == 0) and self:ensureAnnotationDisplay() then
-            return shown, true
-        end
+    if shown and not shown_before and self.ensureAnnotationDisplay and self:ensureAnnotationDisplay() then
+        return shown, true
     end
     return shown, false
 end

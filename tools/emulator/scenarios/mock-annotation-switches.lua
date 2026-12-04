@@ -89,8 +89,9 @@ end
 steps[#steps + 1] = function()
     local app = dev.plugin()
     app:setAnnotationsMasterOn(true)
-    -- Downloaded afresh: while the underlines are matched, the read-ahead downloading the next
-    -- chapters writes their sources into the book's database (the match retries when it is busy).
+    -- Downloaded afresh: while the underlines are matched (automatically, after the open), the
+    -- read-ahead downloading the next chapters writes their sources into the book's database
+    -- (the match retries when it is busy).
     if app.settings:get_book(BOOK) then dev.log("SWITCH reset: cleared=", tostring(app:clearBookCache(BOOK))) end
     app:appStartReading(shelf_book(BOOK))
     wait_for(function() return reader_plugin() ~= nil end, 30, function() UIManager:scheduleIn(4, next_step) end)
@@ -98,8 +99,7 @@ end
 steps[#steps + 1] = function()
     local p = reader_plugin()
     if not p:bookAnnotationsOn() then p:setBookAnnotationsOn(true) end
-    -- Match the file's underlines (the manual path; automatic matching is phase 2).
-    p:startUnifiedAnnotationSync({ offline = false })
+    -- The file's underlines are downloaded and matched automatically after the open.
     wait_for(function() return p._external_annotation_sync == nil and p._xpointer_overlay
         and #(p._xpointer_overlay.records or {}) > 0 end, 90, function(ok)
         close_dialogs()

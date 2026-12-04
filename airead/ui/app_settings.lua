@@ -178,7 +178,7 @@ function M:setPrefetch(on)
     self.settings:set("cache", cache)
     self.settings:flush()
     if not on then
-        if self.cancelAnnotationPrefetch then pcall(self.cancelAnnotationPrefetch, self) end
+        -- Underlines and thoughts follow 划线想法与笔记 instead (airead.ui.annotation_switches).
         if self.downloader and self.downloader.cancelPrefetch then
             pcall(self.downloader.cancelPrefetch, self.downloader, "setting_disabled")
         end

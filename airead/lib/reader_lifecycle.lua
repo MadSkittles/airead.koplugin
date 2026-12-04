@@ -197,6 +197,8 @@ end
 
 function M:onPageUpdate()
     self.progress_sync:on_page_update()
+    -- Automatic underline matching waits a moment after a page turn.
+    self._annotation_input_at = os.time()
     if self.maybeReadAhead then self:maybeReadAhead() end
     if self._refreshAnnotationOverlay then self:_refreshAnnotationOverlay() end
 end

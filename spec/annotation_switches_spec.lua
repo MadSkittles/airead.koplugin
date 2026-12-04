@@ -26,7 +26,6 @@ local store = {
 local cache = { show_annotations = true }
 local flushes, applied, cancelled, guides, bindings = 0, 0, 0, 0, 0
 local binding = { book_id = "b1" }
-local summary_chapters = 1
 local toasts = {}
 local host = setmetatable({
     settings = {
@@ -39,9 +38,9 @@ local host = setmetatable({
     _annotationStore = function() return store end,
     applyAnnotationVisibility = function() applied = applied + 1 end,
     _cancelUnifiedAnnotationSync = function() cancelled = cancelled + 1 end,
-    ensureAnnotationDisplay = function() guides = guides + 1 return true end,
-    _annotation_context = {},
-    _annotationSummary = function() return { chapters = summary_chapters } end,
+    -- Shown again: the automatic work starts; a document bound to no WeRead book is offered a
+    -- match first (the "guide").
+    ensureAnnotationDisplay = function() guides = guides + 1 return binding == nil end,
     showTransientInfo = function(_self, text) toasts[#toasts + 1] = text end,
 }, { __index = Switches })
 
@@ -54,12 +53,10 @@ expect(rows["b1/meta/hidden"] == true and shown == false and not guided, "the bo
 expect(not host:annotationsShown() and host:annotationsMasterOn(), "hidden for this book only")
 expect(popups_closed == 1 and cancelled == 1 and applied == 1, "popup closed, downloads stopped, text updated")
 
--- On again with nothing matched yet: the matching guide (phase 1).
-summary_chapters = 0
+-- On again: the row goes away and the automatic work starts (no question for a bound book).
 shown, guided = host:setBookAnnotationsOn(true)
-expect(rows["b1/meta/hidden"] == nil and shown == true and guided == true and guides == 1,
-    "the row goes away and the guide opens")
-summary_chapters = 1
+expect(rows["b1/meta/hidden"] == nil and shown == true and guided == false and guides == 1,
+    "the row goes away, the automatic work starts")
 
 -- The master switch off hides every book, whatever the book's switch says.
 shown = host:setAnnotationsMasterOn(false)
@@ -73,9 +70,9 @@ expect(refused[1] == false and refused[4] == "master_off" and rows["b1/meta/hidd
 expect(host:chromeBookAnnotations().master == false and host:chromeBookAnnotations().on == false,
     "the row shows the master switch off")
 
--- Master on: matched book shown at once, no guide; the toggle reports its new state.
+-- Master on: shown at once and the automatic work starts; the toggle reports its new state.
 shown, guided = host:setAnnotationsMasterOn(true)
-expect(shown == true and guided == false and guides == 1, "matched: no guide")
+expect(shown == true and guided == false and guides == 2, "master on: the automatic work starts")
 local changed, on, guided_book = host:toggleBookAnnotations()
 expect(changed == true and on == false and guided_book == false and rows["b1/meta/hidden"] == true, "toggled off")
 expect(host:chromeBookAnnotations().on == false and host:chromeBookAnnotations().master == true, "row state")
@@ -109,6 +106,11 @@ expect(host:annotationBookId() == nil and host:bookAnnotationsOn() and host:chro
 refused = { host:toggleBookAnnotations() }
 expect(refused[1] == false and refused[4] == "no_book", "no book: nothing to toggle")
 expect(host:setBookAnnotationsOn(false) == nil, "no book: not stored")
+-- Shown again with no WeRead book bound: a match is offered first (no toast after it).
+host:setAnnotationsMasterOn(false)
+toasts = {}
+host:toggleAnnotationVisibility()
+expect(cache.show_annotations == true and #toasts == 0, "unbound: the match question instead of a toast")
 
 -- No document open (the App's settings page): the master switch is saved, nothing applied.
 host.ui.document = nil

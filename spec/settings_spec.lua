@@ -128,7 +128,6 @@ expect(values.cache.download_book_images == false
     and values.cache.download_mp_images == false
     and values.cache.book_footnotes_in_popup == nil
     and values.cache.download_underlines_and_thoughts == false
-    and values.cache.prefetch_annotations == false
     and values.cache.auto_prefetch_next_chapter == true
     and values.cache.prefetch_chapter_count == 10
     and values.read_ahead_on == true

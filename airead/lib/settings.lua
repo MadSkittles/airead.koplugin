@@ -36,7 +36,6 @@ local defaults = {
         download_book_images = true,
         download_mp_images = false,
         download_underlines_and_thoughts = false,
-        prefetch_annotations = false,
         -- 相邻章节预加载: the chapters after the one being read come into the same 章节版 file in
         -- the background (airead.ui.range_reader), at least ten at a time.
         auto_prefetch_next_chapter = true,
@@ -183,12 +182,6 @@ function Settings:new()
     end
     if cache.download_underlines_and_thoughts == nil then
         cache.download_underlines_and_thoughts = false
-        cache_changed = true
-    end
-    if cache.prefetch_annotations == nil then
-        -- Annotation prefetch now stores reusable source data instead of
-        -- embedding marks in downloaded EPUBs, so it starts as a new opt-in.
-        cache.prefetch_annotations = false
         cache_changed = true
     end
     if cache.auto_prefetch_next_chapter == nil then

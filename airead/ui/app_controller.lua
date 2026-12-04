@@ -675,6 +675,10 @@ function M:onNetworkConnected()
         if self.progress_sync and self.progress_sync.recheck_if_unverified then
             self.progress_sync:recheck_if_unverified()
         end
+        -- The open book's underlines and thoughts that could not be downloaded offline.
+        if self.scheduleAutomaticAnnotations and self.ui and self.ui.document then
+            self:scheduleAutomaticAnnotations("network", 0.1)
+        end
     end)
 end
 
