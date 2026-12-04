@@ -1572,9 +1572,22 @@ function M:openCachedBook(book)
     self:openFile(self:getFullBookCachePath(book))
 end
 
+-- The chapter this device left the book in: its last local position, written when a book
+-- closes (offline too). WeRead's reading context (chapter_uid, chapter_idx, progress) moves
+-- only online (reading reports, uploads, the cloud's progress): read offline into the next
+-- 章节版 file, it still names a chapter of the file left behind. Online, progress sync follows
+-- a newer cloud position once the book is open.
+local function chapter_left(book)
+    local position = type(book.last_local_position) == "table" and book.last_local_position or nil
+    local uid = position and position.chapter_uid
+    if uid == nil or tostring(uid) == "" then return nil end
+    return tostring(uid)
+end
+
 -- Read offline from the best available cache. A complete EPUB wins. Otherwise
--- choose the cached chapter nearest to the last known chapter/progress, with a
--- slight preference for the preceding chapter when distances are equal.
+-- choose the cached chapter nearest to the chapter this device left the book in
+-- (else the last known chapter/progress), with a slight preference for the
+-- preceding chapter when distances are equal.
 function M:openBookForReading(book)
     local full_path = self:getFullBookCachePath(book)
     if file_exists(full_path) then
@@ -1594,13 +1607,15 @@ function M:openBookForReading(book)
 
     local candidates = {}
     local target_index
+    local left_uid, left_index = chapter_left(book), nil
     if type(chapters) == "table" then
         for index, chapter in ipairs(chapters) do
             local uid = tostring(chapter.chapterUid or chapter.chapterId or index)
             local path = book.cached_chapters and book.cached_chapters[uid]
             if file_exists(path) then
-                candidates[#candidates + 1] = { index = index, path = path }
+                candidates[#candidates + 1] = { index = index, path = path, uid = uid }
             end
+            if uid == left_uid then left_index = index end
             if book.chapter_uid ~= nil
                 and uid == tostring(book.chapter_uid) then
                 target_index = index
@@ -1609,6 +1624,7 @@ function M:openBookForReading(book)
                 target_index = index
             end
         end
+        target_index = left_index or target_index
         if not target_index and tonumber(book.progress) then
             local progress = math.max(0, math.min(100, tonumber(book.progress)))
             target_index = math.floor(progress / 100 * math.max(0, #chapters - 1)) + 1
@@ -1626,7 +1642,13 @@ function M:openBookForReading(book)
             if left_precedes ~= right_precedes then return left_precedes end
             return left.index < right.index
         end)
-        self:openFile(candidates[1].path)
+        local chosen = candidates[1]
+        -- The 章节版 file holding the chapter left: at its saved page, or that chapter's start.
+        if chosen.index == left_index and self.rangeReopen
+            and self:rangeReopen(book, chapters, chosen.path, chosen.uid) then
+            return true
+        end
+        self:openFile(chosen.path)
         return true
     end
 
