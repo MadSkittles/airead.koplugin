@@ -5,7 +5,8 @@ local WorkerSettings = require("airead.lib.worker_settings")
 
 local M = {}
 
-function M.run(settings, client, context, chapters, worker_context)
+--- options.refresh: fetch the chapters again although their source is saved (a week old).
+function M.run(settings, client, context, chapters, worker_context, options)
     local auth_result = WorkerSettings.capture(settings)
     -- WAL connections can briefly contend when another process closes its
     -- last reader. Let SQLite retry in this child, never in the UI thread.
@@ -24,7 +25,7 @@ function M.run(settings, client, context, chapters, worker_context)
         ranges = context.ranges,
         document = nil,
         document_key = nil,
-        refresh = false,
+        refresh = options and options.refresh == true or false,
         offline = false,
         fetch_source = function(chapter)
             local html = Content.fetch_chapter_xhtml(client, settings,

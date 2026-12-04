@@ -250,7 +250,9 @@ function Sync:run()
             changes = {
                 { kind = "source", key = uid, uid = uid, value = source },
                 { kind = "source_status", key = uid, uid = uid,
-                    value = { revision = source.revision, total = #source.underlines } },
+                    value = { revision = source.revision, total = #source.underlines,
+                        -- When it was downloaded: fetched again after a week (automatic work).
+                        fetched_at = (self.now or os.time)() } },
                 { kind = "download", key = uid }, { kind = "batch", uid = uid },
                 { kind = "refresh", key = uid }, { kind = "thought", uid = uid },
             }

@@ -22,6 +22,16 @@ end
 local BUSY_RETRIES = 3
 local BUSY_RETRY_SECONDS = 1
 
+-- Automatic work (划线想法与笔记 on): seconds after a book opens, and after the reader moves into
+-- another chapter; a chapter's underlines and thoughts are fetched again after a week; matching
+-- waits this long after a page turn.
+local AUTO_OPEN_DELAY = 3
+local AUTO_CHAPTER_DELAY = 2
+local REFRESH_AFTER = 7 * 24 * 3600
+local INPUT_QUIET = 2
+
+local RateLimit = require("airead.lib.rate_limit")
+
 local function is_busy(err)
     return type(err) == "string" and (err:find("database is locked", 1, true) ~= nil
         or err:find("[busy]", 1, true) ~= nil)
@@ -249,6 +259,8 @@ function M:_refreshAnnotationOverlay()
         return self:_annotationChapterIndex(context, point) or 1
     end
     local active = chapter_at(current)
+    -- Another chapter: its underlines are downloaded and matched automatically.
+    self:_noticeAnnotationChapter(active)
     local last = active
     if document.getPageXPointer and document.getCurrentPage then
         local count = document.getVisiblePageCount and document:getVisiblePageCount() or 1
@@ -324,7 +336,16 @@ function M:_finishAnnotationPrefetchWorker(request, result)
     self._external_annotation_sync = nil
     local pending = self._annotation_pending_prefetch
     self._annotation_pending_prefetch = nil
-    if pending then self:_runAnnotationJob(pending.context, pending.options) end
+    if pending then
+        self:_runAnnotationJob(pending.context, pending.options)
+        return
+    end
+    -- Downloaded for the reader: match it and go on with what is next; or the automatic work
+    -- was asked for while this job ran.
+    local wanted = self._annotation_auto_wanted
+    self._annotation_auto_wanted = nil
+    local downloaded = request.automatic and not request.cancelled and type(result) == "table" and result.ok
+    if downloaded or wanted then self:scheduleAutomaticAnnotations(downloaded and "downloaded" or "waited", 0.5) end
 end
 
 function M:_runAnnotationPrefetchWorker(request, context, options)
@@ -343,7 +364,7 @@ function M:_runAnnotationPrefetchWorker(request, context, options)
         timeout = 180,
         task = function(worker_context)
             return AnnotationWorker.run(self.settings, self.client, context,
-                options.chapters or context.chapters, worker_context)
+                options.chapters or context.chapters, worker_context, { refresh = options.refresh })
         end,
         on_launch = function(pid, available_kb)
             if self._external_annotation_sync ~= request then return end
@@ -420,19 +441,23 @@ function M:_runAnnotationJob(context, options)
         self:_cancelUnifiedAnnotationSync()
     end
     local Sync = require("airead.lib.annotation_sync")
-    local request = { context = context, session = self._reader_session_gen, prefetch = options.prefetch }
+    local request = { context = context, session = self._reader_session_gen, prefetch = options.prefetch,
+        automatic = options.automatic or options.automatic_match }
     self._external_annotation_sync = request
     if options.prefetch then
         return self:_runAnnotationPrefetchWorker(request, context, options)
     end
+    -- Automatic matching (划线想法与笔记 on): downloaded chapters only, quietly, in small pieces
+    -- that wait for page turns: no dialog, no network.
+    local quiet = options.background or options.automatic_match
     local function perf(stage, started, ...)
         return PluginUtil.reader_open_perf(stage, started,
             "book_id=", context.book_id, "session=", request.session, ...)
     end
     local queued = perf("annotation_job_queued", nil,
-        "background=", options.background == true, "chapters=", #(options.chapters or context.chapters))
+        "background=", quiet == true, "chapters=", #(options.chapters or context.chapters))
     local job_started
-    if not options.background then
+    if not quiet then
         local ok_ffi, ffiutil = pcall(require, "ffi/util")
         if ok_ffi and type(ffiutil.runInSubProcess) == "function" then
             local ok_trapper, trapper = pcall(require, "ui/trapper")
@@ -460,7 +485,7 @@ function M:_runAnnotationJob(context, options)
         document = not options.prefetch and self.ui.document or nil,
         document_key = not options.prefetch and context.document_key or nil,
         refresh = options.refresh or options.clear_existing, clear_existing = options.clear_existing,
-        offline = options.offline, async_network = request.trapper ~= nil,
+        offline = options.offline or options.automatic_match, async_network = request.trapper ~= nil,
         is_online = function() return self:isNetworkConnected() end,
         on_reset = function()
             for _, chapter in ipairs(options.chapters or context.chapters) do
@@ -542,7 +567,7 @@ function M:_runAnnotationJob(context, options)
             self:_cancelUnifiedAnnotationSync()
             if done == nil then
                 logger.warn("annotation_sync interrupted:", state)
-                if not options.background then
+                if not quiet then
                     if state == Sync.NETWORK_REQUIRED then
                         self:showInfo(_("Connect to the network to download annotation data. Saved matching progress will be reused."))
                     else
@@ -556,14 +581,22 @@ function M:_runAnnotationJob(context, options)
                     context.store:pruneCatalog(context.book_id, prune_catalog)
                     context.store:put(context.book_id, "meta", "prune_catalog", nil)
                 end
-                if done and not options.background then
+                if done and not quiet then
                     local summary = self:_annotationSummary(context)
                     self:showInfo(T(_("Matched %1/%2 underlines in %3/%4 chapters."),
                         tostring(summary.located), tostring(summary.total),
                         tostring(summary.chapters), tostring(#context.chapters)))
                 end
             end
-            if done and pending then self:_runAnnotationJob(pending.context, pending.options) end
+            local wanted = self._annotation_auto_wanted
+            if done and pending then
+                self:_runAnnotationJob(pending.context, pending.options)
+            elseif (done and options.automatic_match) or wanted then
+                -- Matched: on with what is next (the next chapter's download or match); or the
+                -- automatic work was asked for while this job ran.
+                self._annotation_auto_wanted = nil
+                self:scheduleAutomaticAnnotations(done and options.automatic_match and "matched" or "waited", 0.5)
+            end
             return
         end
         if request.progress then
@@ -591,7 +624,10 @@ function M:_runAnnotationJob(context, options)
             request.progress:reportProgress(annotation_progress(state))
             request.progress:setTitle(title)
         end
-        UIManager:scheduleIn(math.max(0.1, state.delay or 0.1), safe_step)
+        local delay = math.max(0.1, state.delay or 0.1)
+        -- Automatic matching yields to the reader: no piece right after a page turn.
+        if options.automatic_match then delay = math.max(delay, self:_annotationInputWait()) end
+        UIManager:scheduleIn(delay, safe_step)
     end
     safe_step = function()
         local function run()
@@ -599,7 +635,7 @@ function M:_runAnnotationJob(context, options)
             if not ok and self._external_annotation_sync == request then
                 self:_cancelUnifiedAnnotationSync()
                 logger.warn("annotation_sync UI:", err)
-                if not options.background then
+                if not quiet then
                     self:showInfo(T(_("Annotation sync paused: %1\nSaved progress will be reused."), tostring(err)))
                 end
             end
@@ -621,7 +657,6 @@ function M:startUnifiedAnnotationSync(options)
             self:showInfo(_("No matching chapters found. Check the bound book and local chapter titles."))
             return
         end
-        context.store:put(context.book_id, "meta", "enabled", true)
         context.store:put(context.book_id, "manual_only", context.document_key, nil)
         -- Matching asked for: both switches on, so its results show.
         local cache = self.settings:get("cache")
@@ -650,22 +685,10 @@ function M:ensureAnnotationDisplay()
             ok_text = _("Match with WeRead book"), ok_callback = function() self:bindExternalAnnotationsBook() end })
         return true
     end
-    local context = self:_prepareAnnotationContext(false)
-    local summary = context and self:_annotationSummary(context)
-    if summary and summary.chapters > 0 then return false end
-    local ConfirmBox = require("ui/widget/confirmbox")
-    UIManager:show(ConfirmBox:new{
-        text = T(_("Match underlines and thoughts for “%1”?\nOnly chapters in this file are processed. Automatic downloads require both chapter prefetch and annotation prefetch; position matching is always manual."), binding.title or binding.book_id),
-        ok_text = _("Start matching"), cancel_text = _("Later"),
-        ok_callback = function()
-            local cache = self.settings:get("cache")
-            cache.show_annotations = true
-            self.settings:set("cache", cache)
-            self.settings:flush()
-            self:startUnifiedAnnotationSync({ offline = not self:isNetworkConnected() })
-        end,
-    })
-    return true
+    -- Bound to a WeRead book: the chapters around the reader are downloaded and matched
+    -- automatically (no question asked); what is matched already shows at once.
+    self:scheduleAutomaticAnnotations("shown", 0.1)
+    return false
 end
 
 function M:onAiReadContinueAnnotationMatching()
@@ -690,39 +713,18 @@ function M:onUnifiedAnnotationsReady()
     self._unified_annotations_active = self:_usesUnifiedAnnotations()
     started = perf("annotation_display_state", started)
     self:_refreshAnnotationOverlay()
-    started = perf("saved_annotation_overlay", started)
-    if self:canPrefetchAnnotations()
-        and context.store:get(context.book_id, "meta", "enabled")
-        and not context.store:get(context.book_id, "manual_only", context.document_key) then
-        -- Resume downloads only with both prefetch switches enabled. Saved
-        -- source data never triggers automatic document-position matching.
-        local pending = {}
-        local partials = context.store:list(context.book_id, "download")
-        local refreshes = context.store:list(context.book_id, "refresh")
-        for _, chapter in ipairs(context.chapters) do
-            local uid = Chapters.uid(chapter)
-            if partials[uid] or refreshes[uid] then
-                pending[#pending + 1] = chapter
-            end
-        end
-        if #context.chapters == 1 and #pending == 0 and context.binding.automatic
-            and not context.store:get(context.book_id, "source_status", Chapters.uid(context.chapters[1])) then
-            pending = context.chapters
-        end
-        perf("annotation_prefetch_selection", started, "pending_chapters=", #pending,
-            "mapped_chapters=", #context.chapters)
-        if #pending > 0 then self:_runAnnotationJob(context, {
-            background = true, prefetch = true, chapters = pending }) end
-    else
-        perf("annotation_prefetch_disabled", started)
-    end
+    perf("saved_annotation_overlay", started)
+    -- The chapters around the reader: downloaded and matched a little after the open (its
+    -- own reads go first; an unfinished download resumes from its saved batches).
+    self:scheduleAutomaticAnnotations("open", AUTO_OPEN_DELAY)
 end
 
+--- The next chapter of a book read one chapter per file (older downloads): its underlines
+--- and thoughts downloaded ahead in the background.
 function M:prefetchChapterAnnotations(book, chapter)
     if not self:canPrefetchAnnotations() then return end
     local book_id = tostring(book.book_id or book.bookId)
     local store = self:_annotationStore()
-    if not store:get(book_id, "meta", "enabled") then return end
     local uid = Chapters.uid(chapter)
     if store:get(book_id, "source_status", uid)
         and not store:get(book_id, "refresh", uid) then return end
@@ -730,34 +732,114 @@ function M:prefetchChapterAnnotations(book, chapter)
         store = store, chapters = { chapter } }, { background = true, prefetch = true })
 end
 
-function M:isAnnotationPrefetchEnabled()
-    return self.settings:get("cache").prefetch_annotations == true
-end
-
---- Automatic downloads: the prefetch switches, the 划线想法与笔记 switches (master and this
---- book's), and a network link.
+--- Automatic downloads may run: 划线想法与笔记 shown for this book (both switches), an API key,
+--- the network usable in the background, and WeRead not asking to slow down.
 function M:canPrefetchAnnotations()
-    return self.settings:get("cache").auto_prefetch_next_chapter == true
-        and self:isAnnotationPrefetchEnabled() and self:annotationsShown() and self:isNetworkConnected()
+    return self:annotationsShown() and self.settings:is_api_configured()
+        and self:backgroundNetworkReady() and not RateLimit.active()
 end
 
-function M:cancelAnnotationPrefetch()
-    local pending = self._annotation_pending_prefetch
-    if pending and pending.options.prefetch then self._annotation_pending_prefetch = nil end
-    local request = self._external_annotation_sync
-    if request and request.prefetch then
-        -- A user-requested match may be waiting for the child to exit.
-        self:_cancelUnifiedAnnotationSync(true)
-    end
-end
+------------------------------------------------------------------------------
+-- Automatic download and matching (划线想法与笔记 on). The chapters around the reader, the
+-- current one then the next: downloaded in the background process, then matched here in small
+-- pieces (no network, waiting while pages turn), each shown as soon as it is matched.
 
-function M:setAnnotationPrefetchEnabled(enabled)
-    local cache = self.settings:get("cache")
-    cache.prefetch_annotations = enabled == true
-    self.settings:set("cache", cache)
-    self.settings:flush()
-    if not enabled then self:cancelAnnotationPrefetch() end
+--- Run automateAnnotations `delay` seconds on, once: a newer request replaces a waiting one,
+--- and nothing runs if the reader left the document meanwhile.
+function M:scheduleAutomaticAnnotations(reason, delay)
+    local path = file(self)
+    if not path then return false end
+    local session = self._reader_session_gen
+    local token = {}
+    self._annotation_auto_timer = token
+    UIManager:scheduleIn(delay or 0.1, function()
+        if self._annotation_auto_timer ~= token then return end
+        self._annotation_auto_timer = nil
+        if self._reader_session_gen ~= session or file(self) ~= path then return end
+        self:automateAnnotations(reason)
+    end)
     return true
+end
+
+--- The overlay found the reader in chapter `index` of the document: a new chapter starts the
+--- automatic work for it (the first one seen is the open's).
+function M:_noticeAnnotationChapter(index)
+    if not index then return end
+    local seen = self._annotation_auto_chapter
+    self._annotation_auto_chapter = index
+    if seen and seen ~= index then self:scheduleAutomaticAnnotations("chapter", AUTO_CHAPTER_DELAY) end
+end
+
+--- Seconds matching waits before its next piece: a page turned just now, or text being
+--- selected, has the reader's attention.
+function M:_annotationInputWait()
+    local highlight = self.ui and self.ui.highlight
+    if highlight and (highlight.selected_text or highlight.hold_pos) then return INPUT_QUIET end
+    local at = self._annotation_input_at
+    if not at then return 0 end
+    return math.max(0, INPUT_QUIET - (os.time() - at))
+end
+
+-- A chapter's source to download: none yet, a refresh left unfinished, or older than a week
+-- (download, stale).
+local function needs_download(store, book_id, uid, now)
+    local status = store:get(book_id, "source_status", uid)
+    if not status or store:get(book_id, "refresh", uid) then return true, false end
+    local at = tonumber(status.fetched_at)
+    if at and now - at > REFRESH_AFTER then return true, true end
+    return false, false
+end
+
+-- A downloaded chapter not matched in this document for its current source.
+local function needs_match(context, uid)
+    local source = context.store:get(context.book_id, "source_status", uid)
+    if not source then return false end
+    local status = context.statuses[context.store:projectionKey(context.document_key, uid)]
+    return not (status and status.revision == source.revision
+        and status.matcher_version == require("airead.lib.external_annotations").MATCHER_VERSION
+        and status.range_key == Chapters.rangeKey(context.ranges[uid]))
+end
+
+--- Download, else match, the chapters around the reader. Returns "download", "match" or nil
+--- (nothing to do, hidden, or another job running; that job's end asks again).
+function M:automateAnnotations(reason)
+    if not self:annotationsShown() then return nil end
+    if self._external_annotation_sync then
+        -- Asked again when that job ends (whichever it is: the reader may have moved on).
+        self._annotation_auto_wanted = reason or true
+        return nil
+    end
+    if not self:_xpointerOverlayPrototypeAvailable() then return nil end
+    local ok, context = pcall(self._prepareAnnotationContext, self, false)
+    if not ok or not context or #context.chapters == 0 then return nil end
+    local ok_point, point = pcall(self.ui.document.getXPointer, self.ui.document)
+    local current = ok_point and self:_annotationChapterIndex(context, point) or 1
+    local now = os.time()
+    local downloads, matches, refresh = {}, {}, false
+    for index = current, math.min(#context.chapters, current + 1) do
+        local chapter = context.chapters[index]
+        local uid = Chapters.uid(chapter)
+        local download, stale = needs_download(context.store, context.book_id, uid, now)
+        if download then
+            downloads[#downloads + 1] = chapter
+            refresh = refresh or stale
+        elseif needs_match(context, uid) then
+            matches[#matches + 1] = chapter
+        end
+    end
+    local can_download = #downloads > 0 and self:canPrefetchAnnotations()
+    logger.info("annotations automatic:", reason, "chapter", current, "of", #context.chapters,
+        "to download", #downloads, "to match", #matches, "can download", can_download, "refresh", refresh)
+    if can_download then
+        self:_runAnnotationJob(context, { background = true, prefetch = true, automatic = true,
+            chapters = downloads, refresh = refresh })
+        return "download"
+    end
+    if #matches > 0 then
+        self:_runAnnotationJob(context, { automatic_match = true, chapters = matches })
+        return "match"
+    end
+    return nil
 end
 
 function M:_annotationSelectionModel(context)
