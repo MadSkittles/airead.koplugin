@@ -167,6 +167,34 @@ function M:rangeOpenAt(path, uid, remember)
     return true
 end
 
+-- The chapter (catalogue index) of the page KOReader saved for the 章节版 file of `range`
+-- (DocFragment k is the file's chapter k), or nil when the file has no saved page.
+local function saved_chapter_index(range)
+    local ok, xpointer = pcall(function()
+        local DocSettings = require("docsettings")
+        if DocSettings.hasSidecarFile and not DocSettings:hasSidecarFile(range.path) then return nil end
+        return DocSettings:open(range.path).data.last_xpointer
+    end)
+    local fragment = ok and ReaderAnchor.fragment_of(xpointer) or nil
+    return fragment and range.first + fragment - 1 or nil
+end
+
+--- Open the book again in its 章节版 file `path`, at chapter `uid` (where this device left it):
+--- KOReader's saved page in the file when that page is in the chapter, else the chapter's start
+--- (files joined since, or a file never opened). The file open in the reader opens as it is.
+--- False when `path` is not the book's 章节版 file holding that chapter.
+function M:rangeReopen(book, chapters, path, uid)
+    local range = RangePlan.for_path(book, chapters, path, file_exists)
+    local index = range and index_in(chapters, uid)
+    if not index or index < range.first or index > range.last then return false end
+    local open = self.ui and self.ui.document and self.ui.document.file
+    if open == path or saved_chapter_index(range) == index then
+        self:openFile(path)
+        return true
+    end
+    return self:rangeOpenAt(path, uid)
+end
+
 --- Open `chapter` of `book` to read it: in the file holding it (going there in the open one),
 --- else waiting for the download fetching it, else downloading it into a 章节版 file.
 -- opts: remember (a jump: KOReader's location history keeps the place left), on_failed(reason).
