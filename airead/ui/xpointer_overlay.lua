@@ -27,6 +27,8 @@ function Overlay:new(opts)
         records = opts.records or {},
         records_ordered = opts.records_ordered == true,
         style = opts.style,
+        -- Your own notes' style (solid line, thought mark); defaults set when drawn.
+        own_style = opts.own_style,
         enabled = opts.enabled ~= false,
         cache = {},
         visible = {},
@@ -103,11 +105,15 @@ function Overlay:_orderedStart(document, page_start)
     return low
 end
 
-local function merge_lines(boxes)
-    -- Merge overlapping line spans before painting, so intersections never
-    -- darken. Reuse these spans with the page's cached screen rectangles.
+-- Your own notes (airead.lib.own_notes) are drawn in their own style over the others.
+local function is_own(record)
+    return type(record) == "table" and (record.style == "own_mark" or record.style == "own_review")
+end
+
+local function merge_group(entries)
+    if #entries == 0 then return {} end
     local lines = {}
-    for _, entry in ipairs(boxes) do
+    for _, entry in ipairs(entries) do
         local rect = entry.rect
         lines[#lines + 1] = { x = rect.x, right = rect.x + rect.w,
             y = rect.y + rect.h - 1 }
@@ -123,26 +129,75 @@ local function merge_lines(boxes)
     return merged
 end
 
-local function draw_lines(overlay, bb, lines)
-    local style = overlay.style
-    if not style then
-        local Device = require("device")
-        local BB = require("ffi/blitbuffer")
-        style = { width = math.max(1, Device.screen:scaleBySize(1)),
-            dash = Device.screen:scaleBySize(4), gap = Device.screen:scaleBySize(3),
-            color = BB.Color8(0x99) }
-        if overlay.ui.document.render_color and bb.paintRectRGB32 then
-            style.rgb = true
-            style.color = BB.ColorRGB32(0xD0, 0x80, 0x60, 0xFF)
-            if Device.screen.night_mode then style.color = style.color:invert() end
+local function merge_lines(boxes)
+    -- Merge overlapping line spans before painting, so intersections never
+    -- darken. Reuse these spans with the page's cached screen rectangles.
+    -- Other readers' underlines and yours are merged apart (yours are drawn
+    -- over theirs); a thought of yours gets a mark where its passage ends.
+    local others, own, ends = {}, {}, {}
+    for _, entry in ipairs(boxes) do
+        if is_own(entry.record) then
+            own[#own + 1] = entry
+            if entry.record.style == "own_review" then
+                local rect, known = entry.rect, ends[entry.record]
+                if not known or rect.y > known.y or (rect.y == known.y and rect.x + rect.w > known.x + known.w) then
+                    ends[entry.record] = rect
+                end
+            end
+        else
+            others[#others + 1] = entry
         end
     end
-    for _, line in ipairs(lines) do
-        for left = line.x, line.right - 1, style.dash + style.gap do
-            local width = math.min(style.dash, line.right - left)
-            if style.rgb then bb:paintRectRGB32(left, line.y, width, style.width, style.color)
-            else bb:paintRect(left, line.y, width, style.width, style.color) end
+    local markers = {}
+    for _record, rect in pairs(ends) do
+        markers[#markers + 1] = { right = rect.x + rect.w, y = rect.y + rect.h - 1 }
+    end
+    return { others = merge_group(others), own = merge_group(own), markers = markers }
+end
+
+local function default_styles(overlay, bb)
+    local Device = require("device")
+    local BB = require("ffi/blitbuffer")
+    local others = { width = math.max(1, Device.screen:scaleBySize(1)),
+        dash = Device.screen:scaleBySize(4), gap = Device.screen:scaleBySize(3),
+        color = BB.Color8(0x99) }
+    -- Yours: solid, darker and thicker; a thought's mark a small square.
+    local own = { width = math.max(2, Device.screen:scaleBySize(2)), color = BB.Color8(0x55),
+        marker = math.max(3, Device.screen:scaleBySize(4)) }
+    if overlay.ui.document.render_color and bb.paintRectRGB32 then
+        others.rgb, own.rgb = true, true
+        others.color = BB.ColorRGB32(0xD0, 0x80, 0x60, 0xFF)
+        own.color = BB.ColorRGB32(0x30, 0x60, 0xB0, 0xFF)
+        if Device.screen.night_mode then
+            others.color = others.color:invert()
+            own.color = own.color:invert()
         end
+    end
+    return others, own
+end
+
+local function paint(bb, style, x, y, w, h)
+    if style.rgb then bb:paintRectRGB32(x, y, w, h, style.color)
+    else bb:paintRect(x, y, w, h, style.color) end
+end
+
+local function draw_lines(overlay, bb, lines)
+    local style, own = overlay.style, overlay.own_style
+    local needs_own = #lines.own > 0 or #lines.markers > 0
+    if not style or (needs_own and not own) then
+        local default_others, default_own = default_styles(overlay, bb)
+        style, own = style or default_others, own or default_own
+    end
+    for _, line in ipairs(lines.others) do
+        for left = line.x, line.right - 1, style.dash + style.gap do
+            paint(bb, style, left, line.y, math.min(style.dash, line.right - left), style.width)
+        end
+    end
+    for _, line in ipairs(lines.own) do
+        paint(bb, own, line.x, line.y, line.right - line.x, own.width)
+    end
+    for _, marker in ipairs(lines.markers) do
+        paint(bb, own, marker.right - own.marker, marker.y - own.marker + 1, own.marker, own.marker)
     end
 end
 
@@ -262,13 +317,20 @@ function Overlay:paintTo(bb, x, y)
     }
 end
 
-function Overlay:hitTest(pos)
+--- Every record under `pos` (each once): yours first (drawn over the others), then the
+--- others in reverse drawing order.
+function Overlay:hitTestAll(pos)
+    local own, others, seen = {}, {}, {}
     for index = #self.visible, 1, -1 do
         local entry = self.visible[index]
-        if inside(entry.rect, pos, self.hit_padding) then
-            return entry.record
+        if not seen[entry.record] and inside(entry.rect, pos, self.hit_padding) then
+            seen[entry.record] = true
+            local list = is_own(entry.record) and own or others
+            list[#list + 1] = entry.record
         end
     end
+    for _, record in ipairs(others) do own[#own + 1] = record end
+    return own
 end
 
 return Overlay
