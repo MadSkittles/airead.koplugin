@@ -137,6 +137,7 @@ local host = {
     toggleAnnotationVisibility = function()
         cache.show_annotations = not (cache.show_annotations ~= false)
     end,
+    annotationsMasterOn = function() return cache.show_annotations ~= false end,
     safeCallback = function(_self, _label, callback) return callback end,
 }
 for key, value in pairs(Menu) do host[key] = value end
@@ -344,7 +345,7 @@ expect(menu_has(weread_reader_items, "Sync progress now")
     "WeRead book menu retained the local-book annotation submenu")
 local visibility_item
 for _, item in ipairs(weread_reader_items) do
-    if item.text == "Show underlines and thoughts" then visibility_item = item end
+    if item.text == "Underlines, thoughts and notes" then visibility_item = item end
 end
 expect(visibility_item and not visibility_item.checked_func(),
     "hidden annotation preference should show an unchecked item")

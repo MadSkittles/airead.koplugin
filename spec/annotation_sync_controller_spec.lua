@@ -82,6 +82,8 @@ host.prefetch_worker = {
     cancel = function() return true end,
 }
 for k,v in pairs(Controller) do host[k] = v end
+-- The 划线想法与笔记 switches (airead.ui.annotation_switches): the master switch here.
+host.annotationsShown = function() return cache.show_annotations ~= false end
 local store = helper.new()
 host.annotation_store = store
 host.external_annotations_db = store.legacy
@@ -217,6 +219,29 @@ store:put("book", "display", "single", nil)
 host:onUnifiedAnnotationsReady()
 assert(store:get("book", "display", "single") == true,
     "an existing partial projection was not activated when reopening the book")
+-- A download in another process (a 章节版 read-ahead caching chapter sources) can hold the
+-- book's database while the reader writes: the reader's connections never wait, so the job
+-- tries again shortly from its saved progress, without a "paused" message.
+do
+    local write = store.write
+    local busy = 1
+    store.write = function(self, ...)
+        if busy > 0 then
+            busy = busy - 1
+            error("common/lua-ljsqlite3/init.lua:60: ljsqlite3[busy] database is locked")
+        end
+        return write(self, ...)
+    end
+    local notices_before = #notices
+    context.chapters = { { chapterUid = "busy" } }
+    context.statuses = {}
+    host:_runAnnotationJob(context, {})
+    drain()
+    store.write = write
+    assert(busy == 0 and store:get("book", "projection", "single:busy")
+        and #notices == notices_before + 1 and notices[#notices]:find("Matched", 1, true),
+        "a busy database interrupted the job instead of retrying it")
+end
 -- Opening a book never matches positions. Downloads need both switches and
 -- must remain in the worker, including old checkpoints and refresh attempts.
 do
@@ -254,6 +279,7 @@ do
         _usesUnifiedAnnotations = function() return true end,
         _refreshAnnotationOverlay = function() overlays = overlays + 1 end,
         isNetworkConnected = function() return online end,
+        annotationsShown = function() return preferences.show_annotations ~= false end,
     }, { __index = Controller })
     local worker_available = true
     automatic.prefetch_worker = {
@@ -285,13 +311,21 @@ do
             "disabled automatic work reached a worker or the UI scheduler")
     end
     preferences.auto_prefetch_next_chapter, preferences.prefetch_annotations = true, true
+    -- Hidden by the 划线想法与笔记 switches: nothing is downloaded automatically either.
+    preferences.show_annotations = false
+    automatic:onUnifiedAnnotationsReady()
+    automatic:prefetchChapterAnnotations({ book_id = "automatic" }, { chapterUid = "new" })
+    assert(#launched == 0 and #network == 0 and #scheduled == queued_before,
+        "hidden underlines were downloaded automatically")
+    preferences.show_annotations = nil
     online = false
     automatic:onUnifiedAnnotationsReady()
     assert(#launched == 0)
     online = true
     automatic:onUnifiedAnnotationsReady()
+    -- Six overlay refreshes: one per onUnifiedAnnotationsReady above (the hidden one included).
     assert(#launched == 1 and launched[1].kind == "annotation"
-        and #network == 0 and #scheduled == queued_before and overlays == 5)
+        and #network == 0 and #scheduled == queued_before and overlays == 6)
     local result = launched[1].task({ checkCancelled = function() end,
         emit = function(state) assert(state.stage ~= "match") end, sleep = function() end })
     launched[1].on_done({ ok = true, value = result })

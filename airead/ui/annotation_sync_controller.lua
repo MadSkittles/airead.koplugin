@@ -17,6 +17,16 @@ local function file(plugin)
     return plugin.ui and plugin.ui.document and plugin.ui.document.file
 end
 
+-- A job whose write found the book's database held by another process is started again this
+-- many times, this long apart.
+local BUSY_RETRIES = 3
+local BUSY_RETRY_SECONDS = 1
+
+local function is_busy(err)
+    return type(err) == "string" and (err:find("database is locked", 1, true) ~= nil
+        or err:find("[busy]", 1, true) ~= nil)
+end
+
 local function annotation_progress(state)
     local completed = tonumber(state.completed) or 0
     local current = tonumber(state.current) or 0
@@ -155,7 +165,7 @@ end
 -- as if annotations are already displayed. Legacy EPUBs with baked-in markup
 -- continue to use the global preference until their unified migration finishes.
 function M:_annotationsVisibleForCurrentDocument()
-    if self.settings:get("cache", {}).show_annotations == false then return false end
+    if not self:annotationsShown() then return false end
     if not self:_usesUnifiedAnnotations() then
         return self:detectWeReadBook() ~= nil
     end
@@ -443,7 +453,7 @@ function M:_runAnnotationJob(context, options)
     end
     local source_book = context.book or { bookId = context.book_id, book_id = context.book_id,
         title = context.binding.title, format = context.binding.format }
-    request.job = Sync:new{
+    local function new_job() return Sync:new{
         perf = perf,
         store = context.store, client = self.client, book_id = context.book_id,
         chapters = options.chapters or context.chapters, ranges = context.ranges,
@@ -491,7 +501,8 @@ function M:_runAnnotationJob(context, options)
                 UIManager:setDirty(self.dialog, "ui")
             end
         end,
-    }
+    } end
+    request.job = new_job()
     local step, safe_step
     step = function()
         if self._external_annotation_sync ~= request then return end
@@ -512,6 +523,18 @@ function M:_runAnnotationJob(context, options)
                 return
             end
             done, state = request.job:step(unpack(values, 1, 3))
+        end
+        -- A download in another process (a 章节版 read-ahead caching chapter sources) held the
+        -- book's database: the reader's connections never wait (UI thread), so the job starts
+        -- again shortly from what it saved. Not a job that clears or refreshes first: starting
+        -- again would clear what it already downloaded.
+        if done == nil and is_busy(state) and not (options.refresh or options.clear_existing)
+            and (request.busy_retries or 0) < BUSY_RETRIES then
+            request.busy_retries = (request.busy_retries or 0) + 1
+            logger.info("annotation_sync: the book's database is busy, retrying:", request.busy_retries)
+            request.job = new_job()
+            UIManager:scheduleIn(BUSY_RETRY_SECONDS, safe_step)
+            return
         end
         if done == nil or done then
             perf("annotation_job_total", job_started, "ok=", done == true)
@@ -600,10 +623,13 @@ function M:startUnifiedAnnotationSync(options)
         end
         context.store:put(context.book_id, "meta", "enabled", true)
         context.store:put(context.book_id, "manual_only", context.document_key, nil)
+        -- Matching asked for: both switches on, so its results show.
         local cache = self.settings:get("cache")
         cache.show_annotations = true
         self.settings:set("cache", cache)
         self.settings:flush()
+        context.store:put(context.book_id, "meta", "hidden", nil)
+        if self.forgetAnnotationSwitchCache then self:forgetAnnotationSwitchCache() end
         if self._xpointer_overlay then self._xpointer_overlay:setEnabled(true) end
         self:_runAnnotationJob(context, options)
     end
@@ -708,9 +734,11 @@ function M:isAnnotationPrefetchEnabled()
     return self.settings:get("cache").prefetch_annotations == true
 end
 
+--- Automatic downloads: the prefetch switches, the 划线想法与笔记 switches (master and this
+--- book's), and a network link.
 function M:canPrefetchAnnotations()
     return self.settings:get("cache").auto_prefetch_next_chapter == true
-        and self:isAnnotationPrefetchEnabled() and self:isNetworkConnected()
+        and self:isAnnotationPrefetchEnabled() and self:annotationsShown() and self:isNetworkConnected()
 end
 
 function M:cancelAnnotationPrefetch()

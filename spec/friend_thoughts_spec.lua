@@ -45,6 +45,7 @@ package.preload["airead.ui.thought_popup"] = function()
 end
 
 local FriendThoughts = require("airead.ui.friend_thoughts")
+local Switches = require("airead.ui.annotation_switches")
 
 local function page_review(id, likes)
     return { reviewId = id, likesCount = likes, commentsCount = 1,
@@ -54,9 +55,18 @@ end
 
 local calls = {}
 local cache = { show_annotations = true }
+-- The book's annotation store (meta/hidden is this book's switch).
+local rows = {}
+local store = {
+    get = function(_self, book_id, kind, key) return rows[book_id .. "/" .. kind .. "/" .. key] end,
+    put = function(_self, book_id, kind, key, value) rows[book_id .. "/" .. kind .. "/" .. key] = value end,
+}
 local flushed = 0
 local host = setmetatable({
     _chrome_book_id = "900002",
+    ui = { document = { file = "/books/900002/book.epub" } },
+    _annotationBinding = function() return { book_id = "900002" } end,
+    _annotationStore = function() return store end,
     chromeChapterUid = function() return 2 end,
     isNetworkConnected = function() return true end,
     settings = {
@@ -93,7 +103,7 @@ local host = setmetatable({
             return { totalCount = 30, chapters = {}, items = { { chapterUid = 2, markText = "热", totalCount = 9 } } }
         end,
     },
-}, { __index = FriendThoughts })
+}, { __index = function(_t, key) return FriendThoughts[key] or Switches[key] end })
 
 local function view()
     local v = {}
@@ -153,14 +163,26 @@ offline:loadHotHighlights(offline_view)
 run_queue()
 expect(offline_view.error == "Network is not connected" and #calls == before, "offline sends nothing")
 
--- Hide / show friend thoughts: setting flipped and saved, shell closed, text restyled, toast.
+-- 隐藏 / 显示本书划线想法: this book's switch (kept with the book), the page closed, the text
+-- restyled, a toast. The master switch is left alone.
 local shell = { close = function(self) self.closed = true end }
 expect(host:friendThoughtsShown(), "shown by default")
 host:toggleFriendThoughts(shell)
-expect(cache.show_annotations == false and flushed == 1 and shell.closed and host.applied == 1, "hidden")
-expect(toasts[#toasts] == "Friend thoughts hidden" and popups_closed == 1, "hidden toast")
+expect(rows["900002/meta/hidden"] == true and cache.show_annotations == true and flushed == 0
+    and shell.closed and host.applied == 1, "hidden for this book")
+expect(toasts[#toasts] == "Underlines hidden in this book" and popups_closed == 1 and not host:friendThoughtsShown(),
+    "hidden toast")
 host:toggleFriendThoughts(nil)
-expect(cache.show_annotations == true and toasts[#toasts] == "Friend thoughts shown", "shown again")
+expect(rows["900002/meta/hidden"] == nil and toasts[#toasts] == "Underlines shown in this book"
+    and host:friendThoughtsShown(), "shown again")
+-- The master switch off: nothing changes, the toast says where to turn it on.
+cache.show_annotations = false
+shell.closed = nil
+host:toggleFriendThoughts(shell)
+expect(rows["900002/meta/hidden"] == nil and not shell.closed
+    and toasts[#toasts] == "Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first",
+    "master off: the hint")
+cache.show_annotations = true
 -- ♡ and 💬 on a thought detail: shown at once, sent through the write queue.
 local sent = {}
 host.likeWeReadThought = function(_self, id, like) sent[#sent + 1] = { "like", id, like } end

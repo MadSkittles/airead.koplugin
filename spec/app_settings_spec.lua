@@ -36,6 +36,7 @@ end
 local Theme = require("airead.ui.app.theme")
 
 local AppSettings = require("airead.ui.app_settings")
+local Switches = require("airead.ui.annotation_switches")
 local stored = { cache = { auto_prefetch_next_chapter = false } }
 local host = setmetatable({
     settings = {
@@ -43,7 +44,7 @@ local host = setmetatable({
         set = function(_self, key, value) stored[key] = value end,
         flush = function() end,
     },
-}, { __index = AppSettings })
+}, { __index = function(_t, key) return AppSettings[key] or Switches[key] end })
 
 -- 封面壁纸: book cover as screensaver, restoring the previous screensaver when turned off.
 expect(host:coverWallpaperOn() == false, "cover wallpaper off")
@@ -106,9 +107,16 @@ local rows = host:readingSettingsRows()
 local titles = {}
 for _i, row in ipairs(rows) do titles[#titles + 1] = row.title end
 expect(table.concat(titles, ",") == "Cover as screensaver,Reading status bar,Corner long-press,Default highlight style,"
-    .. "Left tap turns to the next page,Body first-line indent,Two columns in landscape,Preload the next chapter,"
+    .. "Underlines, thoughts and notes,Left tap turns to the next page,Body first-line indent,Two columns in landscape,Preload the next chapter,"
     .. "Pull progress on open,Upload progress on close",
     table.concat(titles, ","))
+-- 划线想法与笔记 (the master switch), right after 默认划线样式: on by default, saved when changed.
+local master_row = rows[5]
+expect(master_row.title == "Underlines, thoughts and notes" and master_row.get() == true, "master switch row, on")
+master_row.set(false)
+expect(stored.cache.show_annotations == false and master_row.get() == false, "master switch off, saved")
+master_row.set(true)
+expect(stored.cache.show_annotations == true, "master switch on again")
 expect(host:dualColumnOn(), "two columns on by default")
 host:setDualColumn(false)
 expect(not host:dualColumnOn() and stored.reader_chrome.dual_column == false, "two columns off")

@@ -87,7 +87,12 @@ local context_host = {
     showBookshelf = function() end,
     showSearch = function() end,
     showReadStats = function() stats_opened = true end,
-    toggleAnnotationVisibility = function() annotations_toggled = true end,
+    -- The 划线想法与笔记 switches (airead.ui.annotation_switches).
+    annotationsShown = function() return annotation_cache.show_annotations ~= false end,
+    toggleBookAnnotations = function()
+        annotations_toggled = true
+        return true, false, false
+    end,
     _annotationsVisibleForCurrentDocument = function() return false end,
 }
 for key, value in pairs(Navigation) do
@@ -115,8 +120,8 @@ dialog_callbacks.on_read_stats()
 expect(stats_opened,
     "reading statistics remains available for local documents")
 dialog_callbacks.on_toggle_annotations()
-expect(annotations_toggled,
-    "quick menu annotation button delegates to the shared visibility toggle")
+expect(annotations_toggled and notice and notice.text == "Underlines hidden in this book",
+    "quick menu annotation button toggles this book's switch")
 
 context_books["mp-book"] = { book_id = "mp-book", title = "Article" }
 context_host.ensureChaptersLoaded = function()

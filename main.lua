@@ -335,6 +335,7 @@ Mixin.apply(WeReadPlugin, {
     (require("airead.ui.annotations_controller")),
     (require("airead.ui.xpointer_overlay_controller")),
     (require("airead.ui.annotation_sync_controller")),
+    (require("airead.ui.annotation_switches")),
     (require("airead.ui.reader_navigation")),
     (require("airead.lib.reader_lifecycle")),
     (require("airead.ui.app_controller")),

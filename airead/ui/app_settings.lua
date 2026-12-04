@@ -300,6 +300,11 @@ function M:readingSettingsRows(shell)
             end },
         { title = _("Default highlight style"), subtitle_func = function() return self:highlightStyleName() end,
             link = function() self:toggleHighlightStyle() end },
+        -- 划线想法与笔记: the master switch (airead.ui.annotation_switches).
+        { title = _("Underlines, thoughts and notes"),
+            subtitle = _("Friends' underlines and thoughts and your notes in the text, downloaded when a book opens"),
+            get = function() return self:annotationsMasterOn() end,
+            set = function(value) self:setAnnotationsMasterOn(value) end },
         { title = _("Left tap turns to the next page"), subtitle = _("Tap the left side of the page to go forward"),
             get = function() return self:leftTapNextOn() end,
             set = function(value) self:setLeftTapNext(value) end },
