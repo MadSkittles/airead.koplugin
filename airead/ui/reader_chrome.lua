@@ -546,10 +546,9 @@ local function header_font_for(height_px)
     return math.max(14, math.floor((height_px - 3.5) / 1.39 + 0.5))
 end
 
-function M:applyWeReadTopBar()
-    if not (self.ui and self.ui.document and self.ui.rolling and self.view) then return end
-    if not self:chromeStatus().top_bar then return self:removeWeReadTopBar() end
-    -- Per document only: the book's own header font setting is restored on removal.
+-- crengine's header line at the top bar's height: it reserves the room, our painter covers it.
+-- Per document only: the book's own header font setting is restored on removal.
+local function reserve_top_bar(self)
     local cre = self.ui.document._document
     if cre and cre.setIntProperty then
         if self._weread_header_font == nil and cre.getIntProperty then
@@ -559,8 +558,26 @@ function M:applyWeReadTopBar()
         cre:setIntProperty("crengine.page.header.font.size",
             header_font_for(require("airead.ui.app.theme").px(TOPBAR_UNITS)))
     end
-    -- crengine: 0 = header line shown. It reserves the room; our painter covers it.
+    -- crengine: 0 = header line shown.
     self.ui:handleEvent(Event:new("SetStatusLine", 0))
+    self._weread_topbar_room = true
+end
+
+--- From onReadSettings, before the first render: the top bar's room, so the book is laid out
+--- once, at the page height it is read with. Reserved when the book was ready, it changed the
+--- page height after the layout: the book was laid out twice, and the layout KOReader caches on
+--- close (with the header) never matched the next open's first one (without it).
+function M:reserveWeReadTopBarEarly()
+    if not (self.ui and self.ui.document and self.ui.rolling) then return false end
+    if not (chrome_settings(self).enabled and self:chromeStatus().top_bar) then return false end
+    reserve_top_bar(self)
+    return true
+end
+
+function M:applyWeReadTopBar()
+    if not (self.ui and self.ui.document and self.ui.rolling and self.view) then return end
+    if not self:chromeStatus().top_bar then return self:removeWeReadTopBar() end
+    if not self._weread_topbar_room then reserve_top_bar(self) end
     local painter = { paintTo = function(_widget, bb, x, y) self:paintWeReadTopBar(bb, x, y) end }
     if self.view.registerViewModule then
         self.view:registerViewModule("airead_topbar", painter)
@@ -578,7 +595,7 @@ end
 function M:removeWeReadTopBar(closing)
     if self.view and self.view.view_modules then self.view.view_modules.airead_topbar = nil end
     if self.view and self.view.dogear then self.view.dogear.paintTo = nil end -- back to the class method
-    if self._weread_topbar and not closing and self.ui and self.ui.document then
+    if self._weread_topbar_room and not closing and self.ui and self.ui.document then
         local cre = self.ui.document._document
         if self._weread_header_font and cre and cre.setIntProperty then
             cre:setIntProperty("crengine.page.header.font.size", self._weread_header_font)
@@ -586,6 +603,7 @@ function M:removeWeReadTopBar(closing)
         self.ui:handleEvent(Event:new("SetStatusLine", self.ui.document.configurable.status_line or 1))
     end
     self._weread_topbar = nil
+    self._weread_topbar_room = nil
     self._weread_header_font = nil
 end
 
