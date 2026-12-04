@@ -80,7 +80,7 @@ function ChapterThoughtsPage:render(width, height)
                 self:reload()
                 if self.shell then self.shell:refresh() end
             end),
-            action(shown and _("Hide friend thoughts") or _("Show friend thoughts"), function()
+            action(shown and _("Hide underlines in this book") or _("Show underlines in this book"), function()
                 self.host:toggleFriendThoughts(self.shell)
             end),
             action(_("Popular highlights"), function() self.host:showHotHighlights(self.shell) end),

@@ -326,6 +326,22 @@ function ReaderToolbar:typesetPanel(width)
     group[#group + 1] = W.pillButton(_("KOReader typesetting") .. "  ›", function()
         self.host:chromeShowKOReaderConfig()
     end, { width = width, height = Theme.ref(84), size = Theme.font_body })
+    -- 本书划线想法与笔记: this book's switch (airead.ui.annotation_switches), when the document
+    -- belongs to a WeRead book; with the master switch off it only says where to turn that on.
+    local book_switch = self.host.chromeBookAnnotations and self.host:chromeBookAnnotations()
+    if book_switch then
+        group[#group + 1] = W.vspace(Theme.ref(10))
+        group[#group + 1] = W.toggleRow(width, _("This book's underlines and notes"),
+            book_switch.master and _("Only this book") or _("Turned off in settings"), book_switch.on, function()
+                local changed, on, guided, why = self.host:toggleBookAnnotations()
+                if why == "master_off" then
+                    W.toast(_("Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"))
+                elseif changed and not guided then
+                    W.toast(on and _("Underlines shown in this book") or _("Underlines hidden in this book"))
+                end
+                self:refresh()
+            end, { rule = false, height = Theme.ref(120) })
+    end
     return group
 end
 

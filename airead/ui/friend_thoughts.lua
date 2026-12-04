@@ -371,34 +371,27 @@ function M:showHighlightText(item)
 end
 
 ------------------------------------------------------------------------------
--- Show / hide friend thoughts (the dotted underlines in the text)
+-- Show / hide this book's underlines (the dotted underlines in the text): the book's own
+-- 划线想法与笔记 switch (airead.ui.annotation_switches).
 
 function M:friendThoughtsShown()
-    local cache = self.settings:get("cache", {})
-    return type(cache) ~= "table" or cache.show_annotations ~= false
+    return self:annotationsShown()
 end
 
---- Flip the setting, return to the text and confirm with a toast (reference behaviour).
+--- Flip this book's switch, return to the text and confirm with a toast (reference behaviour).
+--- With the master switch off nothing changes: the toast says where to turn it on.
 function M:toggleFriendThoughts(shell)
-    local was_shown = self:friendThoughtsShown()
-    local cache = self.settings:get("cache", {})
-    if type(cache) ~= "table" then cache = {} end
-    cache.show_annotations = not was_shown
-    self.settings:set("cache", cache)
-    self.settings:flush()
-    if was_shown then
-        require("airead.ui.thought_popup").closeVisible()
-        self._thought_popup_open = nil
+    local W = require("airead.ui.app.widgets")
+    if not self:annotationsMasterOn() then
+        W.toast(_("Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"))
+        return
     end
+    -- Back to the text first: a matching guide (nothing downloaded yet) opens over it.
     if shell then shell:close() end
-    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
-    if not was_shown and self.ensureAnnotationDisplay then
-        -- Nothing downloaded yet: let the annotation flow fetch it (as the menu toggle does).
-        local context = self._annotation_context
-        local summary = context and self._annotationSummary and self:_annotationSummary(context)
-        if not summary or summary.chapters == 0 then self:ensureAnnotationDisplay() end
+    local changed, on, guided = self:toggleBookAnnotations()
+    if changed and not guided then
+        W.toast(on and _("Underlines shown in this book") or _("Underlines hidden in this book"))
     end
-    require("airead.ui.app.widgets").toast(was_shown and _("Friend thoughts hidden") or _("Friend thoughts shown"))
 end
 
 return M
