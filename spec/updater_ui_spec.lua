@@ -69,6 +69,13 @@ local ui = UpdaterUI:new{
 expect(ui:has_update(), "UI did not delegate update state")
 expect(ui:available_version() == "0.7.0",
     "UI did not delegate available version")
+-- The update channel: what the App settings and the KOReader menu ask the plugin's updater (this
+-- object) for.
+expect(type(ui.channel) == "function" and ui:channel() == "release", "UI did not delegate the update channel")
+ui:set_channel("pre-release")
+expect(ui:channel() == "pre-release" and core:channel() == "pre-release", "UI did not delegate choosing the channel")
+ui:set_channel("release")
+state.available_version = "0.7.0"
 
 local download_title = ui:_progress_title{
     stage = "downloading",
