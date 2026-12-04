@@ -219,6 +219,29 @@ store:put("book", "display", "single", nil)
 host:onUnifiedAnnotationsReady()
 assert(store:get("book", "display", "single") == true,
     "an existing partial projection was not activated when reopening the book")
+-- A download in another process (a 章节版 read-ahead caching chapter sources) can hold the
+-- book's database while the reader writes: the reader's connections never wait, so the job
+-- tries again shortly from its saved progress, without a "paused" message.
+do
+    local write = store.write
+    local busy = 1
+    store.write = function(self, ...)
+        if busy > 0 then
+            busy = busy - 1
+            error("common/lua-ljsqlite3/init.lua:60: ljsqlite3[busy] database is locked")
+        end
+        return write(self, ...)
+    end
+    local notices_before = #notices
+    context.chapters = { { chapterUid = "busy" } }
+    context.statuses = {}
+    host:_runAnnotationJob(context, {})
+    drain()
+    store.write = write
+    assert(busy == 0 and store:get("book", "projection", "single:busy")
+        and #notices == notices_before + 1 and notices[#notices]:find("Matched", 1, true),
+        "a busy database interrupted the job instead of retrying it")
+end
 -- Opening a book never matches positions. Downloads need both switches and
 -- must remain in the worker, including old checkpoints and refresh attempts.
 do
