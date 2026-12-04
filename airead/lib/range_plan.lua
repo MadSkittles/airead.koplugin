@@ -6,9 +6,10 @@ overlaps, touches or nearly touches (gap_limit chapters between them), the chapt
 fetched too; one far from every run is left to the caller, who asks: merge, or a separate file.
 
 A file holds at most MAX_WORDS words: KOReader lays out the whole file whenever it opens a
-changed one, so a file that kept growing would open slower and slower on an e-reader. A run
-that does not fit goes on in the next file (the reader opens it at the boundary). An existing
-file is never split: it grows while it fits, else its neighbours start new files.
+changed one, and a file that kept growing (a long serial read through) would end up too big for
+an e-reader's memory. A run that does not fit goes on in the next file (the reader opens it at
+the boundary). An existing file is never split: it grows while it fits, else its neighbours
+start new files.
 
 Book record (settings "books"):
   cached_ranges = { { path, name, uids = { "<chapterUid>", ... } }, ... }  (catalogue order)
@@ -20,7 +21,9 @@ local RangePlan = {}
 
 RangePlan.GAP_LIMIT = 10        -- chapters between: joined without asking (reading, the 目录)
 RangePlan.MANUAL_GAP_LIMIT = 50 -- the same for a range chosen in 下载章节范围
-RangePlan.MAX_WORDS = 150000    -- the text of one file, about 25 chapters of a web novel
+-- The text of one file: about 3 MB of EPUB, which a Kindle PW3 opens without a long wait (300
+-- chapters of a web novel). 150,000 made 200 chapters chosen in 下载章节范围 seven files.
+RangePlan.MAX_WORDS = 1500000
 -- A catalogue entry without a word count counts as this many words.
 local DEFAULT_CHAPTER_WORDS = 4000
 

@@ -161,4 +161,14 @@ expect(table.concat(named, ",") == "range,range-2,range-3", table.concat(named, 
 plan = RangePlan.plan(unnamed, chapters, 150, 150, { exists = exists, separate = true })
 expect(file_of(plan).name == "range-4", "the next name: " .. tostring(file_of(plan).name))
 
+-- Without max_words, the default: 200 chapters of a web novel (5,000 字 each, 1,000,000 字,
+-- about 2 MB of EPUB) chosen in 下载章节范围 make one file; twice that is more than one.
+local novel = {}
+for index = 1, 400 do novel[index] = { chapterUid = 5000 + index, wordCount = 5000 } end
+plan = RangePlan.plan({}, novel, 1, 200, { exists = exists, gap_limit = RangePlan.MANUAL_GAP_LIMIT })
+expect(#plan.files == 1 and file_of(plan).first == 1 and file_of(plan).last == 200,
+    "200 chapters, one file (got " .. #plan.files .. ")")
+plan = RangePlan.plan({}, novel, 1, 400, { exists = exists, gap_limit = RangePlan.MANUAL_GAP_LIMIT })
+expect(#plan.files == 2, "400 chapters, two files (got " .. #plan.files .. ")")
+
 print(("range_plan_spec: %d checks"):format(checks))
