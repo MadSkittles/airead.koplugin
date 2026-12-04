@@ -39,9 +39,15 @@ local function index_of(chapters)
     return map
 end
 
+-- A record's name: kept with it, else read from its file name, the old "<书名> - range-2.epub" or
+-- the new "<书名>【章节版】(2).epub" (airead.lib.content range_epub_path).
 local function name_of(record)
     if type(record.name) == "string" and record.name ~= "" then return record.name end
-    return tostring(record.path or ""):match(" %- (range[%-%d]*)%.epub$") or "range"
+    local path = tostring(record.path or "")
+    local old = path:match(" %- (range[%-%d]*)%.epub$")
+    if old then return old end
+    local number = path:match("【章节版】%((%d+)%)%.epub$")
+    return number and ("range-" .. number) or "range"
 end
 
 --- The book's ranges whose file is there: { path, name, uids, first, last, record }.

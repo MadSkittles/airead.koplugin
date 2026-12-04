@@ -1548,13 +1548,16 @@ function Downloader:_step(dl)
                     end
                 end
             end
+            -- The whole book: "<书名>【完整版】", or the file it already has.
+            local whole = dl.suffix == "full" and Content.full_epub_path
+                and { path = Content.full_epub_path(self.settings, dl.book) } or nil
             return Content.save_book_epub(
                 self.settings, dl.book,
                 dl.resumable and dl.chapters or dl.selected,
                 dl.resumable and { __workspace_text_dir = dl.workspace.rendered_text_dir } or dl.bodies,
                 dl.suffix,
                 dl.resumable and Content.full_download_workspace_assets(dl.workspace) or dl.assets,
-                dl.state.css, cover_data
+                dl.state.css, cover_data, whole
             )
         end)
         if dl.cancelled then self:_step(dl); return end

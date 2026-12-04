@@ -87,8 +87,31 @@ image:write("\255\216\255\224 jpeg")
 image:close()
 
 -- The EPUB: chapter-001… by their place in the range, each read from its file when packed.
+-- Named after the book: "<书名>【章节版】", the book's other 章节版 files "(2)", "(3)"... in the
+-- order they were made (names keep the record's ids, "range", "range-2", ...).
 local path = Content.range_epub_path(settings, book, "range")
-expect(path:sub(-#"庆余年 - range.epub") == "庆余年 - range.epub", "named after the book: " .. path)
+expect(path:sub(-#"/庆余年【章节版】.epub") == "/庆余年【章节版】.epub", "named after the book: " .. path)
+local second = Content.range_epub_path(settings, book, "range-2")
+expect(second:sub(-#"/庆余年【章节版】(2).epub") == "/庆余年【章节版】(2).epub", "the second file: " .. second)
+expect(second:match("^(.*)/") == path:match("^(.*)/"), "in the same folder")
+
+-- The 完整版: "<书名>【完整版】". A book downloaded before keeps its file and name
+-- ("<书名> - full.epub"), so KOReader keeps its reading position and highlights.
+local dir = path:match("^(.*)/")
+local full = Content.full_epub_path(settings, book)
+expect(full == dir .. "/庆余年【完整版】.epub", "a new 完整版: " .. tostring(full))
+local legacy = dir .. "/庆余年 - full.epub"
+local legacy_file = assert(io.open(legacy, "wb"))
+legacy_file:write("epub")
+legacy_file:close()
+expect(Content.full_epub_path(settings, book) == legacy, "the file already there keeps its name")
+book.cached_full_book = legacy
+expect(Content.full_epub_path(settings, book) == legacy, "as recorded")
+os.remove(legacy)
+expect(Content.full_epub_path(settings, book) == dir .. "/庆余年【完整版】.epub", "gone: the new name")
+book.cached_full_book = "/elsewhere/庆余年 - full.epub"
+expect(Content.full_epub_path(settings, book) == dir .. "/庆余年【完整版】.epub", "a record pointing elsewhere: the new name")
+book.cached_full_book = nil
 local out = Content.save_range_epub(settings, book, { { chapter = chapters[150], index = 150 },
     { chapter = chapters[151], index = 151 } }, ws, path .. ".new")
 expect(out == path .. ".new", "written where it was asked")

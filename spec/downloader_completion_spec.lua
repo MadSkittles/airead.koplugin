@@ -48,6 +48,7 @@ end
 local full_book_save_count = 0
 local cover_fetches = 0
 local saved_cover_data
+local saved_options
 package.preload["airead.lib.content"] = function()
     return {
         -- The book's cover kept once in its folder, for the lock screen.
@@ -55,11 +56,14 @@ package.preload["airead.lib.content"] = function()
         save_chapter_epub = function(_settings, _book, chapter)
             return "/cache/book/chapter-" .. tostring(chapter.chapterUid) .. ".epub"
         end,
-        save_book_epub = function(_settings, _book, _chapters, _bodies, _suffix, _assets, _css, cover_data)
+        save_book_epub = function(_settings, _book, _chapters, _bodies, _suffix, _assets, _css, cover_data, options)
             full_book_save_count = full_book_save_count + 1
             saved_cover_data = cover_data
+            saved_options = options
             return "/cache/book/replacement-full.epub"
         end,
+        -- "<书名>【完整版】", or the file the book already has.
+        full_epub_path = function(_settings, book) return "/cache/book/" .. tostring(book.title) .. "【完整版】.epub" end,
     }
 end
 package.preload["airead.ui.download_dialog"] = function() return {} end
@@ -269,6 +273,8 @@ for _, token in ipairs({ "s", "t6", "t12", "t9" }) do
     downloader:_step(full)
     eq(requested_url, expected, token .. " downloader requested upgraded cover")
     eq(saved_cover_data, "synthetic cover bytes", token .. " cover passed to EPUB packaging")
+    eq(saved_options and saved_options.path, "/cache/book/Book【完整版】.epub",
+        token .. " the whole book is written as <书名>【完整版】")
 end
 eq(Protocol.normalize_cover_url(nil), nil, "nil cover preserved")
 eq(Protocol.normalize_cover_url(""), "", "empty cover preserved")

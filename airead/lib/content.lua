@@ -1267,10 +1267,35 @@ end
 Content.save_range_css = Content.save_full_download_css
 Content.load_range_css = Content.load_full_download_css
 
---- Where range `name` ("range", "range-2", ...) of the book is kept.
+--- Where range `name` ("range", "range-2", ...) of the book is kept: "<书名>【章节版】.epub", then
+--- "<书名>【章节版】(2).epub", ... in the order the book's files were made. The name never says
+--- which chapters: a file keeps its name (and KOReader its reading position) as it grows.
+--- Files made before keep theirs ("<书名> - range.epub"): the record holds their path.
 function Content.range_epub_path(settings, book, name)
     local dir = Content.book_resolved_dir(settings, book.book_id or book.bookId, book)
-    return dir .. "/" .. filename_safe((book.title or "WeRead") .. " - " .. (name or "range")) .. ".epub"
+    local number = tostring(name or "range"):match("^range%-(%d+)$")
+    local label = number and ("【章节版】(" .. number .. ")") or "【章节版】"
+    return dir .. "/" .. filename_safe((book.title or "WeRead") .. label) .. ".epub"
+end
+
+--- Where a book's 完整版 is written: "<书名>【完整版】.epub" in its folder. A book downloaded
+--- before keeps its file and name ("<书名> - full.epub"), where KOReader keeps its reading
+--- position and highlights.
+function Content.full_epub_path(settings, book)
+    local dir = Content.book_resolved_dir(settings, book.book_id or book.bookId, book)
+    local function present(path)
+        local file = type(path) == "string" and io.open(path, "rb")
+        if file then file:close() end
+        return file and true or false
+    end
+    local recorded = book.cached_full_book
+    if type(recorded) == "string" and recorded:match("^(.*)/[^/]*$") == dir and present(recorded) then
+        return recorded
+    end
+    local title = book.title or "WeRead"
+    local legacy = dir .. "/" .. filename_safe(title .. " - full") .. ".epub"
+    if present(legacy) then return legacy end
+    return dir .. "/" .. filename_safe(title .. "【完整版】") .. ".epub"
 end
 
 --- Pack `list` ({ { chapter, index } }, catalogue order, every chapter in `workspace`) as an

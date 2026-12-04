@@ -148,4 +148,17 @@ book = {}
 plan = RangePlan.plan(book, chapters, 1, 5, { exists = exists, rendered = function(_chapter, index) return index <= 3 end })
 expect(#plan.fetch == 2 and plan.fetch[1].index == 4, "fetch only what is missing")
 
+-- A record without its name gets it from the file name, the old ("<书名> - range-2.epub") and the
+-- new ("<书名>【章节版】(2).epub") alike: a new file takes a name no file has.
+local unnamed = { cached_ranges = {
+    { path = "/b/庆余年 - range.epub", uids = { "1001" } },
+    { path = "/b/庆余年【章节版】(2).epub", uids = { "1030" } },
+    { path = "/b/庆余年【章节版】(3).epub", uids = { "1060" } },
+}, cached_chapters = {} }
+local named = {}
+for _i, entry in ipairs(RangePlan.ranges(unnamed, chapters, exists)) do named[#named + 1] = entry.name end
+expect(table.concat(named, ",") == "range,range-2,range-3", table.concat(named, ","))
+plan = RangePlan.plan(unnamed, chapters, 150, 150, { exists = exists, separate = true })
+expect(file_of(plan).name == "range-4", "the next name: " .. tostring(file_of(plan).name))
+
 print(("range_plan_spec: %d checks"):format(checks))
