@@ -446,32 +446,10 @@ local function clock(self)
     return type(self.now) == "function" and self.now() or os.time()
 end
 
--- What the 笔记 page needs of the two answers, so the kept copy stays small.
-local function slim_marks(response)
-    local out = { updated = {}, chapters = {} }
-    for _i, mark in ipairs(type(response) == "table" and type(response.updated) == "table" and response.updated or {}) do
-        out.updated[#out.updated + 1] = { chapterUid = mark.chapterUid, chapterIdx = mark.chapterIdx,
-            markText = mark.markText, range = mark.range, bookmarkId = mark.bookmarkId }
-    end
-    for _i, chapter in ipairs(type(response) == "table" and type(response.chapters) == "table" and response.chapters or {}) do
-        out.chapters[#out.chapters + 1] = { chapterUid = chapter.chapterUid, chapterIdx = chapter.chapterIdx,
-            title = chapter.title }
-    end
-    return out
-end
-
-local function slim_reviews(response)
-    local out = { reviews = {} }
-    for _i, entry in ipairs(type(response) == "table" and type(response.reviews) == "table" and response.reviews or {}) do
-        local review = type(entry) == "table" and (entry.review or entry) or {}
-        if review.abstract and review.chapterUid then
-            out.reviews[#out.reviews + 1] = { review = { reviewId = review.reviewId, content = review.content,
-                abstract = review.abstract, chapterUid = review.chapterUid, range = review.range,
-                isPrivate = review.isPrivate, chapterName = review.chapterName } }
-        end
-    end
-    return out
-end
+-- What the 笔记 page (and the text, airead.lib.own_notes) needs of the two answers, so the
+-- kept copy stays small.
+local slim_marks = require("airead.lib.own_notes").slim_marks
+local slim_reviews = require("airead.lib.own_notes").slim_reviews
 
 function M:weReadNoteRows(only_bookmarks)
     local book_id = self._chrome_book_id and tostring(self._chrome_book_id)
