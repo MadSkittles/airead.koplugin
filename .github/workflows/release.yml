@@ -14,6 +14,7 @@ on:
       - completed
     branches:
       - main
+      - beta
 
 permissions:
   actions: read
@@ -39,6 +40,7 @@ jobs:
         id: version
         env:
           EVENT_NAME: ${{ github.event_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           MANUAL_LABEL: ${{ inputs.package_label }}
           TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
@@ -49,17 +51,30 @@ jobs:
               | head -n 1
           }
 
+          # X.Y.Z is a release, published from main; X.Y.Z-label (1.2.0-beta.1) a
+          # pre-release, published from beta.
           current="$(read_version < _meta.lua)"
-          if [[ ! "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "error: _meta.lua version must use X.Y.Z format (got: ${current:-missing})" >&2
+          if [[ ! "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "error: _meta.lua version must use X.Y.Z or X.Y.Z-label format (got: ${current:-missing})" >&2
             exit 1
+          fi
+          prerelease=false
+          if [[ "$current" == *-* ]]; then
+            prerelease=true
           fi
 
           automatic_release=false
           tag="v$current"
           package_label="$tag"
+          reason=""
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            if ! git rev-parse --verify --quiet "refs/tags/$tag"; then
+            if [[ "$HEAD_BRANCH" == "main" && "$prerelease" == "true" ]]; then
+              reason="$current is a pre-release version: pre-releases are published from beta."
+            elif [[ "$HEAD_BRANCH" == "beta" && "$prerelease" != "true" ]]; then
+              reason="$current is a release version: releases are published from main."
+            elif git rev-parse --verify --quiet "refs/tags/$tag"; then
+              reason="Tag $tag already exists."
+            else
               automatic_release=true
             fi
           else
@@ -71,17 +86,22 @@ jobs:
           fi
 
           echo "current=$current"
+          echo "prerelease=$prerelease"
           echo "automatic_release=$automatic_release"
           echo "version=$current" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "artifact_name=airead.koplugin-$package_label" >> "$GITHUB_OUTPUT"
           echo "archive=dist/airead.koplugin-$package_label.zip" >> "$GITHUB_OUTPUT"
           echo "automatic_release=$automatic_release" >> "$GITHUB_OUTPUT"
           echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Explain existing release
+      - name: Explain why nothing is published
         if: github.event_name == 'workflow_run' && steps.version.outputs.automatic_release != 'true'
-        run: echo "Tag ${{ steps.version.outputs.tag }} already exists; no package was published."
+        env:
+          REASON: ${{ steps.version.outputs.reason }}
+        run: echo "$REASON No package was published."
 
       - name: Verify basic CI passed
         if: steps.version.outputs.automatic_release == 'true'
@@ -189,12 +209,20 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           ARCHIVE: ${{ steps.version.outputs.archive }}
           TARGET_SHA: ${{ steps.version.outputs.target_sha }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           release_preface="$(cat dist/release-preface.md)"
+          # A pre-release is never GitHub's latest release: the release channel of the updater
+          # asks for the latest one.
+          kind=()
+          if [[ "$PRERELEASE" == "true" ]]; then
+            kind=(--prerelease --latest=false)
+          fi
           gh release create "$TAG" \
             "$ARCHIVE" \
             "$ARCHIVE.sha256" \
             --target "$TARGET_SHA" \
             --title "Version $VERSION" \
             --notes "$release_preface" \
-            --generate-notes
+            --generate-notes \
+            "${kind[@]}"

@@ -8,8 +8,9 @@ version="$(
     sed -nE 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' \
         _meta.lua | head -n 1
 )"
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "error: _meta.lua version must use X.Y.Z format (got: ${version:-missing})" >&2
+# X.Y.Z for a release, X.Y.Z-label (1.2.0-beta.1) for a pre-release.
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+    echo "error: _meta.lua version must use X.Y.Z or X.Y.Z-label format (got: ${version:-missing})" >&2
     exit 1
 fi
 
