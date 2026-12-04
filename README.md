@@ -110,7 +110,7 @@
 
 ### 更新
 
-插件从本项目的 [GitHub Releases](https://github.com/MadSkittles/airead.koplugin/releases) 获取新版本：在 App 的「我的 → 设置 → 版本更新」，或 **工具 → aiRead 微信读书 → 设置 → 关于 → 检查更新**，看到新版本后可以直接更新，重启 KOReader 生效。安装包先校验 SHA-256；也可以打开「每小时自动检查一次」。
+插件从本项目的 [GitHub Releases](https://github.com/MadSkittles/airead.koplugin/releases) 获取新版本：在 App 的「我的 → 设置 → 版本更新」，或 **工具 → aiRead 微信读书 → 设置 → 关于 → 检查更新**，看到新版本后可以直接更新，重启 KOReader 生效。安装包先校验 SHA-256；也可以打开「每小时自动检查一次」。「更新通道」可以选 Release（只接收正式版本）或 Pre-release（也接收正式发布前的预发布版本）。
 
 ## 登录
 
@@ -170,7 +170,7 @@ aiRead 微信读书
     └── 关于
         ├── 版本 x.y.z
         ├── 作者：MadSkittles
-        └── 检查更新 / 每小时自动检查一次 / 更新时优先使用代理
+        └── 检查更新 / 每小时自动检查一次 / 更新时优先使用代理 / 更新通道
 ```
 
 </details>

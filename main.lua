@@ -34,7 +34,7 @@ local _ = PluginUtil.tr
 local WeReadPlugin = WidgetContainer:extend{
     name = "airead",
     is_doc_only = false,
-    version = "1.1.0",
+    version = "1.2.0-beta.1",
 }
 
 -- Stable entry point used by third-party launchers such as SimpleUI and ZenUI.
