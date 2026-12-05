@@ -178,6 +178,15 @@ scheduled = {}
 state.auto_check = false
 ui:schedule_auto_check()
 expect(#scheduled == 0, "disabled automatic checks must remain disabled")
+-- 每小时自动检查一次 (KOReader menu and App 版本更新 page): on and off, kept with the other
+-- update settings; turned on, it checks at once if the last check is an hour old.
+expect(ui:auto_check_on() == false, "automatic checks are off")
+ui:set_auto_check(true)
+expect(state.auto_check == true and ui:auto_check_on() and #scheduled == 1,
+    "turned on: saved, and due at once after an hour without a check")
+ui:set_auto_check(false)
+expect(state.auto_check == false and not ui:auto_check_on() and #scheduled == 1, "turned off: saved")
+scheduled = {}
 setfenv(UpdaterUI.schedule_auto_check, original_env)
 
 local installed

@@ -364,6 +364,20 @@ function UpdaterUI:install(release)
     end, dialog)
 end
 
+--- 每小时自动检查一次 (KOReader menu and the App's 版本更新 page).
+function UpdaterUI:auto_check_on()
+    return self.settings:get("update").auto_check == true
+end
+
+--- Turn the automatic check on (it runs at once if the last check is an hour old) or off.
+function UpdaterUI:set_auto_check(on)
+    local state = self.settings:get("update")
+    state.auto_check = on == true
+    self.settings:set("update", state)
+    self.settings:flush()
+    if state.auto_check then self:schedule_auto_check() end
+end
+
 function UpdaterUI:schedule_auto_check()
     local state = self.settings:get("update")
     if state.auto_check ~= true then return end

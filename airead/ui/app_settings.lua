@@ -377,11 +377,16 @@ function M:versionUpdateRow(shell)
     }
 end
 
---- The 版本更新 page: 检查更新 (offers a version found earlier, or checks now) and 更新通道.
+--- The 版本更新 page, like the KOReader menu's update settings: 检查更新 (offers a version
+--- found earlier, or checks now), 每小时自动检查一次 and 更新通道.
 function M:versionUpdatePage(shell)
     return require("airead.ui.app.toggle_page"):new(_("Version update"), {
         { title = _("Check for updates"), subtitle_func = function() return version_subtitle(self) end,
             link = function() self.updater:show_cached_update() end },
+        { title = _("Automatically check once an hour"),
+            subtitle = _("Checks in the background when online, and tells you about a new version"),
+            get = function() return self.updater:auto_check_on() end,
+            set = function(on) self.updater:set_auto_check(on) end },
         self:updateChannelRow(shell),
     })
 end
