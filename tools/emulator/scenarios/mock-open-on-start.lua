@@ -1,5 +1,5 @@
--- Scenario (MOCK profile): 我的 → 设置 → 启动时打开 aiRead (real taps). The switch is off by
--- default; a tap turns it on and saves it. Then: `ko-run.sh restart` and
+-- Scenario (MOCK profile): 我的 → 设置 → 系统设置 → 启动时打开 aiRead (real taps). The switch is
+-- off by default; a tap turns it on and saves it. Then: `ko-run.sh restart` and
 -- mock-open-on-start-check, which reports what KOReader showed at start and turns it off again.
 local dev = ...
 local Event = require("ui/event")
@@ -60,6 +60,7 @@ dev.run{
         app:openAiReadApp("me")
     end},
     {4, function() tap(find_tappable(app.app_shell, "设置"), "设置") end},
+    {2, function() tap(find_tappable(app.app_shell, "系统设置"), "系统设置") end},
     {2, function()
         dev.log("OPENSTART before:", tostring(app:openOnStartOn()))
         dev.shot("open-on-start-off")
