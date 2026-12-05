@@ -162,22 +162,32 @@ package.preload["airead.ui.app.toggle_page"] = function()
 end
 local pushed = {}
 shell.push = function(_self, page) pushed[#pushed + 1] = page end
-local update_calls, channel = 0, "release"
+local update_calls, channel, auto_check = 0, "release", false
 host.version = "1.0.0"
 host.updater = {
     available_version = function() return nil end,
     show_cached_update = function() update_calls = update_calls + 1 end,
     channel = function() return channel end,
     set_channel = function(_self, value) channel = value end,
+    auto_check_on = function() return auto_check end,
+    set_auto_check = function(_self, on) auto_check = on end,
 }
 local version_row = host:versionUpdateRow(shell)
 expect(version_row.title == "Version update" and version_row.subtitle_func() == "aiRead 1.0.0",
     tostring(version_row.subtitle_func()))
 version_row.link()
 local update_page = pushed[#pushed]
-expect(update_page and update_page.title == "Version update" and #update_page.rows == 2,
+expect(update_page and update_page.title == "Version update" and #update_page.rows == 3,
     "the row opens the 版本更新 page")
-local check_row, channel_row = update_page.rows[1], update_page.rows[2]
+local check_row, auto_row, channel_row = update_page.rows[1], update_page.rows[2], update_page.rows[3]
+-- 每小时自动检查一次, as in the KOReader menu: a switch, saying what it does.
+expect(auto_row.title == "Automatically check once an hour" and auto_row.get() == false
+    and auto_row.subtitle == "Checks in the background when online, and tells you about a new version",
+    tostring(auto_row.subtitle))
+auto_row.set(true)
+expect(auto_check == true and auto_row.get(), "turned on")
+auto_row.set(false)
+expect(auto_check == false and not auto_row.get(), "turned off")
 expect(check_row.title == "Check for updates" and check_row.subtitle_func() == "aiRead 1.0.0",
     tostring(check_row.subtitle_func()))
 check_row.link()

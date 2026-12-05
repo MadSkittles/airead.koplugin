@@ -74,6 +74,7 @@ local zh = {
     ["Update plugin"] = "更新插件",
     ["Check for updates"] = "检查更新",
     ["Automatically check once an hour"] = "每小时自动检查一次",
+    ["Checks in the background when online, and tells you about a new version"] = "联网时在后台检查，发现新版本时提示",
     ["Prefer proxy for updates"] = "更新时优先使用代理",
     ["Update proxies are third-party services. They can see update requests and may be unavailable without notice. Release packages will still be verified before installation. Prefer proxies?"] = "更新代理由第三方提供，能够看到更新请求，也可能随时不可用。安装前仍会校验发布包。是否优先使用代理？",
     ["Enable"] = "启用",
@@ -747,7 +748,8 @@ local zh = {
     ["Permanent membership"] = "永久会员卡",
     ["Membership expired"] = "会员卡已过期",
     ["Membership %1 days left"] = "会员卡还剩 %1 天",
-    ["Login status and account"] = "登录状态与账号",
+    -- Under 账户 (the account page: coins, membership); 账号 is the login elsewhere.
+    ["Login status and account"] = "登录状态与账户",
     ["Sync reading data"] = "同步阅读数据",
     ["Reading time: %1"] = "阅读时长：%1",
     ["WeChat articles"] = "微信文章",
@@ -1007,7 +1009,7 @@ local zh = {
     ["Brightness, night mode, Wi-Fi and startup"] = "亮度、夜间模式、Wi-Fi 与启动方式",
     ["Clear cache"] = "清理缓存",
     ["Images, articles and downloaded books"] = "图片、文章与书籍缓存",
-    ["Current account: %1"] = "当前账号：%1",
+    ["Current account: %1"] = "当前账户：%1",
     ["Version update"] = "版本更新",
     -- The update channels keep GitHub's names on purpose: Release and Pre-release.
     ["Update channel"] = "更新通道",
