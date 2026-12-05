@@ -103,19 +103,31 @@ end
 
 -- At most one repaint every refresh_time_seconds (the first change and the end always show):
 -- each stage of each chapter changes the title, and a forced e-ink refresh per change cost more
--- than the downloads on an e-reader. The next repaint shows whatever is latest.
+-- than the downloads on an e-reader. A change within the interval is shown when it ends (the
+-- latest title and bar): otherwise a whole book's dialog showed only the stage whose change
+-- happened to come after each interval (正在下载图片), never the next chapter's.
 function DownloadDialog:_repaint(force)
     -- Not over the lock screen (a Kindle may lock during a long download): the quick
     -- black-and-white refresh would mark its picture. KOReader repaints everything on wake.
     if Device.screen_saver_mode then return end
     local now = time.now()
-    local first = self.last_redraw_time_ms == 0
-    if not (force or first or now - self.last_redraw_time_ms >= self.refresh_time_seconds * 1000 * 1000) then
+    local wait = self.last_redraw_time_ms == 0 and 0
+        or self.refresh_time_seconds * 1000 * 1000 - (now - self.last_redraw_time_ms)
+    if force or wait <= 0 then
+        self.last_redraw_time_ms = now
+        self._stale = nil
+        UIManager:setDirty(self, function() return "fast", self.dimen end)
+        UIManager:forceRePaint()
         return
     end
-    self.last_redraw_time_ms = now
-    UIManager:setDirty(self, function() return "fast", self.dimen end)
-    UIManager:forceRePaint()
+    self._stale = true
+    if not self._due_repaint then
+        self._due_repaint = function()
+            self._due_repaint = nil
+            if self._stale and not self._closed then self:_repaint(false) end
+        end
+        UIManager:scheduleIn(wait / (1000 * 1000), self._due_repaint)
+    end
 end
 
 function DownloadDialog:reportProgress(progress)
@@ -138,7 +150,17 @@ function DownloadDialog:show()
     UIManager:show(self, "ui")
 end
 
+-- Closed (by close() or UIManager:close): a repaint still due must not draw it again.
+function DownloadDialog:onCloseWidget()
+    self._closed = true
+    if self._due_repaint then
+        UIManager:unschedule(self._due_repaint)
+        self._due_repaint = nil
+    end
+end
+
 function DownloadDialog:close()
+    self:onCloseWidget()
     UIManager:close(self, "ui")
 end
 
