@@ -346,16 +346,44 @@ function M:openOnStartRow()
     }
 end
 
---- 设置 → 版本更新: the update channel (this project's GitHub Releases). A version found
---- by an earlier check shows on the row; tapping offers it, or checks now.
-function M:versionUpdateRow()
+--- 设置 → 系统设置: the device's quick settings (airead.ui.reader_chrome), then 启动时打开
+--- aiRead. Every row says what it does.
+function M:systemSettingsRows()
+    local rows = {}
+    for _i, action in ipairs(self:chromeDeviceActions()) do
+        rows[#rows + 1] = { title = action.label, subtitle = action.description, link = action.callback }
+    end
+    rows[#rows + 1] = self:openOnStartRow()
+    return rows
+end
+
+-- The running version, and one found by an earlier check.
+local function version_subtitle(self)
     local version = tostring(self.version or "")
     local available = self.updater and self.updater:available_version()
+    return available and T(_("aiRead %1 · v%2 available"), version, available) or "aiRead " .. version
+end
+
+--- 设置 → 版本更新 (this project's GitHub Releases): the version on the row (a found one too);
+--- the row opens the 版本更新 page.
+function M:versionUpdateRow(shell)
     return {
         title = _("Version update"),
-        subtitle = available and T(_("aiRead %1 · v%2 available"), version, available) or "aiRead " .. version,
-        link = function() self.updater:show_cached_update() end,
+        subtitle_func = function() return version_subtitle(self) end,
+        link = function()
+            if shell then shell:push(self:versionUpdatePage(shell))
+            else self.updater:show_cached_update() end
+        end,
     }
+end
+
+--- The 版本更新 page: 检查更新 (offers a version found earlier, or checks now) and 更新通道.
+function M:versionUpdatePage(shell)
+    return require("airead.ui.app.toggle_page"):new(_("Version update"), {
+        { title = _("Check for updates"), subtitle_func = function() return version_subtitle(self) end,
+            link = function() self.updater:show_cached_update() end },
+        self:updateChannelRow(shell),
+    })
 end
 
 -- An update channel by its GitHub name, and what it brings.
@@ -364,13 +392,15 @@ local function update_channel_label(channel)
     return _("Release"), _("Releases only")
 end
 
---- 设置 → 更新通道: Release (releases only) or Pre-release (the pre-releases before each
+--- 版本更新 → 更新通道: Release (releases only) or Pre-release (the pre-releases before each
 --- release as well), named like GitHub's.
 function M:updateChannelRow(shell)
-    local name, what = update_channel_label(self.updater and self.updater:channel())
     return {
         title = _("Update channel"),
-        subtitle = name .. " · " .. what,
+        subtitle_func = function()
+            local name, what = update_channel_label(self.updater and self.updater:channel())
+            return name .. " · " .. what
+        end,
         link = function() self:chooseUpdateChannel(shell) end,
     }
 end
@@ -494,25 +524,17 @@ function M:appSettingsPage()
     return TogglePage:new(_("Settings"), {
         { title = _("Reading settings"), subtitle = _("Cover, status bar, gestures and reading preferences"),
             link = function() shell:push(TogglePage:new(_("Reading settings"), self:readingSettingsRows(shell))) end },
-        { title = _("System settings"), subtitle = _("Brightness, night mode and Wi-Fi"),
-            link = function()
-                local rows = {}
-                for _i, action in ipairs(self:chromeDeviceActions()) do
-                    rows[#rows + 1] = { title = action.label, link = action.callback }
-                end
-                shell:push(TogglePage:new(_("System settings"), rows))
-            end },
-        -- Order and texts of the reference page (1.0.0 video); the chooser marks the
-        -- current size.
+        { title = _("System settings"), subtitle = _("Brightness, night mode, Wi-Fi and startup"),
+            link = function() shell:push(TogglePage:new(_("System settings"), self:systemSettingsRows())) end },
+        -- Order and texts of the reference page (1.0.0 video), then 更多设置: one page. The
+        -- chooser marks the current size.
         { title = _("Font size"), subtitle = _("Interface text; reading typesetting is set while reading"),
             link = function() self:chooseAppFontScale(shell) end },
-        self:openOnStartRow(),
         { title = _("Clear cache"), subtitle = _("Images, articles and downloaded books"),
             link = function() shell:push(require("airead.ui.app.cache_page"):new(self)) end },
         { title = _("Account"), subtitle = name and T(_("Current account: %1"), name) or _("Login status and account"),
             link = function() self:showAppAccount() end },
-        self:versionUpdateRow(),
-        self:updateChannelRow(shell),
+        self:versionUpdateRow(shell),
         { title = _("More settings"), subtitle = _("All aiRead plugin settings"),
             link = function()
                 if not self:showAppMenuEntry(_("Settings")) then self:showInfo(_("Settings are not available here.")) end

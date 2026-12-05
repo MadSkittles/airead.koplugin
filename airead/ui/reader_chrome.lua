@@ -1437,25 +1437,30 @@ function M:chromeToggleDeviceSwitch(key)
     end
 end
 
+--- The device's quick settings (设置 → 系统设置): { label, description, callback }.
 function M:chromeDeviceActions()
     local Device = require("device")
     local actions = {}
     if Device:hasFrontlight() then
-        actions[#actions + 1] = { label = _("Brightness"), callback = function()
-            self.ui:handleEvent(Event:new("ShowFlDialog"))
-        end }
+        actions[#actions + 1] = { label = _("Brightness"),
+            description = _("Adjust the front light's brightness and warmth"), callback = function()
+                self.ui:handleEvent(Event:new("ShowFlDialog"))
+            end }
     end
-    actions[#actions + 1] = { label = _("Night mode"), callback = function()
-        UIManager:broadcastEvent(Event:new("ToggleNightMode"))
-    end }
+    actions[#actions + 1] = { label = _("Night mode"),
+        description = _("White text on black, easier to read in the dark"), callback = function()
+            UIManager:broadcastEvent(Event:new("ToggleNightMode"))
+        end }
     if Device:hasWifiToggle() then
-        actions[#actions + 1] = { label = _("Wi-Fi"), callback = function()
-            self.ui:handleEvent(Event:new("ToggleWifi"))
-        end }
+        actions[#actions + 1] = { label = _("Wi-Fi"),
+            description = _("Turn wireless networking on or off"), callback = function()
+                self.ui:handleEvent(Event:new("ToggleWifi"))
+            end }
     end
-    actions[#actions + 1] = { label = _("Refresh screen"), callback = function()
-        UIManager:setDirty("all", "full")
-    end }
+    actions[#actions + 1] = { label = _("Refresh screen"),
+        description = _("Redraw the whole screen once to clear ghosting"), callback = function()
+            UIManager:setDirty("all", "full")
+        end }
     return actions
 end
 
