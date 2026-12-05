@@ -7,5 +7,5 @@ end
 return {
     fullname = _("aiRead"),
     description = _([[Read WeRead books in KOReader, cache chapters, and sync reading progress.]]),
-    version = "1.2.0-beta.3",
+    version = "1.2.0-beta.4",
 }
