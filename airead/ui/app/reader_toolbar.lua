@@ -288,23 +288,45 @@ function ReaderToolbar:makeTypesetDefault(key)
     if label then W.toast(T(_("Default for new books: %1 %2"), label, value)) end
 end
 
-function ReaderToolbar:typesetPanel(width)
-    local indent = HorizontalGroup:new{
+-- A small labelled switch of the 排版 title row (划线想法, 首行缩进).
+local function titleSwitch(label, on, callback, hold_callback)
+    return W.tappable(HorizontalGroup:new{
         align = "center",
-        W.text(_("First-line indent"), Theme.ref(29)),
+        W.text(label, Theme.ref(29)),
         W.hspace(Theme.ref(24)),
-        W.switch(self.host:chromeIndentOn(), { small = true }),
+        W.switch(on, { small = true }),
         W.hspace(Theme.ref(3)),
-    }
+    }, callback, hold_callback)
+end
+
+function ReaderToolbar:typesetPanel(width)
+    local switches = HorizontalGroup:new{ align = "center" }
+    -- 划线想法: this book's underlines, thoughts and notes in the text (airead.ui.annotation_switches),
+    -- when the document belongs to a WeRead book. Off while the master switch is; a tap then says
+    -- where to turn that on.
+    local book = self.host.chromeBookAnnotations and self.host:chromeBookAnnotations()
+    if book then
+        switches[#switches + 1] = titleSwitch(_("Underlines and thoughts"), book.on and book.master, function()
+            local changed, on, guided, why = self.host:toggleBookAnnotations()
+            if why == "master_off" then
+                W.toast(_("Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"))
+            elseif changed and not guided then
+                W.toast(on and _("Underlines shown in this book") or _("Underlines hidden in this book"))
+            end
+            self:refresh()
+        end)
+        switches[#switches + 1] = W.hspace(Theme.ref(48))
+    end
+    switches[#switches + 1] = titleSwitch(_("First-line indent"), self.host:chromeIndentOn(), function()
+        self.host:chromeToggleIndent()
+        self:refresh()
+    end, function() self:makeTypesetDefault("indent") end)
     -- Proportions from the reference video (z02): a 96 px title row with a rule under it,
     -- six rows, then the two 84 px pill buttons.
     local group = VerticalGroup:new{
         align = "left",
-        W.spread(width, W.text(_("Typesetting"), Theme.font_row_title, { bold = true }),
-            W.tappable(indent, function()
-                self.host:chromeToggleIndent()
-                self:refresh()
-            end, function() self:makeTypesetDefault("indent") end), px(Theme.ref(96))),
+        W.spread(width, W.text(_("Typesetting"), Theme.font_row_title, { bold = true }), switches,
+            px(Theme.ref(96))),
         W.hline(width, Theme.light),
         W.vspace(Theme.ref(11)),
     }
@@ -326,22 +348,6 @@ function ReaderToolbar:typesetPanel(width)
     group[#group + 1] = W.pillButton(_("KOReader typesetting") .. "  ›", function()
         self.host:chromeShowKOReaderConfig()
     end, { width = width, height = Theme.ref(84), size = Theme.font_body })
-    -- 本书划线想法与笔记: this book's switch (airead.ui.annotation_switches), when the document
-    -- belongs to a WeRead book; with the master switch off it only says where to turn that on.
-    local book_switch = self.host.chromeBookAnnotations and self.host:chromeBookAnnotations()
-    if book_switch then
-        group[#group + 1] = W.vspace(Theme.ref(10))
-        group[#group + 1] = W.toggleRow(width, _("This book's underlines and notes"),
-            book_switch.master and _("Only this book") or _("Turned off in settings"), book_switch.on, function()
-                local changed, on, guided, why = self.host:toggleBookAnnotations()
-                if why == "master_off" then
-                    W.toast(_("Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"))
-                elseif changed and not guided then
-                    W.toast(on and _("Underlines shown in this book") or _("Underlines hidden in this book"))
-                end
-                self:refresh()
-            end, { rule = false, height = Theme.ref(120) })
-    end
     return group
 end
 

@@ -1,7 +1,8 @@
 -- Scenario (MOCK profile): the 划线想法与笔记 switches. A 章节版 book with its underlines matched:
--- the 排版 panel's 本书划线想法与笔记 row (a real tap) hides them for this book at once and shows
--- them again; with the master switch off they stay hidden and the row says so. Each toggle is
--- timed (the text is restyled). Both switches are restored.
+-- this book's switch, 划线想法 in the 排版 panel's title row next to 首行缩进 (a real tap), hides
+-- them for this book at once and shows them again; with the master switch off they stay hidden,
+-- the switch shows off and a tap changes nothing. Each toggle is timed (the text is restyled).
+-- Both switches are restored.
 -- Expect every "SWITCH ..." verdict line to end with "ok".
 local dev = ...
 local Event = require("ui/event")
@@ -50,20 +51,43 @@ local function tappables(widget, out)
     return out
 end
 local function tap(widget)
+    -- A missing widget fails its verdict; an error here would end KOReader (these steps run
+    -- outside dev.run's protection).
+    if not widget then return dev.log("SWITCH nothing to tap") end
     local d = widget.dimen
     UIManager:sendEvent(Event:new("Gesture", {
         ges = "tap", pos = Geom:new{ x = d.x + math.floor(d.w / 2), y = d.y + math.floor(d.h / 2), w = 0, h = 0 },
         time = require("ui/time").now(),
     }))
 end
--- The 本书划线想法与笔记 row: the lowest full-width tappable of the panel (above the toolbar icons).
-local function book_row(plugin)
-    local screen_w = require("device").screen:getWidth()
-    local best
-    for _i, widget in ipairs(tappables(plugin._chrome_toolbar)) do
-        if widget.dimen.w >= screen_w * 0.7 and (not best or widget.dimen.y > best.dimen.y) then best = widget end
+local function has_text(widget, text)
+    if type(widget) ~= "table" then return false end
+    if widget.text == text then return true end
+    for index = 1, #widget do
+        if has_text(widget[index], text) then return true end
     end
-    return best
+    return false
+end
+local function labelled(plugin, label)
+    for _i, widget in ipairs(tappables(plugin._chrome_toolbar)) do
+        if has_text(widget, label) then return widget end
+    end
+end
+-- This book's switch: the tappable labelled 划线想法 in the panel's title row (with 首行缩进).
+local function book_row(plugin) return labelled(plugin, "划线想法") end
+-- The switch drawn on (a black track) or off. (Colours are cdata: comparing one with nil
+-- raises in its __eq, so their type is tested.)
+local function shows_on(widget)
+    local function find(w)
+        if type(w) ~= "table" then return nil end
+        if w.radius and w.bordersize and type(w.background) == "cdata" and w.padding then return w end
+        for index = 1, #w do
+            local found = find(w[index])
+            if found then return found end
+        end
+    end
+    local track = find(widget)
+    return track and track.background == require("airead.ui.app.theme").black
 end
 local function state(label)
     local p = reader_plugin()
@@ -114,14 +138,19 @@ steps[#steps + 1] = function()
     UIManager:scheduleIn(1.5, function()
         dev.shot("switch-panel")
         local p = reader_plugin()
-        local row = book_row(p)
-        verdict("the row is in the 排版 panel", row ~= nil, row and (row.dimen.y .. "+" .. row.dimen.h) or "-")
+        local row, indent = book_row(p), labelled(p, "首行缩进")
+        local function middle(w) return w.dimen.y + w.dimen.h / 2 end
+        verdict("the switch is in the 排版 title row, before 首行缩进", row ~= nil and indent ~= nil
+            and math.abs(middle(row) - middle(indent)) < 4 and row.dimen.x + row.dimen.w <= indent.dimen.x,
+            row and indent and ("y=" .. row.dimen.y .. "/" .. indent.dimen.y .. " x=" .. row.dimen.x .. "/" .. indent.dimen.x) or "-")
+        verdict("it shows on", shows_on(row) == true, tostring(shows_on(row)))
         local started = require("ui/time").now()
         tap(row)
         UIManager:scheduleIn(2, function()
             local _p, overlay, hidden = state("book off")
             verdict("a tap hides this book's underlines", overlay.enabled == false and hidden == true and p:annotationsMasterOn(),
                 "overlay_enabled=" .. tostring(overlay.enabled))
+            verdict("the switch shows off", shows_on(book_row(p)) == false, tostring(shows_on(book_row(p))))
             dev.log("SWITCH tap to settled (ms, upper bound):",
                 require("ui/time").to_ms(require("ui/time").now() - started))
             dev.shot("switch-book-off")
@@ -147,6 +176,8 @@ steps[#steps + 1] = function()
     UIManager:scheduleIn(1.5, function()
         local _p, master_overlay = state("master off")
         verdict("master off hides them", master_overlay.enabled == false and p:bookAnnotationsOn(), "book switch kept on")
+        verdict("with the master off the switch shows off", shows_on(book_row(p)) == false,
+            tostring(shows_on(book_row(p))))
         dev.shot("switch-master-off")
         local before = p:_annotationStore():get(p:annotationBookId(), "meta", "hidden")
         tap(book_row(p))
