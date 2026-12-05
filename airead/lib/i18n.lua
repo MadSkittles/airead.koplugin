@@ -104,9 +104,8 @@ local zh = {
     ["Sync progress now"] = "立即同步进度",
     ["Book details"] = "书籍详情",
     ["Underlines, thoughts and notes"] = "划线想法与笔记",
-    ["This book's underlines and notes"] = "本书划线想法与笔记",
-    ["Only this book"] = "只影响这本书",
-    ["Turned off in settings"] = "总开关已关闭",
+    -- This book's switch in the 排版 panel's title row, next to 首行缩进.
+    ["Underlines and thoughts"] = "划线想法",
     ["Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"] = "请先在「我的 → 设置 → 阅读设置」中打开「划线想法与笔记」",
     ["Show underlines in this book"] = "显示本书划线想法",
     ["Hide underlines in this book"] = "隐藏本书划线想法",
