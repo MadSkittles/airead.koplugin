@@ -98,7 +98,7 @@ function M:setupWeReadReaderChrome(book_id, opts)
             id = "airead_chrome_topbar_back",
             ges = "tap",
             screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 1 / 8 },
-            handler = function() return self:onAiReadTopBarBack() end,
+            handler = function(ges) return self:onAiReadTopBarBack(ges) end,
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
     })
@@ -631,8 +631,13 @@ function M:removeWeReadTopBar(closing)
     self._weread_header_font = nil
 end
 
-function M:onAiReadTopBarBack()
+--- "(<)": back to the App / file browser. A tap counts only on the bar itself (painted; a
+--- quarter of its height of slack under it): its zone is KOReader's whole top-left corner, and
+--- under the bar a tap meant for the first lines (the previous page) closed the book.
+function M:onAiReadTopBarBack(ges)
     if not self._weread_topbar then return false end
+    local pos, area = ges and ges.pos, self._weread_topbar_area
+    if pos and (not area or pos.y > area.y + area.h * 1.25) then return false end
     self:chromeExit()
     return true
 end
@@ -650,9 +655,11 @@ end
 function M:paintWeReadTopBar(bb, x, y)
     local height = self.ui.document:getHeaderHeight() or 0
     if height <= 0 then
-        self._weread_bookmark_slot = nil
+        self._weread_bookmark_slot, self._weread_topbar_area = nil, nil
         return
     end
+    -- Where the bar is: its "(<)" and bookmark taps count only here.
+    self._weread_topbar_area = { y = y, h = height }
     local IconWidget = require("ui/widget/iconwidget")
     local TextWidget = require("ui/widget/textwidget")
     local Theme = require("airead.ui.app.theme")

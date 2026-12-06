@@ -105,12 +105,28 @@ function M:_teardownXPointerOverlayPrototype()
     self._xpointer_overlay = nil
 end
 
+-- The reader's own KOReader highlight under `pos` (KOReader's hit boxes of the shown page).
+local function on_own_highlight(plugin, pos)
+    local view = plugin.ui and plugin.ui.view
+    local boxes = view and view.highlight and view.highlight.visible_boxes
+    if type(boxes) ~= "table" or #boxes == 0 then return false end
+    local at = view.screenToPageTransform and view:screenToPageTransform({ x = pos.x, y = pos.y }) or pos
+    for _i, box in ipairs(boxes) do
+        local r = box.rect
+        if r and at.x >= r.x and at.x <= r.x + r.w and at.y >= r.y and at.y <= r.y + r.h then return true end
+    end
+    return false
+end
+
 function M:_onXPointerOverlayTap(ges)
     local overlay = self._xpointer_overlay
     if not overlay or not overlay.enabled or not ges or not ges.pos then
         return false
     end
     if is_page_turn_edge(self, ges.pos) then return false end
+    -- The reader's own highlight goes first (its menu: note, delete, edit), also where the other
+    -- readers underlined the passage too; their thoughts stay in 本章书友想法.
+    if on_own_highlight(self, ges.pos) then return false end
     -- Every passage under the tap: your thoughts first, then the other readers'
     -- (airead.ui.own_notes_controller); only your plain underlines: the page turns.
     local items = self:annotationTapItems(overlay:hitTestAll(ges.pos))
