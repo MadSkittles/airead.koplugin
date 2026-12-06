@@ -102,6 +102,18 @@ function M:setupWeReadReaderChrome(book_id, opts)
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
     })
+    -- The top bar's bookmark slot (where its ribbon shows, through to the right edge) adds or
+    -- removes the page's bookmark, as KOReader's top-right corner does: the ribbon sits left of
+    -- that corner, where a tap opened the toolbar. The zone is wide; the handler checks the slot.
+    self.ui:registerTouchZones({
+        {
+            id = "airead_chrome_topbar_bookmark",
+            ges = "tap",
+            screen_zone = { ratio_x = 0.5, ratio_y = 0, ratio_w = 0.5, ratio_h = 1 / 8 },
+            handler = function(ges) return self:onAiReadTopBarBookmarkTap(ges) end,
+            overrides = { "tap_top_right_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
+        },
+    })
     self:installWeReadMenuTaps()
     self:installWeReadFooter()
     if not self._chrome_local then self:installWeReadBookmarkSync() end
@@ -473,14 +485,26 @@ function M:runWeReadCornerAction(action)
     end
 end
 
---- 添加／取消书签 on the current page, with a toast.
+--- A tap on the top bar's bookmark slot (recorded by paintWeReadTopBar; nil while the bar is
+--- hidden) adds or removes the page's bookmark; elsewhere the tap goes on.
+function M:onAiReadTopBarBookmarkTap(ges)
+    local slot = self._weread_bookmark_slot
+    local pos = ges and ges.pos
+    if not (slot and pos) then return false end
+    if pos.x < slot.x or pos.x > slot.x + slot.w or pos.y < slot.y or pos.y > slot.y + slot.h then return false end
+    self:chromeToggleBookmark()
+    return true
+end
+
+--- 添加／取消书签 on the current page, with a toast. The toast comes first: a notice the toggle
+--- shows itself (the bookmark sync's 书签已保存在本机…) then replaces it rather than being covered.
 function M:chromeToggleBookmark()
     local bookmark = self.ui and self.ui.bookmark
     if not bookmark then return end
     local page = self.ui.paging and self.ui:getCurrentPage() or self.ui.document:getXPointer()
     local was = bookmark:isPageBookmarked(page)
-    bookmark:onToggleBookmark()
     require("airead.ui.app.widgets").toast(was and _("Bookmark removed") or _("Bookmark added"))
+    bookmark:onToggleBookmark()
 end
 
 ------------------------------------------------------------------------------
@@ -625,7 +649,10 @@ end
 
 function M:paintWeReadTopBar(bb, x, y)
     local height = self.ui.document:getHeaderHeight() or 0
-    if height <= 0 then return end
+    if height <= 0 then
+        self._weread_bookmark_slot = nil
+        return
+    end
     local IconWidget = require("ui/widget/iconwidget")
     local TextWidget = require("ui/widget/textwidget")
     local Theme = require("airead.ui.app.theme")
@@ -639,11 +666,16 @@ function M:paintWeReadTopBar(bb, x, y)
     local right = W.deviceStatus{ wifi = status.wifi, battery = status.battery }
     local bookmark = self.ui.bookmark
     local position = self.ui.paging and self.ui:getCurrentPage() or self.ui.document:getXPointer()
+    local ribbon_h = math.floor(height * 0.7)
+    local ribbon_w, ribbon_gap = math.floor(ribbon_h * 0.7), W.hspace(10)
+    -- The bookmark slot: the ribbon's place (drawn or not) through to the right edge, a gap's
+    -- width wider on the left (onAiReadTopBarBookmarkTap).
+    local slot_x = x + width - margin - right:getSize().w - 2 * ribbon_gap:getSize().w - ribbon_w
+    self._weread_bookmark_slot = { x = slot_x, y = y, w = x + width - slot_x, h = height }
     if bookmark and bookmark:isPageBookmarked(position) then
-        local ribbon_h = math.floor(height * 0.7)
-        table.insert(right, 1, W.hspace(10))
+        table.insert(right, 1, ribbon_gap)
         table.insert(right, 1, IconWidget:new{
-            file = Theme.icon("bookmark-ribbon"), width = math.floor(ribbon_h * 0.7), height = ribbon_h, alpha = true,
+            file = Theme.icon("bookmark-ribbon"), width = ribbon_w, height = ribbon_h, alpha = true,
         })
     end
     right:resetLayout()
