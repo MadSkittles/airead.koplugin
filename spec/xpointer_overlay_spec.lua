@@ -237,6 +237,16 @@ expect(shown_popup and shown_popup.position == "bottom"
 expect(shown_popup.doc_font_name == "Book Font"
         and shown_popup.doc_margins.left == 11,
     "local-book popup did not reuse the document typography")
+-- The reader's own KOReader highlight under the tap goes first (its menu: note, delete, edit):
+-- the underline taps came before KOReader's, and a highlight on a passage the other readers
+-- underlined too could not be opened.
+shown_popup = nil
+popup_host.ui.view = { highlight = { visible_boxes = { { index = 1, rect = { x = 90, y = 95, w = 60, h = 20 } } } } }
+expect(popup_host:_onXPointerOverlayTap({ pos = { x = 100, y = 100 } }) == false and shown_popup == nil,
+    "own highlight under the tap: KOReader's")
+expect(popup_host:_onXPointerOverlayTap({ pos = { x = 200, y = 100 } }) == true and shown_popup ~= nil,
+    "beside it: the underline's thoughts")
+popup_host.ui.view = nil
 
 local bind_host = {
     ui = { document = { file = "/books/test.epub" } },
