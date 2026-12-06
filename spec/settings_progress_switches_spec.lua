@@ -10,11 +10,11 @@ local function expect(condition, message)
 end
 
 local values
+-- As KOReader's LuaSettings: a default given to the first read of a key is saved.
 local store = {
     readSetting = function(_self, key, default)
-        local value = values[key]
-        if value == nil then return default end
-        return value
+        if values[key] == nil and default ~= nil then values[key] = default end
+        return values[key]
     end,
     saveSetting = function(_self, key, value) values[key] = value end,
     delSetting = function(_self, key) values[key] = nil end,
@@ -61,5 +61,41 @@ expect(values.sync.pull_on_open == true and values.sync.upload_on_close == false
 -- Nothing saved yet: the defaults (both on) apply.
 settings = start(nil)
 expect(settings:get("sync").pull_on_open == true and settings:get("sync").upload_on_close == true, "defaults")
+
+-- A new install: the progress sync is the first to read the switches (when a book opens), and
+-- what it reads is saved. It read them with an empty table as the default, so a new install kept
+-- {} and synced nothing although both switches are on by default.
+local ProgressSync = require("airead.lib.progress_sync")
+settings = start(nil)
+local config = ProgressSync._config({ settings = settings })
+expect(config.pull_on_open == true and config.upload_on_close == true, "a new install syncs progress")
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == true, "and keeps the defaults")
+-- The App's 阅读设置 page reads them the same way.
+package.preload["ui/uimanager"] = function() return { show = function() end, scheduleIn = function() end } end
+package.preload["airead.lib.plugin_util"] = function()
+    return { tr = function(text) return text end, T = function(text) return text end }
+end
+local AppSettings = require("airead.ui.app_settings")
+settings = start(nil)
+local page = setmetatable({ settings = settings }, { __index = AppSettings })
+expect(page:progressPullOn() and page:progressUploadOn(), "the App page shows both on")
+expect(values.sync.pull_on_open == true, "and keeps the defaults too")
+
+-- Kept {} by an earlier version (the switches never set): both on, once; other sync settings stay.
+start({})
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == true, "an empty table: both on")
+start({ upload_interval_minutes = 5 })
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == true
+    and values.sync.upload_interval_minutes == 5, "no switch set: both on, the interval stays")
+-- A switch set (and the other one shown off since): left as it is.
+start({ upload_on_close = false })
+expect(values.sync.pull_on_open == nil and values.sync.upload_on_close == false, "one set: left alone")
+start({ pull_on_open = true })
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == nil, "the other set: left alone")
+-- Only once.
+start({})
+values.sync = {}
+Settings:new()
+expect(values.sync.pull_on_open == nil, "only once")
 
 print(("settings_progress_switches_spec: %d checks"):format(checks))

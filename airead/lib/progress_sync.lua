@@ -207,7 +207,9 @@ function ProgressSync:new(options)
 end
 
 function ProgressSync:_config()
-    return self.settings:get("sync", {})
+    -- Read with the defaults (both switches on): KOReader saves the default of a first read, and
+    -- this is usually the first, when a new install opens its first book.
+    return self.settings:get("sync") or {}
 end
 
 function ProgressSync:_persist(book_id, patch)
