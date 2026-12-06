@@ -810,9 +810,9 @@ local MENU_TAPS = {
 }
 
 --- Taps at the top and bottom of the page, where KOReader opens its own menus, open the App
---- toolbar instead. Only the tap methods of this book's KOReader module instances are
---- replaced, so every zone keeps its place and precedence (highlights, links, corners, the
---- top bar's "(<)", 返回原进度); swipes still open KOReader's menus.
+--- toolbar instead, the bottom-left corner's too. Only the tap methods of this book's KOReader
+--- module instances are replaced, so every zone keeps its place and precedence (highlights,
+--- links, corners, the top bar's "(<)", 返回原进度); swipes still open KOReader's menus.
 function M:installWeReadMenuTaps()
     if self._chrome_menu_taps then return end
     local saved = {}
@@ -826,6 +826,22 @@ function M:installWeReadMenuTaps()
                 self:showWeReadReaderToolbar()
                 return true
             end
+        end
+    end
+    -- KOReader's bottom-left corner tap (on a device with a front light: the light on/off) is the
+    -- footer's clock here, where a tap at the bottom opens the toolbar: it opens the toolbar too.
+    -- The gesture's zone keeps its place (links, underlines and highlights go first); the light
+    -- stays in the toolbar's 设备控制 and on KOReader's left-edge swipe.
+    local gestures = self.ui and self.ui.gestures
+    if type(gestures) == "table" and type(gestures.gestureAction) == "function" then
+        local original = gestures.gestureAction
+        saved[#saved + 1] = { module = gestures, method = "gestureAction", value = rawget(gestures, "gestureAction") }
+        gestures.gestureAction = function(target, action, ges)
+            if action == "tap_left_bottom_corner" then
+                self:showWeReadReaderToolbar()
+                return true
+            end
+            return original(target, action, ges)
         end
     end
     self._chrome_menu_taps = saved
