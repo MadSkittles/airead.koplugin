@@ -233,6 +233,18 @@ function Settings:new()
         obj.store:saveSetting("progress_switches_fixed", true)
         legacy_changed = true
     end
+    -- Until 1.2.0-beta.7 the progress sync read its switches with an empty table as the default:
+    -- a new install kept {} and synced nothing, though both are on by default. Neither switch
+    -- ever set: both on, once; one set was a choice and stays.
+    if not obj.store:readSetting("progress_switches_defaulted", nil) then
+        local sync = obj.store:readSetting("sync", nil)
+        if type(sync) == "table" and sync.pull_on_open == nil and sync.upload_on_close == nil then
+            sync.pull_on_open, sync.upload_on_close = true, true
+            obj.store:saveSetting("sync", sync)
+        end
+        obj.store:saveSetting("progress_switches_defaulted", true)
+        legacy_changed = true
+    end
     for _, key in ipairs({
         "config_auth_fingerprint",
         "config_preferences_fingerprint",

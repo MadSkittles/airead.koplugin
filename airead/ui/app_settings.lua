@@ -92,7 +92,8 @@ function M:prefetchOn()
 end
 
 local function sync_settings(self)
-    local sync = self.settings:get("sync", {})
+    -- With the defaults: KOReader saves the default of a first read (see ProgressSync:_config).
+    local sync = self.settings:get("sync")
     return type(sync) == "table" and sync or {}
 end
 
