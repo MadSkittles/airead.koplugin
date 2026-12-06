@@ -499,7 +499,15 @@ end
 
 ------------------------------------------------------------------------------
 --- Black toast with white text near the bottom (reference feedback style).
+-- The toast on screen ({ close }), replaced by the next one: two in a row were drawn over each
+-- other in the same place and neither could be read.
+local current_toast
+
 function W.toast(text, timeout)
+    if current_toast then
+        UIManager:unschedule(current_toast.close)
+        current_toast.close()
+    end
     local Screen = Device.screen
     -- 1.0.0 video: a square black box 91 px high, 32 px white text with 20 px on the sides,
     -- its bottom 182 px above the bottom of the screen (reader and App pages alike).
@@ -521,7 +529,13 @@ function W.toast(text, timeout)
     -- A KOReader toast never takes input: a tap while it shows still reaches the page below.
     box.toast = true
     UIManager:show(box, "fast", region, x, y)
-    UIManager:scheduleIn(timeout or 1.6, function() UIManager:close(box, "fast", region) end)
+    local entry = {}
+    entry.close = function()
+        if current_toast == entry then current_toast = nil end
+        UIManager:close(box, "fast", region)
+    end
+    current_toast = entry
+    UIManager:scheduleIn(timeout or 1.6, entry.close)
     return box
 end
 
