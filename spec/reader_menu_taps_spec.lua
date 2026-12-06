@@ -32,10 +32,13 @@ local FooterClass = { TapFooter = function() return "koreader footer" end }
 local menu = setmetatable({}, { __index = MenuClass })
 local config = setmetatable({}, { __index = ConfigClass })
 local footer = setmetatable({}, { __index = FooterClass })
+-- KOReader's gestures plugin: its corner zones call gestureAction(<gesture name>, ges).
+local GesturesClass = { gestureAction = function(_self, action) return "koreader gesture " .. action end }
+local gestures = setmetatable({}, { __index = GesturesClass })
 
 local toolbars = 0
 local host = setmetatable({
-    ui = { menu = menu, config = config },
+    ui = { menu = menu, config = config, gestures = gestures },
     view = { footer = footer },
     showWeReadReaderToolbar = function() toolbars = toolbars + 1 end,
 }, { __index = Chrome })
@@ -57,7 +60,17 @@ menu.activation_menu, config.activation_menu = nil, nil
 host:installWeReadMenuTaps()
 expect(menu:onTapShowMenu({}) == true and toolbars == 4, "installing twice keeps one replacement")
 
+-- The bottom-left corner tap (KOReader's default on a device with a front light: the light on/
+-- off) is the footer's clock here, where a tap at the bottom opens the toolbar: it does too. The
+-- other gestures are KOReader's; the zone keeps its place (links and underlines go first).
+expect(gestures:gestureAction("tap_left_bottom_corner", {}) == true and toolbars == 5,
+    "the bottom-left corner opens the App toolbar")
+expect(gestures:gestureAction("tap_top_right_corner", {}) == "koreader gesture tap_top_right_corner"
+    and toolbars == 5, "the other corners are KOReader's")
+
 host:uninstallWeReadMenuTaps()
+expect(gestures:gestureAction("tap_left_bottom_corner", {}) == "koreader gesture tap_left_bottom_corner"
+    and rawget(gestures, "gestureAction") == nil, "closing the book gives the corner back")
 expect(menu:onTapShowMenu({}) == "koreader menu", "closing the book gives the top taps back to KOReader")
 expect(config:onTapShowConfigMenu() == "koreader config", "closing the book gives the bottom taps back")
 expect(footer:TapFooter({}) == "koreader footer", "closing the book gives the footer taps back")
