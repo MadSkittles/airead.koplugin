@@ -337,6 +337,63 @@ test("pages turned before the cloud answered: no jump in the middle of reading",
     eq(#f.uploads, 1, "it goes up on close")
 end)
 
+-- Woken after a long sleep, the open book is checked again as on opening: pages turned before
+-- the sleep are not reading here since the check (their time counts as when this device last
+-- moved). Before, they kept the reader from the phone's newer position, and the page left went
+-- up over it.
+test("woken after a long sleep: the phone's newer position is followed", function()
+    local now = 100
+    local remote = {
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 90,
+    }
+    local f = fixture(remote, { now = function() return now end })
+    f.sync:on_reader_ready()
+    f.drain()
+    now = 200
+    f.document.page = 30
+    f.sync:on_page_update()
+    f.sync:on_suspend()
+    f.drain()
+    eq(#f.uploads, 1, "the suspend uploads the page left")
+    -- The phone reads on while this device sleeps.
+    remote.progress, remote.chapterUid, remote.chapterIdx = 50, 33, 3
+    remote.chapterOffset, remote.updateTime = 100, 1000
+    now = 3800
+    f.sync:on_resume()
+    f.drain()
+    eq(#f.jumps, 1, "goes to the phone's position")
+    eq(f.jumps[1], 0.5, "jump fraction")
+    f.sync:on_close_document()
+    f.drain()
+    eq(#f.uploads, 1, "the page left before the sleep does not go up over it")
+end)
+
+test("woken: pages turned after waking, before the cloud answered, keep the reader there", function()
+    local now, online = 100, true
+    local remote = {
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 90,
+    }
+    local f = fixture(remote, { now = function() return now end, is_online = function() return online end })
+    f.sync:on_reader_ready()
+    f.drain()
+    now = 200
+    f.document.page = 30
+    f.sync:on_page_update()
+    f.sync:on_suspend()
+    f.drain()
+    remote.progress, remote.chapterUid, remote.chapterIdx = 50, 33, 3
+    remote.chapterOffset, remote.updateTime = 100, 1000
+    online = false
+    now = 3800
+    f.sync:on_resume()
+    now = 3810
+    f.document.page = 35
+    f.sync:on_page_update()
+    online = true
+    f.drain()
+    eq(#f.jumps, 0, "reading since waking: the reader stays")
+end)
+
 test("back online: an open book whose check failed offline is checked now", function()
     local online = false
     local f = fixture({

@@ -1097,6 +1097,35 @@ function ProgressSync:_resend_pending(local_position, remote, context, options)
     return true
 end
 
+--- Suspend or close of a session that could not check the cloud (opened or woken without
+--- network, or the check failed): nothing goes up from it, but where the reader got to waits to
+--- be sent like a failed upload, when reading here is known to go on from the cloud's position:
+--- a position of this book waits already (replaced: the newest is kept), or the reader left the
+--- position both sides last agreed on (never agreed: the cloud decides when checked, _winner).
+--- Any other position counts, also within a chapter (same_place takes an estimated position
+--- anywhere in the chapter for the same place). It carries the time of the last page turn: a
+--- cloud write after it drops it (cloud_newer).
+function ProgressSync:_keep_unchecked(position, reason)
+    if self.verified or not self.moved_at or type(position) ~= "table" then return false end
+    local config = self:_config()
+    if config.pull_on_open ~= true or config.upload_on_close ~= true then return false end
+    local book_id = tostring(position.book_id or self.current_book_id or "")
+    if book_id == "" then return false end
+    -- On the way to the cloud's position in another chapter file: the reader follows the cloud.
+    local jump = self.pending_store.jump
+    if type(jump) == "table" and tostring(jump.book_id) == book_id then return false end
+    local book = self.get_book(book_id)
+    book = type(book) == "table" and book or {}
+    local waiting = book.pending_upload_position
+    local from = type(waiting) == "table" and waiting or book.agreed_position or book.last_uploaded_position
+    if type(from) ~= "table" or PositionMapper.same_position(position, from) then return false end
+    local kept = copy(position)
+    kept.captured_at = self.moved_at
+    self:_persist(book_id, { pending_upload_position = kept, pending_upload_reason = reason })
+    log("info", "unchecked progress kept for later:", "book=", book_id, "percent=", tostring(kept.percent))
+    return true
+end
+
 --- Books with a position waiting to be sent (同步阅读数据 counts them).
 function ProgressSync:pending_count()
     local count = 0
@@ -1473,6 +1502,8 @@ function ProgressSync:on_close_document()
             -- file browser (a Kindle has one core): it waits until that has been painted.
             self:_upload_snapshot(position, "document_close", false, { after_next_paint = true })
         end
+    elseif position then
+        self:_keep_unchecked(position, "document_close")
     end
     self.generation = self.generation + 1
     self.current_book_id = nil
@@ -1496,6 +1527,8 @@ function ProgressSync:on_suspend()
     if position and self.verified and self.dirty
         and self:_config().upload_on_close == true then
         self:_upload_snapshot(position, "suspend", false)
+    elseif position then
+        self:_keep_unchecked(position, "suspend")
     end
 end
 
@@ -1504,6 +1537,10 @@ function ProgressSync:on_resume()
     self.suspended_at = nil
     if slept >= RESUME_RECHECK_SECONDS
         and self:_config().pull_on_open == true then
+        -- Checked again as on opening: pages turned before the sleep are not reading here since
+        -- the check (another device may have read on meanwhile). Their time was kept on suspend
+        -- (local_changed_at) for the comparison.
+        self.moved_at = nil
         self:_clear_verified("resume_recheck")
         self:_pull({ manual = false, trigger = "resume" })
     end
