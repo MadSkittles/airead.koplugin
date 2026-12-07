@@ -35,9 +35,27 @@ function M:offerWeReadRelogin(retry)
         text = _("Your WeRead login has expired. Scan the QR code again to log in? Your books, notes and settings stay as they are."),
         ok_text = _("Scan again"),
         cancel_text = _("Later"),
-        ok_callback = function() self.qr_login:start(retry) end,
+        ok_callback = function() self:startLogin(retry) end,
     })
     return true
+end
+
+--- 一次扫码登录: the e-ink QR scan makes the whole login (airead.ui.eink_login); on_login runs
+--- after it. A failure there offers the web QR login (startWebLogin).
+function M:startLogin(on_login)
+    self:einkLogin():start(on_login, { login = true })
+end
+
+--- The web QR login: the fallback when the e-ink login cannot be used (账户管理 → 网页版扫码登录).
+function M:startWebLogin(on_login)
+    self.qr_login:start(on_login)
+end
+
+--- Whether a login was made by scanning (the e-ink login, or the web QR login).
+function M:isScanLogin()
+    local account = self.settings:get("account", {})
+    return type(account) == "table" and (account.login_method == "eink" or account.login_method == "qr")
+        and tonumber(account.login_time or 0) > 0
 end
 
 --- A failed network task: the relogin question for an expired login, else the error in plain words.
@@ -249,7 +267,7 @@ function M:requireLogin(require_cookie, require_api_key)
     end
     self:showTransientInfo(_("Please scan the QR code to log in first."), 2)
     UIManager:scheduleIn(0.2, function()
-        self.qr_login:start()
+        self:startLogin()
     end)
     return false
 end
@@ -285,7 +303,8 @@ function M:showAccountStatus()
         account_name = (self.settings:is_cookie_configured() or self.settings:is_api_configured())
             and _("Unknown account") or _("Not logged in")
     end
-    local login_method = account.login_method == "qr" and _("QR login") or _("Unknown")
+    local login_method = account.login_method == "eink" and _("QR login")
+        or account.login_method == "qr" and _("Web QR login") or _("Unknown")
     local cookie_status = self.settings:is_cookie_configured() and _("configured") or _("missing")
     local api_status = self.settings:is_api_configured() and _("configured") or _("missing")
     local text = T(
@@ -296,13 +315,13 @@ function M:showAccountStatus()
         api_status,
         BD.dirpath(self.settings.cache_dir)
     )
-    if not (self.settings:is_cookie_configured() and self.qr_login) then return self:showInfo(text) end
+    if not self.settings:is_cookie_configured() then return self:showInfo(text) end
     -- Logged in: scanning again (an expired login, another account) needs no 清除账号数据.
     UIManager:show(ConfirmBox:new{
         text = text,
         ok_text = _("Scan again"),
         cancel_text = _("Close"),
-        ok_callback = function() self.qr_login:start() end,
+        ok_callback = function() self:startLogin() end,
     })
 end
 
@@ -312,6 +331,7 @@ function M:confirmClearAccount()
         ok_text = _("Clear"),
         ok_callback = self:safeCallback(_("Clear"), function()
             self.qr_login:cancel()
+            if self._eink_login then self._eink_login:cancel() end
             self.read_report:stop("account_cleared")
             self.settings:reset_account()
             if self.onAiReadAccountChanged then

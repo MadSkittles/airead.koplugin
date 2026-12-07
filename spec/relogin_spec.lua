@@ -48,7 +48,13 @@ local host = setmetatable({
         set = function(_self, key, value) values[key] = value end,
         flush = function() end,
     },
-    qr_login = { start = function(_self, on_login) logins[#logins + 1] = on_login or true end },
+    -- 一次扫码登录: every login question scans the e-ink QR code (the login mode).
+    einkLogin = function()
+        return { start = function(_self, on_login, opts)
+            if opts and opts.login then logins[#logins + 1] = on_login or true end
+        end }
+    end,
+    qr_login = { start = function() error("the web QR login is only the fallback") end },
     showInfo = function(_self, text) infos[#infos + 1] = text end,
     closeBusy = function() end,
 }, { __index = Common })
@@ -102,7 +108,18 @@ logins = {}
 host:showAccountStatus()
 local status = shown[#shown]
 expect(status.ok_text == "Scan again" and status.text:find("读者", 1, true), "account status offers 重新扫码")
+expect(status.text:find("Web QR login", 1, true), "a web login says so: " .. status.text)
 status.ok_callback()
 expect(#logins == 1, "QR login started without clearing the account")
+values.account = { name = "读者", login_method = "eink", login_time = 5 }
+host:showAccountStatus()
+expect(shown[#shown].text:find("Login method: QR login", 1, true), "the e-ink login is the QR login: " .. shown[#shown].text)
+
+-- requireLogin asks for the login the same way.
+host.settings.is_cookie_configured = function() return false end
+host.showTransientInfo = function() end
+logins = {}
+expect(host:requireLogin(true, false) == false, "not logged in")
+expect(#logins == 1, "the login starts")
 
 print(("relogin_spec: %d checks"):format(checks))

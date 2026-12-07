@@ -720,6 +720,13 @@ local zh = {
     ["Authorization cancelled."] = "已取消扫码授权。",
     ["The authorization was not confirmed on the phone."] = "手机上没有确认授权。",
     ["Authorizing…"] = "正在授权……",
+    -- 一次扫码登录 (the e-ink QR scan is the login; the web QR login is the fallback).
+    ["Logging in…"] = "正在登录……",
+    ["The login was not confirmed on the phone."] = "手机上没有确认登录。",
+    ["You can log in with the web QR code instead (without the weekly rewards, removing books and WeChat articles)."] =
+        "也可以改用网页版扫码登录（没有每周阅读奖励、移出书架和公众号文章）。",
+    ["Use web login"] = "改用网页登录",
+    ["Web QR login"] = "网页版扫码登录",
     ["Please scan with the same WeChat account as the current login."] = "请用当前登录的微信账号扫码。",
     ["Authorized · %1"] = "已授权 · %1",
     ["Not authorized · for rewards, removing books and WeChat articles"] = "未授权 · 用于阅读奖励、移出书架和微信文章",
