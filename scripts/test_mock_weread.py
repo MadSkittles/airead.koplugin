@@ -121,6 +121,19 @@ class MockTests(unittest.TestCase):
         _, week = self.gateway("/readdata/detail", mode="weekly", baseTime=1795800000)
         self.assertEqual(week["baseTime"], 1795363200)
         self.assertEqual((len(week["readTimes"]), week["readDays"], week["totalReadTime"]), (7, 4, 5640))
+        # 阅读统计: November 2026 per day, 2026 per month, everything per year (China time).
+        _, month = self.gateway("/readdata/detail", mode="monthly", baseTime=1795800000)
+        self.assertEqual(month["baseTime"], 1793462400)  # 1 November 2026, 00:00 China time
+        self.assertEqual(len(month["readTimes"]), 30)
+        self.assertEqual(month["totalReadTime"], sum(month["readTimes"].values()))
+        self.assertEqual(month["readDays"], sum(1 for seconds in month["readTimes"].values() if seconds))
+        _, year = self.gateway("/readdata/detail", mode="annually", baseTime=1795800000)
+        self.assertEqual((year["baseTime"], len(year["readTimes"])), (1767196800, 12))
+        self.assertEqual((year["preferTimeWord"], year["preferCategory"][0]["categoryTitle"]), ("晚上", "文学"))
+        _, overall = self.gateway("/readdata/detail", mode="overall", baseTime=0)
+        self.assertIn(str(1672502400), overall["readTimes"])  # 2023
+        self.assertEqual(overall["totalReadTime"], sum(overall["readTimes"].values()))
+        self.assertEqual([item["readTime"] for item in overall["readLongest"]], [4200, 1800, 600])
 
     def proxy(self, url, data=None):
         return self.request("/__proxy?url=" + quote(url, safe=""), data)
