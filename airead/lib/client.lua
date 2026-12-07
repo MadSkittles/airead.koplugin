@@ -3,6 +3,7 @@ local logger = require("airead.lib.logger")
 local socketutil = require("socketutil")
 local http = require("socket.http")
 local Cookie = require("airead.lib.cookie")
+local DerivedLogin = require("airead.lib.derived_login")
 local WeRead = require("airead.lib.protocol")
 local SafetyGuard = require("airead.lib.safety_guard")
 local RateLimit = require("airead.lib.rate_limit")
@@ -688,10 +689,24 @@ end
 --- Whether `err` is a child process's expired web session (see renewal_disabled).
 Client.is_renewal_needed = NetErrors.renewal_needed
 
---- In a child process (renewal_disabled set there) an expired session is reported to KOReader's
---- own process instead: the renewal writes the settings file, which belongs to that process.
+--- Renew an expired web session. In a child process (renewal_disabled set there) it is reported
+--- to KOReader's own process instead: the renewal writes the settings file, which belongs to that
+--- process. A login made from the e-ink authorization (一次扫码登录) renews through the e-ink
+--- refresh token; a web login through /web/login/renewal, and when WeRead refuses that, the same
+--- account's e-ink authorization takes over (airead.lib.derived_login), so no new scan is needed.
 function Client:renew_cookie()
     if self.renewal_disabled then error(NetErrors.RENEWAL_NEEDED, 0) end
+    if DerivedLogin.active(self.settings) then return DerivedLogin.renew(self) end
+    local ok, result, code, resp_headers = pcall(self._renew_web_session, self)
+    if ok then return result, code, resp_headers end
+    if ErrorText.kind(result) == "login_expired" and DerivedLogin.adopt(self.settings) then
+        logger.info("web login could not renew; continuing with the e-ink authorization of the same account")
+        return DerivedLogin.renew(self)
+    end
+    error(result, 0)
+end
+
+function Client:_renew_web_session()
     local result, code, resp_headers = self:post_json("https://weread.qq.com/web/login/renewal", {
         rq = "%2Fweb%2Fbook%2Fread",
         ql = false,
