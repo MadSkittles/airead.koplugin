@@ -62,6 +62,33 @@ function LoginFinish.authenticated_get(request_json, url, cookies, vid, token, s
     end
 end
 
+--- request_json for details() through the plugin's client: a GET without the saved cookies (the
+--- new session's are in the headers), raising on HTTP errors; nil and the reason when nothing
+--- answered (like QRLogin:_request_json).
+function LoginFinish.json_requester(client)
+    return function(url, opts, stage)
+        opts.url = url
+        opts.skip_cookie = true
+        local text, code, headers, status = client:request(opts)
+        if not code then return nil, headers, status or "request failed" end
+        if code < 200 or code >= 300 then error(tostring(stage) .. " failed: HTTP " .. tostring(code), 0) end
+        local data = client:decode_http_json(text, { method = opts.method or "GET", url = url, code = code,
+            headers = headers })
+        if type(data) ~= "table" then error("WeRead returned an invalid JSON response", 0) end
+        return data, headers
+    end
+end
+
+local function no_api_key_text()
+    return _("No official API key was returned. This account has not enabled WeRead Skill.\n\nOpen WeRead app → Me → Settings → WeRead Skill → Get API Key, then scan again.")
+end
+
+--- Whether a login failed because the account has no Skills API key (another way of logging in
+--- would not help).
+function LoginFinish.is_missing_api_key(err)
+    return tostring(err) == no_api_key_text()
+end
+
 --- The account name and the Skills API key of a new session: { name, api_key, cookies }. No API
 --- key (the account has not enabled WeRead Skill) raises the message that says where to get one.
 function LoginFinish.details(request_json, cookies, vid, token, sleep)
@@ -78,9 +105,7 @@ function LoginFinish.details(request_json, cookies, vid, token, sleep)
         if api_key ~= "" then break end
         if attempt < 3 then sleep(0.5) end
     end
-    if api_key == "" then
-        error(_("No official API key was returned. This account has not enabled WeRead Skill.\n\nOpen WeRead app → Me → Settings → WeRead Skill → Get API Key, then scan again."), 0)
-    end
+    if api_key == "" then error(no_api_key_text(), 0) end
     return {
         name = type(user_info) == "table" and type(user_info.name) == "string" and user_info.name or "",
         api_key = api_key,
