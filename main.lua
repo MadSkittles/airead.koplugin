@@ -345,6 +345,7 @@ Mixin.apply(WeReadPlugin, {
     (require("airead.ui.friend_thoughts")),
     (require("airead.ui.note_sync")),
     (require("airead.ui.app_settings")),
+    (require("airead.ui.reading_stats_controller")),
     (require("airead.ui.app_downloads")),
     (require("airead.ui.reader_toc")),
     (require("airead.ui.app_shelf_add")),

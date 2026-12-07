@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 from collections import deque
 import hashlib
 import html
@@ -84,18 +85,44 @@ def initial_rewards():
     ])
 
 
+def china_midnight(year, month, day):
+    """00:00 China time of a date, as a Unix timestamp."""
+    return calendar.timegm((year, month, day, 0, 0, 0)) - 8 * 3600
+
+
 def read_detail(mode, base_time):
-    """Gateway /readdata/detail with the real fields (synthetic numbers): weekly gives seconds
-    per day from Monday 00:00 (China time), readDays counts the days with any reading."""
+    """Gateway /readdata/detail with the real fields (synthetic numbers), periods in China time:
+    weekly gives seconds per day from Monday 00:00, monthly per day of the month, annually per
+    month, overall per year since 2023; readDays counts the days with any reading; readLongest
+    names three shelf books; the year and overall carry reading preferences."""
+    most_read = [dict(book=dict(bookId=book["bookId"], title=book["title"], author=book["author"]), readTime=seconds)
+                 for book, seconds in zip(BOOKS[:3], (4200, 1800, 600))]
+    preferences = dict(preferTimeWord="晚上", preferCategory=[dict(categoryTitle="文学", readingTime=5000,
+                                                                      readingCount=2)])
     if mode == "overall":
-        return dict(totalReadTime=360000, readDays=120, dayAverageReadTime=3000, baseTime=0, readTimes={},
-                    readLongest=[], registTime=1500000000)
-    china = base_time + 8 * 3600
-    monday = china // 86400 * 86400 - ((china // 86400 + 3) % 7) * 86400 - 8 * 3600
+        this_year = time.gmtime(time.time() + 8 * 3600).tm_year
+        times = {str(china_midnight(year, 1, 1)): 36000 + (year - 2023) * 7200 for year in range(2023, this_year + 1)}
+        return dict(totalReadTime=sum(times.values()), readDays=120, dayAverageReadTime=3000, baseTime=0,
+                    readTimes=times, readLongest=most_read, registTime=1500000000, **preferences)
+    china = time.gmtime(base_time + 8 * 3600)
+    if mode == "monthly":
+        first = china_midnight(china.tm_year, china.tm_mon, 1)
+        days = calendar.monthrange(china.tm_year, china.tm_mon)[1]
+        seconds = [0 if day % 3 == 0 else (day * 37) % 7 * 600 for day in range(1, days + 1)]
+        times = {str(first + index * 86400): s for index, s in enumerate(seconds)}
+        return dict(readTimes=times, readDays=sum(1 for s in seconds if s > 0), totalReadTime=sum(seconds),
+                    dayAverageReadTime=sum(seconds) // days, baseTime=first, readLongest=most_read, compare=-0.05)
+    if mode == "annually":
+        seconds = [month * 5 % 9 * 3600 for month in range(1, 13)]
+        times = {str(china_midnight(china.tm_year, month, 1)): s for month, s in zip(range(1, 13), seconds)}
+        return dict(readTimes=times, readDays=150, totalReadTime=sum(seconds), dayAverageReadTime=sum(seconds) // 365,
+                    baseTime=china_midnight(china.tm_year, 1, 1), readLongest=most_read, **preferences)
+    shifted = base_time + 8 * 3600
+    monday = shifted // 86400 * 86400 - ((shifted // 86400 + 3) % 7) * 86400 - 8 * 3600
     seconds = [1800, 2700, 0, 900, 240, 0, 0]
     times = {str(monday + i * 86400): s for i, s in enumerate(seconds)}
     return dict(readTimes=times, readDays=sum(1 for s in seconds if s > 0), totalReadTime=sum(seconds),
-                dayAverageReadTime=sum(seconds) // 7, baseTime=monday, readLongest=[], compare=0.1)
+                dayAverageReadTime=sum(seconds) // 7, baseTime=monday, readLongest=most_read, compare=0.1)
 
 
 def top_category(category_id):

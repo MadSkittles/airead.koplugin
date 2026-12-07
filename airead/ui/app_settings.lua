@@ -433,10 +433,12 @@ end
 -- 同步阅读数据 → 阅读时间上报 as an App page (the original menu's switches, interval, target
 -- book and status).
 
---- Rows of the 阅读时间上报 page.
+--- Rows of the 阅读时间上报 page: 阅读统计 (airead.ui.app.reading_stats_page), then the settings.
 function M:readingTimeRows(shell)
     local function rr() return self.settings:get("read_report") end
     return {
+        { title = _("Reading statistics"), subtitle = _("Reading time on this device and on WeRead"),
+            link = function() if shell then shell:push(self:appReadingStatsPage()) end end },
         { title = _("Enable reading time report"), subtitle = _("Report reading time to WeRead while you read"),
             get = function() return rr().enabled == true end,
             set = function(value)
