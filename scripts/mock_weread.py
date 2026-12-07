@@ -439,7 +439,7 @@ class MockServer(ThreadingHTTPServer):
         self.control = dict(delay=0, match="", status=503, times=0,
                             empty_shelf=False, empty_annotations=False, captcha=False, mp_shelf=False,
                             eink_expire=0, eink_decline=False, mp_verify=False, eink_revoked=False,
-                            long_book=False)
+                            long_book=False, web_expire=0)
         self.bookmarks = {}
         self.reviews = {}
         self.finished = set()
@@ -646,6 +646,20 @@ class MockServer(ThreadingHTTPServer):
                 self.shelf_removed.update(ids)
                 self.shelf_added.difference_update(ids)
             return 200, dict(succ=1)
+        # 一次扫码登录 reads the account name and the Skills API key with the web session made from
+        # the e-ink token (as the web QR login does with its own session).
+        if url.hostname == "weread.qq.com" and path == "/api/userInfo" and method == "GET":
+            return 200, dict(name="合成测试账号", vid=900000)
+        if url.hostname == "weread.qq.com" and path == "/api/skills/apikeyGet" and method == "GET":
+            return 200, dict(apikey="mock-api-key", created_at=1795800000, last_used_at=1795800000)
+        # An expired web session (control web_expire: that many web reads answer 登录超时).
+        if url.hostname == "weread.qq.com" and path.startswith("/web/"):
+            with self.lock:
+                expired = self.control["web_expire"] > 0
+                if expired:
+                    self.control["web_expire"] -= 1
+            if expired:
+                return 200, dict(errCode=-2012, errMsg="登录超时")
         if path == "/web/mp/content" and method == "GET" and query.get("reviewId", [""])[0] in ARTICLES_BY_ID:
             return 200, article_page(ARTICLES_BY_ID[query["reviewId"][0]])
         book_id = str(data.get("bookId") or query.get("bookId", [BOOK_ID])[0])
@@ -1008,8 +1022,9 @@ class Handler(BaseHTTPRequestHandler):
                         "eink_revoked"):
                 if type(candidate[key]) is not bool:
                     raise ValueError(key + " must be boolean")
-            if type(candidate["eink_expire"]) is not int or candidate["eink_expire"] < 0:
-                raise ValueError("eink_expire must be a non-negative integer")
+            for key in ("eink_expire", "web_expire"):
+                if type(candidate[key]) is not int or candidate[key] < 0:
+                    raise ValueError(key + " must be a non-negative integer")
             self.server.control = candidate
 
 
