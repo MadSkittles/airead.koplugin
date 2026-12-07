@@ -56,8 +56,12 @@ local eink = {
     end,
 }
 local scans = 0
+local values = {}
 local host = setmetatable({
-    settings = { is_api_configured = function() return false end },
+    settings = {
+        is_api_configured = function() return false end,
+        get = function(_self, key, default) if values[key] == nil then return default end return values[key] end,
+    },
     runOnlineTask = function(_self, _label, task) task() return true end,
     fetchAppAccountData = function() return {} end,
     einkClient = function() return eink end,
@@ -146,4 +150,39 @@ expect(#shown == before + 1 and shown[#shown].text:find("^The e%-ink client auth
     "asks for a new scan")
 shown[#shown].ok_callback()
 expect(sent == 3 and finished and finished[1] == 2 and finished[2] == 0, "after the scan both books are removed")
+expect(host:appShowsEinkAuthorization(), "a web login has its authorization row")
+
+-- 一次扫码登录: the authorization is the login itself. No separate row; a refusal asks to log in
+-- again (the login scan) and then carries on; while it works, a feature just goes on.
+values.account = { login_method = "eink", user_vid = "900000" }
+values.eink = { vid = "900000" }
+expect(not host:appShowsEinkAuthorization(), "no authorization row with the e-ink login")
+local logins, authorization_scans = 0, scans
+host.startLogin = function(_self, on_login)
+    logins = logins + 1
+    state, failing = "authorized", false
+    if on_login then on_login() end
+end
+eink.request = function()
+    if failing then
+        state = "expired"
+        error(EXPIRED, 0)
+    end
+    return { readingTime = 600, readingDay = 2, readtimeAwards = {}, readdayAwards = {} }
+end
+state, failing = "authorized", true
+local loaded = 0
+before = #shown
+host:loadAppRewards(function(model) if model then loaded = loaded + 1 end end)
+local ask = shown[#shown]
+expect(#shown == before + 1 and ask.ok_text == "Scan again" and ask.text:find("login has expired", 1, true),
+    "asks to log in again: " .. tostring(ask.text))
+expect(host:appEinkExpiredAfter(EXPIRED) == "Your WeRead login has expired. Scan the QR code again to log in.",
+    "the page says the login expired")
+ask.ok_callback()
+expect(logins == 1 and loaded == 1 and scans == authorization_scans,
+    "logged in again with the login scan (not the authorization scan), then the rewards load")
+local went_on = false
+host:showAppEinkAuthorization(function() went_on = true end)
+expect(went_on and logins == 1 and #shown == before + 2, "no question while the login works")
 print(("app_eink_status_spec: %d checks"):format(checks))

@@ -8,6 +8,7 @@ local UIManager = require("ui/uimanager")
 local PluginUtil = require("airead.lib.plugin_util")
 local AccountModel = require("airead.lib.app.account_model")
 local ArticlesModel = require("airead.lib.app.articles_model")
+local DerivedLogin = require("airead.lib.derived_login")
 local Diagnostics = require("airead.lib.diagnostics")
 local FinishState = require("airead.lib.app.finish_state")
 local NetErrors = require("airead.lib.net_errors")
@@ -961,11 +962,10 @@ function M:showAppAccount()
     if self.app_shell and self.settings:is_cookie_configured() then
         return self.app_shell:push(require("airead.ui.app.account_page"):new(self))
     end
-    local account = self.settings:get("account", {})
-    if type(account) == "table" and account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+    if self:isScanLogin() then
         self:showAccountStatus()
     else
-        self.qr_login:start()
+        self:startLogin()
     end
 end
 
@@ -1059,7 +1059,16 @@ end
 function M:appEinkExpiredAfter(err, retry)
     if not self:appEinkRefused(err) then return nil end
     self:showAppEinkAuthorization(retry)
+    if DerivedLogin.active(self.settings) then
+        return _("Your WeRead login has expired. Scan the QR code again to log in.")
+    end
     return _("The e-ink client authorization has expired.")
+end
+
+--- Whether the account page shows 墨水屏客户端授权: not with 一次扫码登录, where the authorization
+--- is the login itself (revoking it would log out).
+function M:appShowsEinkAuthorization()
+    return not DerivedLogin.active(self.settings)
 end
 
 --- Authorize this device as an e-ink client (one scan), or show the authorization with 取消授权.
@@ -1067,6 +1076,21 @@ end
 -- authorization the service refused asks for the new scan instead (which keeps this device).
 function M:showAppEinkAuthorization(on_done, lead)
     local eink = self:einkClient()
+    -- 一次扫码登录: the authorization is the login. While it works a feature just goes on; once
+    -- refused, logging in again (the same scan) renews it.
+    if DerivedLogin.active(self.settings) then
+        if eink:authorized() then
+            if on_done then on_done() end
+            return
+        end
+        UIManager:show(require("ui/widget/confirmbox"):new{
+            text = _("Your WeRead login has expired. Scan the QR code again to log in? Your books, notes and settings stay as they are."),
+            ok_text = _("Scan again"),
+            cancel_text = _("Later"),
+            ok_callback = function() self:startLogin(on_done) end,
+        })
+        return
+    end
     local text
     if eink:expired() then
         text = _("The e-ink client authorization has expired. Scan the QR code again to renew it.")
@@ -1237,7 +1261,8 @@ end
 function M:appLoginSubtitle()
     local account = self.settings:get("account", {})
     local name = type(account) == "table" and type(account.name) == "string" and account.name ~= "" and account.name
-    local method = type(account) == "table" and account.login_method == "qr" and _("QR login") or nil
+    local method = type(account) == "table" and (account.login_method == "eink" and _("QR login")
+        or account.login_method == "qr" and _("Web QR login")) or nil
     if not self.settings:is_cookie_configured() then return _("Not logged in") end
     return table.concat({ name or _("Logged in"), method }, " · ")
 end

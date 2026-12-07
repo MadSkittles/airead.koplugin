@@ -1,6 +1,7 @@
 local Content = require("airead.lib.content")
 local WeRead = require("airead.lib.protocol")
 local TrustedClock = require("airead.lib.trusted_clock")
+local WorkerSettings = require("airead.lib.worker_settings")
 
 local logger = require("airead.lib.logger").scoped("ReadReport")
 
@@ -591,19 +592,7 @@ function ReadReport:_renewal_allowed()
 end
 
 function ReadReport:_auth_fingerprint()
-    local cookies = self.settings:get("cookies", {}) or {}
-    local keys = {}
-    for key in pairs(cookies) do
-        keys[#keys + 1] = tostring(key)
-    end
-    table.sort(keys)
-    local parts = {}
-    for _i, key in ipairs(keys) do
-        parts[#parts + 1] = key .. "=" .. tostring(cookies[key])
-    end
-    parts[#parts + 1] = "ticket=" .. tostring(self.settings:get("wr_ticket", ""))
-    parts[#parts + 1] = "wrpa=" .. tostring(self.settings:get("wr_wrpa", ""))
-    return table.concat(parts, ";")
+    return WorkerSettings.fingerprint(self.settings)
 end
 
 -- One book's record: get_book reads that book's files; get("books") decodes every record.
@@ -797,19 +786,13 @@ end
 function ReadReport:_apply_side_effects(book_id, outcome, fingerprints)
     if type(outcome) ~= "table" then return end
     if type(outcome.auth) == "table" then
-        if self:_auth_fingerprint() ~= fingerprints.auth then
+        -- The renewed cookies, with the e-ink record and the account when the child changed them
+        -- (a login made from the e-ink authorization renews both: airead.lib.worker_settings).
+        local ok, merged = pcall(WorkerSettings.merge, self.settings, fingerprints.auth, outcome.auth)
+        if not ok then
+            log("warn", "persist renewed auth failed:", tostring(merged))
+        elseif not merged then
             log("info", "skip renewed auth write-back: parent auth changed during job")
-        else
-            local ok, err = pcall(function()
-                self.settings:update_auth({
-                    cookies = outcome.auth.cookies,
-                    wr_ticket = outcome.auth.wr_ticket,
-                    wr_wrpa = outcome.auth.wr_wrpa,
-                }, { replace_cookies = true })
-            end)
-            if not ok then
-                log("warn", "persist renewed auth failed:", tostring(err))
-            end
         end
     end
     if type(outcome.book) == "table" then
@@ -926,15 +909,7 @@ end
 -- can persist them from the outcome.
 function ReadReport:_child_report(book_id, allow_renewal, position, elapsed_seconds, check)
     self._no_persist = true
-    self.settings.flush = function() end
-    local auth_changed = false
-    local original_update_auth = self.settings.update_auth
-    self.settings.update_auth = function(settings_obj, credentials, options)
-        auth_changed = true
-        options = options or {}
-        options.flush = false
-        return original_update_auth(settings_obj, credentials, options)
-    end
+    local renewed_auth = WorkerSettings.capture(self.settings)
 
     local ok, outcome = pcall(function()
         -- After the settings are guarded: a check that renews the session is written back too.
@@ -954,13 +929,7 @@ function ReadReport:_child_report(book_id, allow_renewal, position, elapsed_seco
             error_prefix = "read report task failed:",
         }
     end
-    if auth_changed then
-        outcome.auth = {
-            cookies = self.settings:get("cookies", {}),
-            wr_ticket = self.settings:get("wr_ticket", ""),
-            wr_wrpa = self.settings:get("wr_wrpa", ""),
-        }
-    end
+    outcome.auth = renewed_auth()
     return outcome
 end
 

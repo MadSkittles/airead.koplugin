@@ -211,4 +211,16 @@ local ok_other, other = pcall(eink.login, eink, "code-2")
 expect(not ok_other and tostring(other):find("another", 1, true) and store.eink == nil, "another account is refused")
 responses = { { 200, json({ vid = 999, accessToken = "token-y", refreshToken = "refresh-y" }) } }
 expect(eink:login("code-3").vid == "999", "the same account is accepted")
+
+-- 一次扫码登录: exchange takes any account and keeps nothing (the login keeps it with the rest);
+-- this device's ids stay.
+local kept_device = store.eink.deviceId
+responses = { { 200, json({ vid = 12345, accessToken = "token-z", refreshToken = "refresh-z", user = { name = "另一位读者" } }) } }
+local exchanged = eink:exchange("code-5")
+expect(exchanged.vid == "12345" and exchanged.accessToken == "token-z" and exchanged.refreshToken == "refresh-z"
+    and exchanged.name == "另一位读者", "credentials of whichever account scanned")
+expect(exchanged.deviceId == kept_device and last_body().code == "code-5", "same device, the scanned code")
+expect(store.eink.vid == "999" and store.eink.accessToken == "token-y", "nothing kept by exchange")
+eink:store(exchanged)
+expect(store.eink.vid == "12345" and store.eink.accessToken == "token-z", "kept by store")
 print(("eink_client_spec: %d checks"):format(checks))

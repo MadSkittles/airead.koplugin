@@ -15,6 +15,8 @@ scripts/verify_eink_protocol.py.
   login(code)     POST /login (signed with sha256(timestamp .. deviceId .. random)); the
                   credentials { vid, accessToken, refreshToken, deviceId, installId } are kept
                   in the settings key "eink"
+  exchange(code)  the same without keeping them, for any account; store(credentials) keeps
+                  them (一次扫码登录, airead.lib.derived_login: the web login is made from them)
   request(...)    authenticated call (vid + accessToken headers); an expired token is renewed
                   once (POST /login with the refreshToken) and the call is retried once
   check()         whether the authorization still works (a light GET /config)
@@ -25,6 +27,7 @@ or ran out; scripts/verify_eink_protocol.py auth-check) marks the kept credentia
 ]]
 
 local Crypto = require("airead.lib.crypto")
+local DerivedLogin = require("airead.lib.derived_login")
 local WeRead = require("airead.lib.protocol")
 
 local EinkClient = {}
@@ -174,8 +177,9 @@ function EinkClient:_call(method, url, body, credentials, timeout)
     if errcode and errcode ~= 0 then
         local message = tostring(data.errMsg or data.errmsg or errcode)
         if AUTH_ERRORS[errcode] then return nil, "auth", message end
-        if RATE_ERRORS[errcode] then return nil, "rate", message end
-        if errcode == -2041 then return nil, "verify", message end
+        -- With the code, so the reader is told to wait or to verify (airead.lib.error_text).
+        if RATE_ERRORS[errcode] then return nil, "rate", message .. " (" .. tostring(errcode) .. ")" end
+        if errcode == -2041 then return nil, "verify", message .. " (" .. tostring(errcode) .. ")" end
         return nil, "error", message .. " (" .. tostring(errcode) .. ")"
     end
     return data
@@ -245,14 +249,14 @@ function EinkClient:_web_vid()
     return vid ~= nil and tostring(vid) ~= "" and tostring(vid) or nil
 end
 
-function EinkClient:_save(data, device_id, install_id, previous)
+function EinkClient:_credentials(data, device_id, install_id, previous)
     local vid = data.vid ~= nil and tostring(data.vid) or (previous and previous.vid)
     local refresh = data.refreshToken or (previous and previous.refreshToken)
     if not nonempty(vid) or not nonempty(data.accessToken) or not nonempty(refresh) then
         fail("error", "the login returned incomplete credentials")
     end
     local user = type(data.user) == "table" and data.user or {}
-    local credentials = {
+    return {
         vid = vid,
         accessToken = data.accessToken,
         refreshToken = refresh,
@@ -261,14 +265,21 @@ function EinkClient:_save(data, device_id, install_id, previous)
         name = nonempty(user.name) and user.name or (previous and previous.name) or nil,
         authorized_at = previous and previous.authorized_at or math.floor(self.now()),
     }
+end
+
+--- Keep credentials as this device's authorization. A web login derived from it (一次扫码登录,
+-- airead.lib.derived_login) takes the token into its cookies in the same save.
+function EinkClient:store(credentials)
     self.settings:set(SETTINGS_KEY, credentials)
+    DerivedLogin.sync(self.settings, credentials)
     self.settings:flush()
     return credentials
 end
 
---- Step 4: exchange WeChat's code for e-ink credentials (same account as the web login). A new
--- scan after an expiry keeps this device's ids, as 觅阅 does: WeRead lists the same device.
-function EinkClient:login(code)
+--- Step 4 without keeping anything: exchange WeChat's code for this device's e-ink credentials,
+-- of whichever account scanned (一次扫码登录 keeps them with the login). A device authorized
+-- before keeps its ids, as 觅阅 does: WeRead lists the same device.
+function EinkClient:exchange(code)
     local kept = self:credentials()
     local device_id = kept and kept.deviceId or ("eink334691225" .. self:_digits(19))
     local install_id = kept and nonempty(kept.installId) and kept.installId or ("eink31" .. self:_digits(26))
@@ -280,11 +291,18 @@ function EinkClient:login(code)
     body.isFromQrcode = 1
     local data, kind, message = self:_call("POST", EinkClient.BASE .. "/login", body)
     if not data then fail(kind, message) end
+    return self:_credentials(data, device_id, install_id, nil)
+end
+
+--- Step 4 of 授权墨水屏客户端 next to a web login: the credentials, of the same account as the web
+-- login, kept.
+function EinkClient:login(code)
+    local credentials = self:exchange(code)
     local web_vid = self:_web_vid()
-    if web_vid and data.vid ~= nil and tostring(data.vid) ~= web_vid then
+    if web_vid and credentials.vid ~= web_vid then
         fail("error", "scanned with another WeRead account than the current login")
     end
-    return self:_save(data, device_id, install_id, nil)
+    return self:store(credentials)
 end
 
 --- Renew the access token with the refresh token (once per failed call).
@@ -304,7 +322,7 @@ function EinkClient:refresh()
         fail(kind, message)
     end
     if data.vid ~= nil and tostring(data.vid) ~= current.vid then fail("error", "renewal returned another account") end
-    return self:_save(data, current.deviceId, current.installId, current)
+    return self:store(self:_credentials(data, current.deviceId, current.installId, current))
 end
 
 local function query_string(params)

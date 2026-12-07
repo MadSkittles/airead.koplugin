@@ -49,7 +49,24 @@ class MockTests(unittest.TestCase):
         self.request("/__control", dict(delay=0, match="", status=503, times=0,
                                         empty_shelf=False, empty_annotations=False, captcha=False,
                                         mp_shelf=False, eink_expire=0, eink_decline=False, mp_verify=False,
-                                        eink_revoked=False, long_book=False))
+                                        eink_revoked=False, long_book=False, web_expire=0))
+
+    def test_single_login_reads_and_web_expiry(self):
+        # 一次扫码登录: the name and the Skills API key, read with the web session made from the
+        # e-ink token; an expired web session (web_expire) answers 登录超时 that many times.
+        _, user = self.request("/api/userInfo?userVid=900000")
+        self.assertEqual(user["name"], "合成测试账号")
+        _, key = self.request("/api/skills/apikeyGet?only_show=1")
+        self.assertEqual(key["apikey"], "mock-api-key")
+        self.request("/__control", dict(web_expire=1))
+        _, expired = self.request("/web/book/getProgress?bookId=" + BOOK_ID)
+        self.assertEqual(expired["errCode"], -2012)
+        _, progress = self.request("/web/book/getProgress?bookId=" + BOOK_ID)
+        self.assertIn("book", progress)
+        _, shelf = self.gateway("/shelf/sync")
+        self.assertIn("books", shelf)  # the gateway (API key) is not a web session
+        status, _ = self.request("/__control", dict(web_expire=-1))
+        self.assertEqual(status, 400)
 
     def test_long_serial_has_its_own_chapters(self):
         # 章节版 tests: a 120-chapter book, on the shelf with the long_book control.

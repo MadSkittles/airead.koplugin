@@ -104,7 +104,7 @@ function M:getMainMenuItems()
             text_func = function()
                 if self.settings.mock_endpoint then return _("Mock account (no QR login)") end
                 local account = self.settings:get("account", {})
-                if account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+                if self:isScanLogin() then
                     local name = type(account.name) == "string" and account.name or ""
                     if name == "" then name = _("Unknown account") end
                     return T(_("Logged in · %1"), name)
@@ -115,11 +115,10 @@ function M:getMainMenuItems()
             enabled_func = function() return not self.settings.mock_endpoint end,
             callback = self:safeCallback(_("QR login"), function(touchmenu_instance)
                 self._login_menu_instance = touchmenu_instance
-                local account = self.settings:get("account", {})
-                if account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+                if self:isScanLogin() then
                     self:showAccountStatus()
                 else
-                    self.qr_login:start()
+                    self:startLogin()
                 end
             end),
         },
@@ -683,6 +682,17 @@ function M:getSettingsMenuItems()
                         keep_menu_open = true,
                         callback = self:safeCallback(_("Account status"), function()
                             self:showAccountStatus()
+                        end),
+                    },
+                    {
+                        -- The fallback when the e-ink QR login cannot be used (no rewards,
+                        -- removing books or WeChat articles with it).
+                        text = _("Web QR login"),
+                        enabled_func = function() return not self.settings.mock_endpoint end,
+                        keep_menu_open = true,
+                        callback = self:safeCallback(_("Web QR login"), function(touchmenu_instance)
+                            self._login_menu_instance = touchmenu_instance
+                            self:startWebLogin()
                         end),
                     },
                     {

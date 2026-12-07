@@ -437,6 +437,11 @@ function Settings:update_auth(credentials, options)
         self:set("account", deepcopy(credentials.account))
         changed = true
     end
+    -- The e-ink record renewed in a background worker, sent back with the cookies made from it.
+    if type(credentials.eink) == "table" then
+        self:set("eink", deepcopy(credentials.eink))
+        changed = true
+    end
 
     if changed and options.flush ~= false then
         self:flush()
