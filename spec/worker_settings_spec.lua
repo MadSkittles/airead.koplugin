@@ -80,7 +80,7 @@ expect(auth and auth.cookies.wr_skey == "webSKEY2" and auth.eink == nil and auth
 expect(WorkerSettings.merge(parent, expected, auth) and parent.store.cookies.wr_skey == "webSKEY2"
     and parent.store.eink.accessToken == "tokenAAA", "the web renewal merged, the e-ink record untouched")
 
--- The parent renewed the e-ink token meanwhile: the child's auth is not merged.
+-- The parent renewed the derived login meanwhile (the record and wr_skey): not merged.
 parent = new_settings(derived_store())
 expected = WorkerSettings.fingerprint(parent)
 child = new_settings(copy(parent.store))
@@ -88,9 +88,23 @@ outcome = WorkerSettings.capture(child)
 child:set("eink", { vid = "900000", accessToken = "tokenBBB", refreshToken = "refresh1" })
 child:update_auth({ cookies = { wr_skey = "tokenBBB" } })
 parent.store.eink = { vid = "900000", accessToken = "tokenCCC", refreshToken = "refresh1" }
-expect(WorkerSettings.fingerprint(parent) ~= expected, "an e-ink renewal changes the fingerprint")
+parent.store.cookies.wr_skey = "tokenCCC"
+expect(WorkerSettings.fingerprint(parent) ~= expected, "a derived renewal changes the fingerprint")
 expect(not WorkerSettings.merge(parent, expected, outcome()) and parent.store.eink.accessToken == "tokenCCC",
     "the parent's newer token stays")
+
+-- A web login: the parent renewed its e-ink authorization meanwhile, the child its web cookies;
+-- both are kept (no conflict, nothing renewed twice).
+parent = new_settings(derived_store())
+parent.store.account.login_method = "qr"
+parent.store.cookies.wr_skey = "webSKEY1"
+expected = WorkerSettings.fingerprint(parent)
+child = new_settings(copy(parent.store))
+outcome = WorkerSettings.capture(child)
+child:update_auth({ cookies = { wr_skey = "webSKEY2" } })
+parent.store.eink = { vid = "900000", accessToken = "tokenCCC", refreshToken = "refresh1" }
+expect(WorkerSettings.merge(parent, expected, outcome()) and parent.store.cookies.wr_skey == "webSKEY2"
+    and parent.store.eink.accessToken == "tokenCCC", "the web renewal merged, the parent's e-ink token kept")
 
 -- A web login moved to the e-ink authorization in the child: the account goes back too.
 parent = new_settings(derived_store())

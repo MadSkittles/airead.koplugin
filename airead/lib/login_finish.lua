@@ -113,22 +113,26 @@ function LoginFinish.details(request_json, cookies, vid, token, sleep)
     }
 end
 
---- Keep a completed login: login = { cookies, api_key, account = { name, user_vid, login_method,
---- login_time } }. host:onAiReadAccountChanged() closes what showed the previous account.
+--- Keep a completed login in one save (never half kept): login = { cookies, api_key, account =
+--- { name, user_vid, login_method, login_time }, eink (the e-ink login's own record) }. Without
+--- an e-ink record, one of another account is forgotten. host:onAiReadAccountChanged() closes
+--- what showed the previous account.
 function LoginFinish.save(settings, host, login)
     local vid = tostring(login.account.user_vid)
-    settings:update_auth({
+    local auth = {
         cookies = login.cookies,
         api_key = login.api_key,
         wr_ticket = "",
         wr_wrpa = "",
         account = login.account,
-    }, { replace_cookies = true })
-    local eink = settings:get("eink", nil)
-    if type(eink) == "table" and tostring(eink.vid or "") ~= vid then
-        settings:set("eink", nil)
-        settings:flush()
+    }
+    if type(login.eink) == "table" then
+        auth.eink = login.eink
+    else
+        local eink = settings:get("eink", nil)
+        if type(eink) == "table" and tostring(eink.vid or "") ~= vid then settings:set("eink", nil) end
     end
+    settings:update_auth(auth, { replace_cookies = true })
     -- What waits to be sent belongs to the account that made it: another account drops it.
     require("airead.lib.account_data").claim(settings, vid)
     if host and host.onAiReadAccountChanged then host:onAiReadAccountChanged() end

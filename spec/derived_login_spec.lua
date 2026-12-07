@@ -147,6 +147,13 @@ responses = { { 401, "{}" } }
 local ok, err = pcall(DerivedLogin.renew, client)
 expect(not ok and ErrorText.kind(err) == "login_expired", "a refused renewal is an expired login: " .. tostring(err))
 expect(settings.store.eink.expired_at ~= nil, "the authorization is marked expired")
+-- A rate-limited renewal says to wait (the code travels with the message).
+settings = new_settings(derived_store())
+client = new_client(settings)
+responses = { { 200, encode({ errcode = -2014, errmsg = "请求过于频繁" }) } }
+ok, err = pcall(DerivedLogin.renew, client)
+expect(not ok and ErrorText.kind(err) == "rate_limited" and settings.store.eink.expired_at == nil,
+    "a rate-limited renewal: " .. tostring(err))
 -- Other failures stay what they are (no relogin question for a network error).
 settings = new_settings(derived_store())
 client = new_client(settings)

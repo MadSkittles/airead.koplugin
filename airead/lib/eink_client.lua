@@ -177,8 +177,9 @@ function EinkClient:_call(method, url, body, credentials, timeout)
     if errcode and errcode ~= 0 then
         local message = tostring(data.errMsg or data.errmsg or errcode)
         if AUTH_ERRORS[errcode] then return nil, "auth", message end
-        if RATE_ERRORS[errcode] then return nil, "rate", message end
-        if errcode == -2041 then return nil, "verify", message end
+        -- With the code, so the reader is told to wait or to verify (airead.lib.error_text).
+        if RATE_ERRORS[errcode] then return nil, "rate", message .. " (" .. tostring(errcode) .. ")" end
+        if errcode == -2041 then return nil, "verify", message .. " (" .. tostring(errcode) .. ")" end
         return nil, "error", message .. " (" .. tostring(errcode) .. ")"
     end
     return data

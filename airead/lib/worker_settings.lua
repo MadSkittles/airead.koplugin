@@ -1,10 +1,10 @@
 --[[--
 A background worker (a forked child) never writes the settings file: capture() turns its flushes
 into nothing and records the auth it renewed; KOReader's own process merges that back only when
-its own auth did not change meanwhile (fingerprint). A login made from the e-ink authorization
-(airead.lib.derived_login) renews the e-ink record together with the web cookies: the record goes
-back with them. What the child did not change itself (its fork-time copy of the e-ink record or
-the account) never goes back, so it cannot overwrite what the parent renewed.
+its own web auth did not change meanwhile (fingerprint). A login made from the e-ink
+authorization (airead.lib.derived_login) renews the e-ink record together with the web cookies:
+the record goes back with them. What the child did not change itself (its fork-time copy of the
+e-ink record or the account) never goes back, so it cannot overwrite what the parent renewed.
 ]]
 
 local M = {}
@@ -36,8 +36,9 @@ local function auth_fingerprint(settings)
     end
     parts[#parts + 1] = "ticket=" .. tostring(settings:get("wr_ticket", ""))
     parts[#parts + 1] = "wrpa=" .. tostring(settings:get("wr_wrpa", ""))
-    parts[#parts + 1] = "eink=" .. eink_token(settings)
-    parts[#parts + 1] = "login=" .. login_method(settings)
+    -- The e-ink record is not part of it: a derived login renews it together with wr_skey (so the
+    -- cookies show the change), and for a web login the parent's e-ink renewal does not conflict
+    -- with the child's web cookies (only what the child changed goes back).
     return table.concat(parts, ";")
 end
 

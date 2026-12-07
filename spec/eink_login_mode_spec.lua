@@ -123,8 +123,9 @@ EinkLogin:new(host, eink, nil):start(function() done = done + 1 end, { login = t
 drain()
 expect(host.busy[1] == "Getting login QR code..." and host.busy[2] == "Logging in…", "login texts: "
     .. tostring(host.busy[1]) .. " / " .. tostring(host.busy[2]))
-expect(eink.exchanged == 1 and eink.stored == CREDENTIALS and not eink.legacy, "credentials exchanged and kept")
 local values = settings.values
+expect(eink.exchanged == 1 and values.eink == CREDENTIALS and not eink.legacy, "credentials exchanged and kept")
+expect(eink.stored == nil, "kept with the rest of the login in one save, not on their own first")
 expect(values.cookies.wr_vid == "900000" and values.cookies.wr_skey == "tokenAAA" and values.cookies.wr_fp == "1234567890"
     and values.cookies.wr_rt == nil, "the web login made from the e-ink token")
 expect(values.api_key == "key-1" and values.account.login_method == "eink" and values.account.user_vid == "900000"
@@ -166,7 +167,8 @@ local stored_eink = new_eink()
 EinkLogin:new(host, stored_eink, nil):start(nil, { login = true })
 drain()
 expect(#shown == 1 and host.infos[#host.infos]:find("WeRead Skill", 1, true), "the API key message, no offer")
-expect(stored_eink.stored == nil and settings.values.api_key == nil, "nothing kept without an API key")
+expect(stored_eink.stored == nil and settings.values.eink == nil and settings.values.api_key == nil,
+    "nothing kept without an API key")
 
 -- Without the login option: 授权墨水屏客户端 as before.
 settings = new_settings()

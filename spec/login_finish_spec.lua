@@ -92,9 +92,16 @@ expect(settings.values.eink == nil, "another account's e-ink authorization is fo
 expect(settings.values.data_owner_vid == "900000" and next(settings.values.pending_write_books) == nil,
     "the previous account's queued data is dropped")
 expect(changed == 1, "the account change is announced")
--- The same account's authorization stays (a web login next to it, or the e-ink login itself).
+-- The same account's authorization stays next to a web login.
 settings = new_settings({ data_owner_vid = "900000", books = {}, eink = { vid = "900000", accessToken = "kept" } })
 LoginFinish.save(settings, host, { cookies = {}, api_key = "key-1", account = account })
 expect(settings.values.eink and settings.values.eink.accessToken == "kept", "the same account's authorization stays")
+-- The e-ink login keeps its own record in the same single save as the rest.
+settings = new_settings({ data_owner_vid = "800000", books = {}, eink = { vid = "800000", accessToken = "old" } })
+local eink_account = { name = "读者", user_vid = "900000", login_method = "eink", login_time = 1795800000 }
+LoginFinish.save(settings, host, { cookies = { wr_vid = "900000" }, api_key = "key-1", account = eink_account,
+    eink = { vid = "900000", accessToken = "new" } })
+expect(#settings.updates == 1 and settings.updates[1].credentials.eink.accessToken == "new"
+    and settings.values.eink.accessToken == "new", "one save with the new record")
 
 print("login_finish_spec: " .. checks .. " checks passed")

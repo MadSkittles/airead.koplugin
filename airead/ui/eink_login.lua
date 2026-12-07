@@ -206,14 +206,14 @@ function EinkLogin:_log_in(code, generation)
     local found = LoginFinish.details(LoginFinish.json_requester(host.client), cookies, credentials.vid,
         credentials.accessToken)
     if generation ~= self.generation then error("login cancelled", 0) end
-    self.eink:store(credentials)
     local account = {
         name = found.name ~= "" and found.name or credentials.name or "",
         user_vid = credentials.vid,
         login_method = "eink",
         login_time = os.time(),
     }
-    LoginFinish.save(host.settings, host, { cookies = found.cookies, api_key = found.api_key, account = account })
+    LoginFinish.save(host.settings, host, { cookies = found.cookies, api_key = found.api_key, account = account,
+        eink = credentials })
     return account
 end
 
