@@ -50,7 +50,7 @@ expect(found.name == "读者" and found.api_key == "key-1", "name and API key")
 expect(calls[1].url == "https://weread.qq.com/api/userInfo?userVid=900000"
     and calls[2].url == "https://weread.qq.com/api/skills/apikeyGet?only_show=1", "the two reads")
 expect(header(calls[1].opts, "X-Vid") == "900000" and header(calls[1].opts, "X-Skey") == "tokenAAA"
-    and header(calls[1].opts, "Cookie"):find("wr_skey=tokenAAA", 1, true), "the session's headers and cookies")
+    and header(calls[1].opts, "Cookie"):find("wr_skey=" .. "tokenAAA", 1, true), "the session's headers and cookies")
 expect(found.cookies.wr_name == "reader" and found.cookies.wr_skey == "tokenAAA", "answer cookies merged in")
 expect(header(calls[2].opts, "Cookie"):find("wr_name=reader", 1, true), "later reads carry them")
 

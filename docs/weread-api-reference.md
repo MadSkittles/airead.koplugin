@@ -1330,8 +1330,9 @@ see 7.4.
 
 ## 7. E-Ink App Protocol (`i.weread.qq.com`)
 
-The WeRead e-ink app (2.1.2) has interfaces the web version lacks. The plugin uses them after a
-separate WeChat QR authorization (墨水屏客户端授权). Request and paging rules follow 觅阅
+The WeRead e-ink app (2.1.2) has interfaces the web version lacks. The plugin's login is the
+e-ink QR scan, which also makes the web session (see 7.1); after a web QR login the interfaces
+need a separate WeChat QR authorization (墨水屏客户端授权). Request and paging rules follow 觅阅
 MiuRead (AGPL-3.0) and weread-omni (MIT); every interface below was checked on the real service
 with `scripts/verify_eink_protocol.py` (read-only, except the approved tests noted).
 
@@ -1353,6 +1354,27 @@ Authorization states (`scripts/verify_eink_protocol.py auth-check`, read-only; c
 The plugin checks the authorization with `GET /config?synckey=0` when the account page opens
 (renewing once). A refused renewal marks the kept credentials expired: no more requests with
 them, the account page asks for a new scan, and that scan reuses the device ids (as 觅阅 does).
+
+**The e-ink token as the web session (一次扫码登录).** Checked on a real account on 2026-12-07
+(`scripts/verify_token_reuse.py`; the renewal through the plugin):
+
+- weread.qq.com accepts the e-ink `accessToken` as the web session: cookies `wr_vid` = `vid` and
+  `wr_skey` = `accessToken` (those two alone are enough). With them `GET /web/book/getProgress`,
+  the reader page and the chapter shards `e_0`…`e_3` (decoded identical to the web login's),
+  `POST /web/book/read` (`succ: 1`) and `GET /api/skills/apikeyGet?only_show=1` (the Skills API
+  key, so the gateway too) all work. The web `wr_skey` is not accepted the other way (e-ink
+  host: HTTP 401, -2012).
+- Lifetime: about 1.5 h; the e-ink host and the web refused the token in the same 10 minutes.
+- Renewal (`POST /login` with the refresh token): a valid token comes back unchanged; an expired
+  one is replaced by a new token usable on both hosts at once; the refresh token stays the same,
+  and renewing again right after returns the same new token, so renewals in two processes agree.
+- Authorizing or renewing on one device did not end another device's e-ink authorization (two
+  devices, one account).
+
+The plugin's login is this scan (`airead/lib/derived_login.lua`): it keeps the e-ink credentials,
+the web cookies made from them (with the installation's `wr_fp`) and the API key. An expired web
+session renews through the e-ink refresh token instead of `/web/login/renewal`; a web QR login
+(still offered) whose renewal is refused moves to the same account's e-ink authorization.
 
 ### 7.2 Weekly Reading Rewards
 
