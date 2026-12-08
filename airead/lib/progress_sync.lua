@@ -181,6 +181,9 @@ function ProgressSync:new(options)
         -- Optional: upload_position_async(book_id, position, elapsed, on_done(accepted, outcome))
         -- sends from a child process; uploads use it when given.
         upload_position_async = options.upload_position_async,
+        -- Optional: fetch_remote_async(book_id, chapters, on_done(remote, err)) → true when a child
+        -- process asks the cloud (_fetch_remote there); the check runs in the process otherwise.
+        fetch_remote_async = options.fetch_remote_async,
         goto_fraction = options.goto_fraction,
         open_chapter = options.open_chapter,
         -- Optional, for precise positions: capture_anchor() → airead.lib.reader_anchor
@@ -1026,37 +1029,51 @@ function ProgressSync:_pull(options)
                 log("warn", "catalog refresh returned no chapters for:", book_id)
             end
         end
-        local remote, pull_error = self:_fetch_remote(
-            context.book_id,
-            context.chapters
-        )
-        self.pulling = false
-        if generation ~= self.generation
-            or tostring(self.detect_book() or "") ~= context.book_id then
-            trace(trigger, "skipped", "book_changed")
-            return
-        end
-        if not remote then
-            trace(trigger, "failed", error_code(pull_error))
-            self.state = "error"
-            self:_persist(context.book_id, {
-                last_pull_at = self.now(),
-                last_sync_error = tostring(pull_error),
-            })
-            if options.manual then
-                self.notify("pull_failed", { error = tostring(pull_error) })
+        -- The cloud's answer, compared and acted on in KOReader's process.
+        local function answered(remote, pull_error)
+            self.pulling = false
+            if generation ~= self.generation
+                or tostring(self.detect_book() or "") ~= context.book_id then
+                trace(trigger, "skipped", "book_changed")
+                return
             end
+            if not remote then
+                trace(trigger, "failed", error_code(pull_error))
+                self.state = "error"
+                self:_persist(context.book_id, {
+                    last_pull_at = self.now(),
+                    last_sync_error = tostring(pull_error),
+                })
+                if options.manual then
+                    self.notify("pull_failed", { error = tostring(pull_error) })
+                end
+                return
+            end
+            self:_place_remote(remote, context)
+            self:_persist(context.book_id, {
+                last_remote_position = remote,
+                last_local_position = local_position,
+                last_pull_at = self.now(),
+                last_sync_error = false,
+            })
+            if self:_resend_pending(local_position, remote, context, options) then return end
+            self:_resolve(local_position, remote, context, options)
+        end
+        -- The requests (and the renewal of an expired session) run in a child process when there
+        -- is one: on a Kindle woken in a network after a time offline they held the UI loop for
+        -- seconds, one after another.
+        if self.fetch_remote_async and self.fetch_remote_async(context.book_id, context.chapters,
+            function(remote, pull_error)
+                local ok, err = pcall(answered, remote, pull_error)
+                if not ok then
+                    self.pulling = false
+                    self.state = "error"
+                    log("warn", "progress check answer failed:", tostring(err))
+                end
+            end) then
             return
         end
-        self:_place_remote(remote, context)
-        self:_persist(context.book_id, {
-            last_remote_position = remote,
-            last_local_position = local_position,
-            last_pull_at = self.now(),
-            last_sync_error = false,
-        })
-        if self:_resend_pending(local_position, remote, context, options) then return end
-        self:_resolve(local_position, remote, context, options)
+        answered(self:_fetch_remote(context.book_id, context.chapters))
     end, { silent_offline = true, background = options.manual ~= true or nil })
     if not started then
         trace(trigger, "offline", "online_check", { attempt = options.retry })
