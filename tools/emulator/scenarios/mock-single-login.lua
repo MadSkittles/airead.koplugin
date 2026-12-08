@@ -1,5 +1,6 @@
--- Scenario (MOCK profile): 一次扫码登录. Logged out, 扫码登录 shows the e-ink QR code (the mock
--- confirms on the third poll): the e-ink credentials, the web login made from them, the name and
+-- Scenario (MOCK profile): 一次扫码登录. Logged out, the login starts with its guide (what to scan,
+-- the API key it needs); 扫码登录 there shows the e-ink QR code (the mock confirms on the third
+-- poll): the e-ink credentials, the web login made from them, the name and
 -- the Skills API key are kept together, and the bookshelf loads with them. An expired web session
 -- (control web_expire) renews through the e-ink refresh token and the read goes on. 我的 → 账户 has
 -- no row of its own for the e-ink authorization. Ends with the mock login restored.
@@ -78,11 +79,20 @@ steps[#steps + 1] = function()
     UIManager:scheduleIn(2, next_step)
 end
 
--- 扫码登录: the e-ink QR scan makes the whole login.
+-- 扫码登录: the guide first (logged out), then the e-ink QR scan makes the whole login.
 steps[#steps + 1] = function()
     local resumed = false
     plugin:startLogin(function() resumed = true end)
-    UIManager:scheduleIn(1.5, function() dev.shot("single-login-qr") end)
+    UIManager:scheduleIn(1, function()
+        local stack = UIManager._window_stack
+        local guide = stack[#stack] and stack[#stack].widget
+        local shown = guide and type(guide.title) == "string" and guide.title:find("API Key", 1, true) ~= nil
+            and type(guide.buttons) == "table"
+        verdict("login guide first", shown, shown and guide.buttons[1][1].text or "none")
+        dev.shot("single-login-guide")
+        if shown then guide.buttons[1][1].callback() end
+        UIManager:scheduleIn(1.5, function() dev.shot("single-login-qr") end)
+    end)
     wait_for(function()
         local account = settings:get("account", {})
         return account.login_method == "eink" and resumed
