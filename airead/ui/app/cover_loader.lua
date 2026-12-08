@@ -11,6 +11,8 @@ already running is allowed to finish (it still fills the cache).
 
 local BackgroundWorker = require("airead.lib.background_worker")
 local CoverCache = require("airead.lib.cover_cache")
+local Diagnostics = require("airead.lib.diagnostics")
+local ErrorText = require("airead.lib.error_text")
 local logger = require("airead.lib.logger")
 
 -- Covers per subprocess; the view repaints after each batch.
@@ -107,11 +109,18 @@ function CoverLoader:request(books, on_update)
                 local value = type(result) == "table" and result.ok and type(result.value) == "table"
                     and result.value or nil
                 if value then
+                    local failed, first_error = 0, nil
                     for _i, failure in ipairs(type(value.failures) == "table" and value.failures or {}) do
                         if type(failure) == "table" and failure.url then
                             self.failed_until[failure.url] = self.now() + RETRY_AFTER_SECONDS
                             logger.warn("app cover fetch failed:", tostring(failure.error))
+                            failed, first_error = failed + 1, first_error or failure.error
                         end
+                    end
+                    -- The diagnostics log: how many of the batch failed, and the first one's kind.
+                    if failed > 0 then
+                        Diagnostics.record("covers", { count = #batch, failed = failed,
+                            kind = ErrorText.kind(first_error) or "error" })
                     end
                 elseif type(result) == "table" and not result.cancelled then
                     logger.warn("app cover fetch failed:", tostring(result.error))

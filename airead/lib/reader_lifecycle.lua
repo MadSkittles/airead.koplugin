@@ -122,6 +122,7 @@ function M:onReaderReady()
     local weread_book_id = self:detectWeReadBook()
     -- First, so an open whose later steps fail still shows in the diagnostics log.
     Diagnostics.record("reader_open", { kind = weread_book_id and "weread" or "other" })
+    Diagnostics.watch("reader_open")
     self._app_local_reader = nil
     -- Cache it so the per-tap handler (_onThoughtTap) does not have to re-scan
     -- the whole book table on every screen tap.
@@ -256,6 +257,7 @@ function M:onCloseDocument()
         if not ok then logger.warn("range file release failed:", log_error(err)) end
     end
     Diagnostics.record("reader_close", { ms = Diagnostics.now_ms() - started })
+    Diagnostics.watch("reader_close")
 end
 
 function M:showPrefetchNotice(text, timeout)
@@ -438,6 +440,8 @@ end
 
 function M:onSuspend()
     Diagnostics.record("suspend")
+    -- Asleep is not a stall.
+    Diagnostics.unwatch()
     -- Whether the network worked says nothing about after the sleep (airead.lib.net_probe).
     require("airead.lib.net_probe").invalidate()
     if self._cancelUnifiedAnnotationSync then self:_cancelUnifiedAnnotationSync() end
@@ -448,6 +452,7 @@ end
 
 function M:onResume()
     Diagnostics.record("resume")
+    Diagnostics.watch("resume")
     require("airead.lib.net_probe").invalidate()
     self.progress_sync:on_resume()
     self.read_report:on_resume()

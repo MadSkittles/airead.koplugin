@@ -19,6 +19,8 @@ if not ok_json then
 end
 
 local DEFAULT_TIMEOUT_SECONDS = 15
+-- A request on KOReader's own thread taking this long or more goes to the diagnostics log.
+local SLOW_REQUEST_MS = 2000
 local Client = {}
 Client.__index = Client
 
@@ -373,7 +375,15 @@ function Client:request(opts)
         end
     end
 
+    -- What KOReader's thread waits on: a stall meanwhile names it (airead.lib.diagnostics), and a
+    -- request of SLOW_REQUEST_MS or more there is written (other services without their name).
+    local activity = Diagnostics.begin(to_weread and api_code(opts.url, diagnostic_api) or "other")
     local results = { pcall(http.request, req_opts) }
+    local elapsed_ms = Diagnostics.finish(activity)
+    if elapsed_ms and elapsed_ms >= SLOW_REQUEST_MS and Diagnostics.in_main_process() then
+        Diagnostics.record("http_slow", { api = to_weread and api_code(opts.url, diagnostic_api) or "other",
+            ms = math.floor(elapsed_ms) })
+    end
     if session then
         pool:finish(session, results[1] == true and results[2] == 1, tonumber(results[3]), results[4])
     end

@@ -18,6 +18,8 @@ local NetProbe = {
     POLL_SECONDS = 0.5,
 }
 
+local Diagnostics = require("airead.lib.diagnostics")
+
 local state = {}
 local deps = {}
 local listener
@@ -102,15 +104,22 @@ local function finish(usable)
     end
 end
 
+-- Each lookup goes to the diagnostics log: usable or not, its seconds, and a timeout.
+local function record(usable, job, reason)
+    Diagnostics.record("net_probe", { result = usable, seconds = deps.now() - job.started, reason = reason })
+end
+
 local function poll(job)
     if state.job ~= job then return end
     if deps.runner.done(job.handle) then
         state.job = nil
         local ok, usable = pcall(deps.runner.result, job.handle)
+        record(ok and usable == true, job)
         finish(ok and usable == true)
     elseif deps.now() - job.started >= NetProbe.TIMEOUT_SECONDS then
         state.job = nil
         pcall(deps.runner.stop, job.handle)
+        record(false, job, "timeout")
         finish(false)
     else
         deps.scheduler:scheduleIn(NetProbe.POLL_SECONDS, function() poll(job) end)

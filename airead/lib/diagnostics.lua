@@ -23,6 +23,13 @@ local FIELDS = {
     task = true, show_wx = true, fields = true, more = true, background = true,
     -- How long the way back to the App took after a book closed, and a book's opening.
     close_ms = true, open_ms = true,
+    -- Where it runs and how it is set up (the start line and the export's header): the platform,
+    -- whether background work can use child processes, the kind of login, the switches that
+    -- change what runs.
+    platform = true, fork = true, login = true, sync_open = true, sync_close = true, report = true,
+    prefetch = true, open_on_start = true, auto_update = true, channel = true, annotations = true,
+    -- What waits at export time, and what is left of WeRead's shared cooldown.
+    pending_writes = true, pending_progress = true, backlog = true, rate_limited_s = true,
 }
 
 --- KOReader's monotonic clock in whole milliseconds (seconds' worth where it is not there).
@@ -103,6 +110,117 @@ function Diagnostics.record(event, fields, now)
     file:close()
 end
 
+------------------------------------------------------------------------------
+-- What KOReader's own thread is doing (a request, a task), so that a stall can name it.
+
+local current, last
+
+--- Start of something on KOReader's thread named by `code`; give the result to finish().
+function Diagnostics.begin(code)
+    local token = { code = code, started = Diagnostics.now_ms() }
+    current = token
+    return token
+end
+
+--- End of begin(token): its milliseconds (nil without a token).
+function Diagnostics.finish(token)
+    if type(token) ~= "table" then return nil end
+    token.ended = Diagnostics.now_ms()
+    if current == token then current = nil end
+    last = token
+    return token.ended - token.started
+end
+
+-- What ran on KOReader's thread between from_ms and to_ms (running still, or ended in between).
+local function activity_during(from_ms, to_ms)
+    if current and current.started <= to_ms then return current.code end
+    if last and last.ended and last.ended > from_ms then return last.code end
+    return nil
+end
+
+local function process_id()
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then return nil end
+    pcall(ffi.cdef, "int getpid(void);")
+    local ok_pid, pid = pcall(function() return ffi.C.getpid() end)
+    return ok_pid and tonumber(pid) or nil
+end
+
+-- Loaded in KOReader's own process (background workers are its forks).
+local main_pid = process_id()
+
+--- Whether this runs in KOReader's own process, not in a child doing background work (true when
+--- that cannot be told).
+function Diagnostics.in_main_process()
+    if not main_pid then return true end
+    return process_id() == main_pid
+end
+
+------------------------------------------------------------------------------
+-- UI stalls. After a moment when freezes were reported (start, waking, the network coming back,
+-- the App or a book opening or closing), KOReader's loop is checked every TICK_SECONDS for
+-- WATCH_SECONDS: a check that comes STALL_MS or more late is a stall ("ui_stall": how long the
+-- loop stood still, what started the window, what ran on KOReader's thread). Nothing runs
+-- outside these windows, and nothing while the device sleeps (unwatch on suspend).
+
+Diagnostics.WATCH_SECONDS = 120
+Diagnostics.TICK_SECONDS = 0.5
+Diagnostics.STALL_MS = 2000
+-- A longer gap is the device asleep without a suspend event seen, not a stall.
+local SLEEP_MS = 10 * 60 * 1000
+
+local scheduler
+local watching
+
+--- Tests: the scheduler of the checks (KOReader's UIManager by default).
+function Diagnostics.set_scheduler(value)
+    scheduler = value
+end
+
+local function get_scheduler()
+    if scheduler then return scheduler end
+    local ok, UIManager = pcall(require, "ui/uimanager")
+    return ok and type(UIManager) == "table" and UIManager or nil
+end
+
+--- Check KOReader's loop for WATCH_SECONDS from now (a running window is extended); `reason`: a
+--- code for what started it.
+function Diagnostics.watch(reason)
+    if not path then return end
+    local sched = get_scheduler()
+    if not sched then return end
+    local now = Diagnostics.now_ms()
+    if watching then
+        watching.until_ms = now + Diagnostics.WATCH_SECONDS * 1000
+        watching.reason = reason
+        return
+    end
+    local state = { reason = reason, until_ms = now + Diagnostics.WATCH_SECONDS * 1000, last_ms = now }
+    watching = state
+    local tick
+    tick = function()
+        if watching ~= state then return end
+        local at = Diagnostics.now_ms()
+        local late = at - state.last_ms - Diagnostics.TICK_SECONDS * 1000
+        if late >= Diagnostics.STALL_MS and late < SLEEP_MS then
+            Diagnostics.record("ui_stall", { ms = math.floor(late), reason = state.reason,
+                task = activity_during(state.last_ms, at) })
+        end
+        state.last_ms = at
+        if at >= state.until_ms then
+            watching = nil
+            return
+        end
+        sched:scheduleIn(Diagnostics.TICK_SECONDS, tick)
+    end
+    sched:scheduleIn(Diagnostics.TICK_SECONDS, tick)
+end
+
+--- Stop checking (the device goes to sleep).
+function Diagnostics.unwatch()
+    watching = nil
+end
+
 local function available_kb(meminfo)
     local values = {}
     for key, value in tostring(meminfo or ""):gmatch("([%a_]+):%s*(%d+)%s*kB") do
@@ -112,8 +230,23 @@ local function available_kb(meminfo)
     if values.MemFree then return values.MemFree + (values.Buffers or 0) + (values.Cached or 0) end
 end
 
+-- KOReader's device checks, in this order (an Android device may answer others too).
+local PLATFORMS = { "Android", "Kindle", "Kobo", "PocketBook", "Remarkable", "Cervantes", "SonyPRSTUX",
+    "Emulator", "Desktop" }
+
+local function platform_of(Device)
+    for _i, name in ipairs(PLATFORMS) do
+        local check = Device["is" .. name]
+        if type(check) == "function" then
+            local ok, yes = pcall(check, Device)
+            if ok and yes then return name:lower() end
+        end
+    end
+    return nil
+end
+
 --- What a report needs to know about where it ran: the plugin's and KOReader's versions, the
---- device model and the memory free now. `meminfo` defaults to /proc/meminfo.
+--- device model and platform, and the memory free now. `meminfo` defaults to /proc/meminfo.
 function Diagnostics.environment(plugin_version, meminfo)
     local env = { version = plugin_version }
     local ok_version, Version = pcall(require, "version")
@@ -122,7 +255,10 @@ function Diagnostics.environment(plugin_version, meminfo)
         if ok then env.koreader = revision end
     end
     local ok_device, Device = pcall(require, "device")
-    if ok_device and type(Device) == "table" then env.device = Device.model end
+    if ok_device and type(Device) == "table" then
+        env.device = Device.model
+        env.platform = platform_of(Device)
+    end
     if meminfo == nil then
         local file = io.open("/proc/meminfo", "rb")
         if file then

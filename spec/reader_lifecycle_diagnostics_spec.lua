@@ -77,8 +77,21 @@ host.read_report.on_close_document = function() closed = closed + 1 end
 host:onCloseDocument()
 list = events()
 expect(closed == 1 and list[5] == "reader_close ms=5", tostring(list[5]))
-expect(Diagnostics.since("close", 60000) == 10, "the close remembered")
+-- (The stall check the close starts reads the clock once more: 5 + 5 + 5.)
+expect(Diagnostics.since("close", 60000) == 15, "the close remembered")
 expect(Diagnostics.since("close", 60000) == nil, "once")
+
+-- Waking, a book opening and a book closing start the check for UI stalls (Diagnostics.watch);
+-- going to sleep stops it.
+local watched = {}
+Diagnostics.watch = function(reason) watched[#watched + 1] = reason end
+Diagnostics.unwatch = function() watched[#watched + 1] = "stop" end
+host:onSuspend()
+host:onResume()
+book_id = "123"
+pcall(host.onReaderReady, host)
+host:onCloseDocument()
+expect(table.concat(watched, ",") == "stop,resume,reader_open,reader_close", table.concat(watched, ","))
 
 Diagnostics.configure(nil)
 os.execute("rm -rf '" .. dir .. "'")

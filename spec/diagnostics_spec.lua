@@ -74,5 +74,83 @@ expect(Diagnostics.environment("1.0.1", "MemFree: 100 kB\nCached: 50 kB\n").memo
     "older kernels: free plus cache")
 expect(Diagnostics.environment("1.0.1", "").memory_kb == nil, "unknown memory left out")
 
+-- Where it runs: the platform, from KOReader's device.
+package.loaded["device"] = nil
+package.preload["device"] = function()
+    return { model = "Phone", isAndroid = function() return true end, isKindle = function() return false end }
+end
+expect(Diagnostics.environment("1.0.1", "").platform == "android", "platform")
+package.loaded["device"] = nil
+package.preload["device"] = function()
+    return { model = "KindlePaperWhite5", isAndroid = function() return false end, isKindle = function() return true end }
+end
+expect(Diagnostics.environment("1.0.1", "").platform == "kindle", "platform: Kindle")
+
+-- The install's picture (where it runs, whether background work can use child processes, the
+-- kind of login, the switches that change what runs) and what waits at export time: codes only.
+Diagnostics.MAX_BYTES = 256 * 1024
+os.remove(dir .. "/diagnostics.log")
+os.remove(dir .. "/diagnostics.log.1")
+Diagnostics.record("plugin_start", { platform = "android", fork = false, login = "eink", sync_open = true,
+    sync_close = true, report = "manual", prefetch = 10, open_on_start = false, auto_update = true,
+    channel = "pre-release", annotations = true }, 1796095800)
+local start_line = read(dir .. "/diagnostics.log")
+expect(start_line == "2026-12-01T03:30:00Z plugin_start annotations=true auto_update=true channel=pre-release"
+    .. " fork=false login=eink open_on_start=false platform=android prefetch=10 report=manual sync_close=true"
+    .. " sync_open=true\n", start_line)
+local header = read(Diagnostics.export(dir .. "/out",
+    { pending_writes = 2, pending_progress = 1, backlog = 3, rate_limited_s = 120 }, 1796095900))
+expect(header:find("pending_writes=2", 1, true) and header:find("pending_progress=1", 1, true)
+    and header:find("backlog=3", 1, true) and header:find("rate_limited_s=120", 1, true), header)
+
+-- UI stalls: after a moment when freezes happen (waking, the network back, the App or a book
+-- opening), KOReader's loop is checked every half second for two minutes. A check two seconds or
+-- more late is a stall, named after what ran on KOReader's own thread meanwhile (begin/finish).
+expect(Diagnostics.in_main_process(), "this is KOReader's own process")
+local clock, queue = 0, {}
+local real_now_ms = Diagnostics.now_ms
+Diagnostics.now_ms = function() return clock end
+Diagnostics.set_scheduler({ scheduleIn = function(_self, seconds, fn)
+    queue[#queue + 1] = { at = clock + seconds * 1000, fn = fn }
+end })
+local function run_due()
+    local due = table.remove(queue, 1)
+    if due then
+        clock = math.max(clock, due.at)
+        due.fn()
+    end
+    return due ~= nil
+end
+local function last_line() return read(dir .. "/diagnostics.log"):match("([^\n]+)\n$") end
+os.remove(dir .. "/diagnostics.log")
+Diagnostics.watch("resume")
+run_due()
+expect(read(dir .. "/diagnostics.log") == nil, "on time: nothing")
+-- A request of 24 s on KOReader's own thread.
+local request = Diagnostics.begin("shelf.sync")
+clock = clock + 24000
+expect(Diagnostics.finish(request) == 24000, "finish gives the milliseconds")
+run_due()
+expect(last_line():find(" ui_stall ms=23500 reason=resume task=shelf.sync$"), tostring(last_line()))
+-- Stalled with nothing of ours running: no task.
+clock = clock + 5000
+run_due()
+expect(last_line():find(" ui_stall ms=4500 reason=resume$"), tostring(last_line()))
+-- Asleep without a Suspend event (ten minutes or more): not a stall.
+clock = clock + 11 * 60 * 1000
+run_due()
+expect(last_line():find("ms=4500", 1, true), "a sleep is not a stall")
+-- Suspended: the checks stop.
+Diagnostics.unwatch()
+clock = clock + 30000
+run_due()
+expect(last_line():find("ms=4500", 1, true) and #queue == 0, "no checks while suspended")
+-- The window ends after two minutes: nothing keeps running.
+Diagnostics.watch("network")
+while run_due() do end
+expect(clock >= Diagnostics.WATCH_SECONDS * 1000 and #queue == 0, "the checks stop after the window")
+Diagnostics.now_ms = real_now_ms
+Diagnostics.set_scheduler(nil)
+
 os.execute("rm -rf '" .. dir .. "'")
 print(("diagnostics_spec: %d checks"):format(checks))

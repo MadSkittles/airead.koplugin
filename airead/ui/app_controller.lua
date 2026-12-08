@@ -12,6 +12,7 @@ local DerivedLogin = require("airead.lib.derived_login")
 local Diagnostics = require("airead.lib.diagnostics")
 local FinishState = require("airead.lib.app.finish_state")
 local NetErrors = require("airead.lib.net_errors")
+local RateLimit = require("airead.lib.rate_limit")
 local Content = require("airead.lib.content")
 local ProfileModel = require("airead.lib.app.profile_model")
 local RewardsModel = require("airead.lib.app.rewards_model")
@@ -51,6 +52,7 @@ function M:openAiReadApp(tab)
         end,
     }
     UIManager:show(self.app_shell)
+    Diagnostics.watch("app_open")
     -- After the first paint: how long the App took to show, and the whole way back from a book
     -- closed just before (KOReader closing the document included).
     UIManager:nextTick(function()
@@ -694,6 +696,9 @@ end
 --- notes, offline reading time), and the open book's progress is checked if it could not be
 --- before. Whether the network worked before says nothing now (airead.lib.net_probe).
 function M:onNetworkConnected()
+    Diagnostics.record("network", { result = "connected" })
+    -- What goes out now runs while the network settles: a freeze then shows in the log.
+    Diagnostics.watch("network")
     require("airead.lib.net_probe").invalidate()
     UIManager:scheduleIn(3, function()
         self:appFlushPendingProgress()
@@ -707,6 +712,10 @@ function M:onNetworkConnected()
             self:scheduleAutomaticAnnotations("network", 0.1)
         end
     end)
+end
+
+function M:onNetworkDisconnected()
+    Diagnostics.record("network", { result = "disconnected" })
 end
 
 function M:appSyncSubtitle()
@@ -1293,6 +1302,56 @@ function M:appLoginSubtitle()
     return table.concat({ name or _("Logged in"), method }, " · ")
 end
 
+--- The diagnostics log's picture of this install (codes and true/false only): versions, device and
+--- platform, whether background work can use child processes, the kind of login, and the
+--- switches that change what runs. Written at start and on top of an export.
+function M:diagnosticsEnvironment()
+    local env = Diagnostics.environment(self.version)
+    local ok_worker, BackgroundWorker = pcall(require, "airead.lib.background_worker")
+    if ok_worker and type(BackgroundWorker.can_fork) == "function" then env.fork = BackgroundWorker.can_fork() == true end
+    -- What cannot be read is left out: the log must never fail because of it.
+    pcall(function()
+        local settings = self.settings
+        local account = settings:get("account", {})
+        local logged_in = settings:is_cookie_configured() or settings:is_api_configured()
+        local method = type(account) == "table" and account.login_method or nil
+        env.login = not logged_in and "none" or (method ~= nil and method ~= "" and tostring(method) or "unknown")
+        local sync = settings:get("sync", {})
+        env.sync_open, env.sync_close = sync.pull_on_open == true, sync.upload_on_close == true
+        local report = settings:get("read_report", {})
+        env.report = report.enabled and tostring(report.mode or "on") or "off"
+        local cache = settings:get("cache", {})
+        env.prefetch = cache.auto_prefetch_next_chapter and (tonumber(cache.prefetch_chapter_count) or 0) or 0
+        env.annotations = cache.show_annotations ~= false
+        env.open_on_start = settings:get("open_app_on_start", false) == true
+        local update = settings:get("update", {})
+        env.auto_update = update.auto_check == true
+        env.channel = type(update.channel) == "string" and update.channel ~= "" and update.channel or "default"
+    end)
+    return env
+end
+
+--- The export's header: the install's picture, what waits to be sent (books with queued notes,
+--- books with progress to send, hours of offline reading time) and WeRead's cooldown left.
+function M:diagnosticsExportHeader()
+    local header = self:diagnosticsEnvironment()
+    pcall(function()
+        local count = 0
+        for _book in pairs(self.settings:get("pending_write_books", {}) or {}) do count = count + 1 end
+        header.pending_writes = count
+    end)
+    pcall(function() header.pending_progress = self.progress_sync and self.progress_sync:pending_count() or 0 end)
+    pcall(function()
+        local rows = self.library_db and self.library_db:loadOfflineReading()
+        header.backlog = type(rows) == "table" and #rows or 0
+    end)
+    pcall(function()
+        local left = (tonumber(RateLimit.until_time()) or 0) - RateLimit.now()
+        header.rate_limited_s = left > 0 and math.floor(left) or 0
+    end)
+    return header
+end
+
 --- 问题反馈: where to report, and 导出诊断信息 (airead.lib.diagnostics): the log of what the
 -- plugin did and how it went, with the versions and the device, saved in the download folder.
 function M:showAppFeedback()
@@ -1302,7 +1361,7 @@ function M:showAppFeedback()
         ok_text = _("Export diagnostics"),
         cancel_text = _("Close"),
         ok_callback = function()
-            local path, err = Diagnostics.export(self.settings.cache_dir, Diagnostics.environment(self.version))
+            local path, err = Diagnostics.export(self.settings.cache_dir, self:diagnosticsExportHeader())
             UIManager:show(require("ui/widget/infomessage"):new{
                 text = path and T(_("Diagnostics saved to:\n%1"), path)
                     or T(_("Could not export diagnostics:\n%1"), tostring(err)),

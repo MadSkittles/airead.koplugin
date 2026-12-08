@@ -89,4 +89,23 @@ expect(NetProbe.usable() == true, "a lookup that cannot start: the link check de
 -- Resetting the resolver (so the next lookup reads the current network settings) never fails.
 expect(type(NetProbe.reset_resolver()) == "boolean", "resolver reset")
 
+-- The diagnostics log keeps each lookup: usable or not and how long it took (a timeout said so):
+-- after waking, it shows when the network became usable.
+local Diagnostics = require("airead.lib.diagnostics")
+local probes = {}
+Diagnostics.record = function(event, fields) if event == "net_probe" then probes[#probes + 1] = fields end end
+NetProbe.configure{ runner = runner, scheduler = scheduler, now = now }
+scheduled = {}
+NetProbe.usable()
+clock = clock + 3
+jobs[#jobs].finished, jobs[#jobs].answer = true, true
+run_scheduled()
+expect(#probes == 1 and probes[1].result == true and probes[1].seconds == 3, "a lookup that answered")
+NetProbe.invalidate()
+NetProbe.usable()
+clock = clock + NetProbe.TIMEOUT_SECONDS
+run_scheduled()
+expect(#probes == 2 and probes[2].result == false and probes[2].reason == "timeout"
+    and probes[2].seconds == NetProbe.TIMEOUT_SECONDS, "a lookup that timed out")
+
 print(("net_probe_spec: %d checks"):format(checks))

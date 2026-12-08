@@ -157,7 +157,8 @@ expect(low_result and low_result.available_kb == 32 * 1024,
 local log_file = io.open(temp_dir .. "/diagnostics.log", "rb")
 local log_text = log_file and log_file:read("*a") or ""
 if log_file then log_file:close() end
-expect(log_text:match("worker_refused[^\n]*") == "worker_refused memory_kb=32768 reason=low_memory", log_text)
+expect(log_text:match("worker_refused[^\n]*") == "worker_refused memory_kb=32768 reason=low_memory task=worker",
+    log_text)
 Diagnostics.configure(nil)
 os.remove(temp_dir .. "/diagnostics.log")
 
@@ -242,5 +243,52 @@ local sleeper = new_worker(256 * 1024)
 sleeper:start { task = function(context) context.sleep(0.25) return "slept" end, on_done = function() end }
 callbacks[next_pid]()
 expect(math.abs(slept_us - 250000) <= 1, "context.sleep did not wait: " .. tostring(slept_us))
+
+-- The diagnostics log: a worker that cannot use child processes is written once per kind (on
+-- Android the App's covers never came, and nothing said why), and a run that failed, timed out
+-- or took SLOW_SECONDS or more is written with its kind, outcome and seconds.
+local records = {}
+Diagnostics.record = function(event, fields) records[#records + 1] = { event = event, fields = fields } end
+local function written(event)
+    local out = {}
+    for _i, item in ipairs(records) do
+        if item.event == event then out[#out + 1] = item.fields end
+    end
+    return out
+end
+local no_fork = BackgroundWorker:new{ temp_dir = temp_dir, scheduler = scheduler, now = function() return clock end }
+expect(not no_fork:available(), "no child processes in this spec without a runner")
+no_fork:start{ kind = "app_cover", task = function() end }
+no_fork:start{ kind = "app_cover", task = function() end }
+no_fork:start{ kind = "progress_pull", task = function() end }
+local refused = written("worker_refused")
+expect(#refused == 2 and refused[1].task == "app_cover" and refused[1].reason == "no_fork"
+    and refused[2].task == "progress_pull", "no child processes: once per kind")
+
+for index = #scheduled, 1, -1 do scheduled[index] = nil end -- polls left by the cases above
+local timed = new_worker(256 * 1024)
+records = {}
+local failing_ok = timed:start{ kind = "reading_time_backfill", task = function() error("network unreachable") end }
+local failing_pid = next_pid
+callbacks[failing_pid](); done[failing_pid] = true; poll()
+local finished = written("worker_done")
+expect(failing_ok and #finished == 1 and finished[1].task == "reading_time_backfill" and finished[1].outcome == "error",
+    "a failed run")
+timed:start{ kind = "progress_pull", timeout = 60, task = function() return "late" end }
+clock = clock + 61
+poll() -- no progress for a minute: terminated (and reaped at once here)
+finished = written("worker_done")
+expect(#finished == 2 and finished[2].task == "progress_pull" and finished[2].outcome == "timeout"
+    and finished[2].seconds == 61, "a run that timed out")
+timed:start{ kind = "app_cover", task = function() return "ok" end }
+local slow_pid = next_pid
+clock = clock + 40
+callbacks[slow_pid](); done[slow_pid] = true; poll()
+finished = written("worker_done")
+expect(#finished == 3 and finished[3].outcome == "slow" and finished[3].seconds == 40, "a slow run")
+timed:start{ kind = "app_cover", task = function() return "ok" end }
+local quick_pid = next_pid
+callbacks[quick_pid](); done[quick_pid] = true; poll()
+expect(#written("worker_done") == 3, "a quick success is not written")
 
 print(("background_worker_spec: %d checks"):format(checks))
