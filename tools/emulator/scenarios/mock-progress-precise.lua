@@ -9,14 +9,14 @@
 local dev = ...
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
-assert(dev.plugin().settings.mock_endpoint, "mock-progress-precise must run in the mock profile")
+local ENDPOINT = assert(dev.plugin().settings.mock_endpoint, "mock-progress-precise must run in the mock profile")
 local BOOK = "900001"
 
 local function http_json(method, path, body)
     local http, ltn12, json = require("socket.http"), require("ltn12"), require("json")
     local chunks, payload = {}, body and json.encode(body) or nil
     http.request{
-        url = "http://127.0.0.1:8765" .. path, method = method,
+        url = ENDPOINT .. path, method = method,
         source = payload and ltn12.source.string(payload) or nil,
         sink = ltn12.sink.table(chunks),
         headers = payload and { ["Content-Type"] = "application/json", ["Content-Length"] = tostring(#payload) } or nil,

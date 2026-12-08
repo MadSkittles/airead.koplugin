@@ -68,7 +68,8 @@ local host = setmetatable({
     chromeBook = function() return { book_id = "900001", title = "书" } end,
     ensureChaptersLoaded = function() return chapters end,
     weReadAnnotationStore = function() return { list = function() return {} end } end,
-    progress_sync = { capture_local = function() return {}, nil, { document_chapters = { 4 } } end },
+    progress_sync = { capture_local = function() return {}, nil, { document_chapters = { 4 } } end,
+        reader_moved = function(sync) sync.moves = (sync.moves or 0) + 1 end },
     openChapter = function(_self, _book, chapter) opened[#opened + 1] = chapter.chapterUid end,
 }, { __index = NoteSync })
 
@@ -98,6 +99,7 @@ local closed = false
 host:jumpToWeReadNote({ close = function() closed = true end }, rows[1])
 expect(closed and found_for[1].chapter_uid == "4" and found_for[1].text == "第四章的原文", "searched in its chapter")
 expect(events[#events - 1] == "stack" and events[#events] == "GotoXPointer", "jumped, way back kept")
+expect(host.progress_sync.moves == 1, "the reader moved there on purpose: the progress sync keeps it there")
 
 -- A note in another chapter file: that chapter opens first, then the passage is found there.
 found = nil
