@@ -44,6 +44,7 @@ function M:openAiReadApp(tab)
         },
         active = tab or "shelf",
         minute_refresh = function() return self.chromeStatus and self:chromeStatus().auto_refresh end,
+        on_exit = function() self:closeAiReadApp() end,
         on_close = function()
             self.app_shell = nil
             if self.app_cover_loader then self.app_cover_loader:cancel() end
@@ -69,10 +70,16 @@ function M:onShowAiReadApp()
     return true
 end
 
---- "返回 KOReader": close the App and do not bring it back after reading.
+--- "返回 KOReader" (and Back on the App's root page): close the App, do not bring it back after
+--- reading, and leave KOReader's file browser in its start folder (home, where KOReader opens it at
+--- start-up). KOReader shows the folder of the book it closes: after a book read from the App,
+--- the book's download folder lay under the App.
 function M:closeAiReadApp()
     AppState.reopen_tab, AppState.reopen_pages = nil, nil
     if self.app_shell then self.app_shell:close() end
+    -- The file chooser's goHome: FileManager:goHome asks to set a home folder when there is none.
+    local chooser = self.ui and self.ui.file_chooser
+    if chooser and chooser.goHome then chooser:goHome() end
 end
 
 --- Called by closeWeReadUI() before a document opens: remember the tab and the pages opened
