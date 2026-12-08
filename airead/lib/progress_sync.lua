@@ -832,8 +832,9 @@ end
 -- moved, that one; both moved, the later one; never agreed, the cloud (with an undo). Moved
 -- means another place (PositionMapper.same_place), never another percent.
 function ProgressSync:_winner(local_position, remote, book_id)
-    -- Pages turned since the book opened (the cloud answered late): reading here is newest.
-    if self.moved_at then return "local", "reading_here" end
+    -- Pages turned since this check began (its answer came late, or it waited for the network):
+    -- reading here is newest. Pages turned before it are in local_position and compared below.
+    if self.moved_during_check then return "local", "reading_here" end
     local book = self.get_book(book_id)
     book = type(book) == "table" and book or {}
     local baseline = book.agreed_position or book.last_uploaded_position
@@ -842,7 +843,8 @@ function ProgressSync:_winner(local_position, remote, book_id)
     local remote_moved = not PositionMapper.same_place(remote, baseline)
     if local_moved and not remote_moved then return "local", "only_local_moved" end
     if remote_moved and not local_moved then return "remote", "only_remote_moved" end
-    local local_at = tonumber(book.local_changed_at)
+    -- This device last moved: in this session, else as kept at the last close or suspend.
+    local local_at = tonumber(self.moved_at) or tonumber(book.local_changed_at)
     local remote_at = tonumber(remote.updated_at)
     if local_at and remote_at and local_at > remote_at then return "local", "local_later" end
     return "remote", "remote_later"
@@ -970,6 +972,8 @@ function ProgressSync:_pull(options)
     if retry_token == nil then
         self.pull_retry_token = self.pull_retry_token + 1
         retry_token = self.pull_retry_token
+        -- A new check (its retries go on with it): pages turned from now on are reading here.
+        self.moved_during_check = false
     elseif retry_token ~= self.pull_retry_token then
         return false
     end
@@ -1422,7 +1426,7 @@ function ProgressSync:on_reader_ready()
     self.document_context = nil
     self.verified = false
     self.dirty = false
-    self.moved_at = nil
+    self.moved_at, self.moved_during_check = nil, false
     self.own_xpointer, self.own_fraction = nil, nil
     self.state = "waiting"
     trace("open", "scheduled")
@@ -1474,6 +1478,12 @@ function ProgressSync:_is_own_position(xpointer)
     return fraction ~= nil and math.abs(fraction - self.own_fraction) < 1e-6
 end
 
+--- The reader went to another page (not where a jump of ours put it).
+function ProgressSync:reader_moved()
+    self.moved_at = self.now()
+    self.moved_during_check = true
+end
+
 function ProgressSync:on_page_update()
     if not self.current_book_id then return end
     -- A page turn only has to be noticed: compare the page position; the page text is read
@@ -1485,7 +1495,7 @@ function ProgressSync:on_page_update()
         if ok and type(xpointer) == "string" then
             if xpointer ~= known then
                 self.dirty = true
-                if not self:_is_own_position(xpointer) then self.moved_at = self.now() end
+                if not self:_is_own_position(xpointer) then self:reader_moved() end
             end
             return
         end
@@ -1495,7 +1505,7 @@ function ProgressSync:on_page_update()
     if self.local_position
         and not PositionMapper.same_position(position, self.local_position) then
         self.dirty = true
-        if not self:_is_own_position(nil) then self.moved_at = self.now() end
+        if not self:_is_own_position(nil) then self:reader_moved() end
     end
     self.local_position = position
 end

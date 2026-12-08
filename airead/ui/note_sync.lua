@@ -510,7 +510,7 @@ local function go_to_found(self, found, keep_way_back)
     elseif found.percent then
         self.ui:handleEvent(Event:new("GotoPercent", found.percent))
     end
-    if self.progress_sync then self.progress_sync.moved_at = os.time() end
+    if self.progress_sync then self.progress_sync:reader_moved() end
 end
 
 local function find_note(self, target)

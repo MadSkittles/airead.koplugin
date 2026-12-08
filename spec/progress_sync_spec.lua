@@ -394,6 +394,82 @@ test("woken: pages turned after waking, before the cloud answered, keep the read
     eq(#f.jumps, 0, "reading since waking: the reader stays")
 end)
 
+-- 立即同步进度 later in the session: pages turned before the check are not "reading here".
+-- Before, any page turned since the book opened kept the reader where it was: the phone's
+-- newer position was never followed, and closing the book sent the older page over it.
+test("pages turned, then the phone read on: 立即同步进度 follows the phone", function()
+    local now = 100
+    local remote = {
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 90,
+    }
+    local f = fixture(remote, { now = function() return now end })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(f.sync:status().verified, true, "the same place on opening")
+    now = 200
+    f.document.page = 30
+    f.sync:on_page_update()
+    -- The phone reads on, after the last page turned here.
+    remote.progress, remote.chapterUid, remote.chapterIdx = 50, 33, 3
+    remote.chapterOffset, remote.updateTime = 100, 300
+    now = 400
+    f.sync:sync_now()
+    f.drain()
+    eq(#f.jumps, 1, "goes to the phone's position")
+    eq(f.jumps[1], 0.5, "jump fraction")
+    eq(last_note(f, "remote_applied_undo") ~= nil, true, "with an undo")
+    f.sync:on_close_document()
+    f.drain()
+    eq(#f.uploads, 0, "the older page does not go up over it")
+end)
+
+-- Both moved (here: back to chapter 11, estimated positions are the same place anywhere in their
+-- chapter): the later one wins, and this device's time is its last page turn in this session.
+test("the phone read, then pages turned here: 立即同步进度 keeps this device and sends it", function()
+    local now = 100
+    local remote = {
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 90,
+    }
+    local f = fixture(remote, { now = function() return now end })
+    f.sync:on_reader_ready()
+    f.drain()
+    remote.progress, remote.chapterUid, remote.chapterIdx = 50, 33, 3
+    remote.chapterOffset, remote.updateTime = 100, 150
+    now = 200
+    f.document.page = 5
+    f.sync:on_page_update()
+    now = 400
+    f.sync:sync_now()
+    f.drain()
+    eq(#f.jumps, 0, "read here later: stays")
+    eq(#f.uploads, 1, "and goes up now")
+    eq(f.uploads[1] and f.uploads[1].percent, 5, "this device's position")
+end)
+
+test("pages turned while 立即同步进度 waits for its answer: the reader stays", function()
+    local now, answer = 100, nil
+    local remote = {
+        bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 90,
+    }
+    local f = fixture(remote, { now = function() return now end, run_online = function(_kind, callback)
+        if answer == false then answer = callback else callback() end
+        return true
+    end })
+    f.sync:on_reader_ready()
+    f.drain()
+    remote.progress, remote.chapterUid, remote.chapterIdx = 50, 33, 3
+    remote.chapterOffset, remote.updateTime = 100, 300
+    now = 400
+    answer = false
+    f.sync:sync_now()
+    now = 410
+    f.document.page = 30
+    f.sync:on_page_update()
+    answer()
+    f.drain()
+    eq(#f.jumps, 0, "no jump in the middle of reading")
+end)
+
 test("back online: an open book whose check failed offline is checked now", function()
     local online = false
     local f = fixture({
