@@ -121,7 +121,11 @@ function M:closeWeReadUI()
 end
 
 function M:onAiReadAccountChanged()
+    local shell = self.app_shell
+    local tab = shell and not shell.closed and shell.active or nil
     self:closeWeReadUI()
+    -- The App showed the previous account (or none, before a first login): it comes back fresh.
+    if self.reopenAiReadAppFresh then self:reopenAiReadAppFresh(tab) end
     self.shelf_regular = nil
     self.shelf_mp = nil
     self.shelf_books = nil

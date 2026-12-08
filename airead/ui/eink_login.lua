@@ -245,8 +245,11 @@ function EinkLogin:_finish(code, generation)
         end
         logger.info("e-ink login completed")
         self.host:refreshLoginMenu()
-        self.host:showInfo(T(_("WeRead login successful.\n\nAccount: %1\nCookie: %2\nOfficial API key: %3"),
-            result.name ~= "" and result.name or _("Unknown account"), _("configured"), _("configured")))
+        -- After the App, if it showed, came back for the new account (the next tick).
+        UIManager:scheduleIn(0.3, function()
+            self.host:showInfo(T(_("WeRead login successful.\n\nAccount: %1\nCookie: %2\nOfficial API key: %3"),
+                result.name ~= "" and result.name or _("Unknown account"), _("configured"), _("configured")))
+        end)
         if on_done then UIManager:scheduleIn(0.5, on_done) end
     end)
 end

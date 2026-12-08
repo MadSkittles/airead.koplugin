@@ -727,6 +727,11 @@ local zh = {
         "也可以改用网页版扫码登录（没有每周阅读奖励、移出书架和公众号文章）。",
     ["Use web login"] = "改用网页登录",
     ["Web QR login"] = "网页版扫码登录",
+    ["Log in with WeChat: scan the QR code shown next and confirm the login on the phone. WeRead then lists this device as an e-ink reader (BOOX) under its login devices.\n\nBefore scanning, get an API key in the WeRead app: Me → Settings → WeRead Skill → Get API Key."] =
+        "用微信扫码登录：扫描接下来显示的二维码，并在手机上确认登录。登录后，微信读书的登录设备里会多一台墨水屏设备（BOOX）。\n\n扫码前，请先在微信读书 App 的「我 → 设置 → 微信读书 Skill」点「获取 API Key」。",
+    ["Scan to log in"] = "扫码登录",
+    ["Tap here to log in with WeChat"] = "点此扫码登录",
+    ["Your bookshelf, reading progress and notes sync after logging in"] = "登录后同步书架、阅读进度和笔记",
     ["Please scan with the same WeChat account as the current login."] = "请用当前登录的微信账号扫码。",
     ["Authorized · %1"] = "已授权 · %1",
     ["Not authorized · for rewards, removing books and WeChat articles"] = "未授权 · 用于阅读奖励、移出书架和微信文章",

@@ -87,6 +87,20 @@ function M:suspendAiReadAppForReading()
     end
 end
 
+--- After a login (the account changed): the App that showed comes back fresh on the same tab,
+--- without the pages of the previous account (or of none); while a book is open, when it closes.
+--- tab: the App's tab before the change, nil when it was not showing.
+function M:reopenAiReadAppFresh(tab)
+    AppState.reopen_pages = nil
+    if not tab then return end
+    if self.ui and self.ui.document then
+        AppState.reopen_tab = tab
+        return
+    end
+    AppState.reopen_tab = nil
+    UIManager:nextTick(function() self:openAiReadApp(tab) end)
+end
+
 --- Bring the App back on the file manager after a book opened from it is closed. This plugin
 -- instance is created with the file manager; onShow below does it once KOReader shows that, the
 -- next tick in case the event never comes.
@@ -388,6 +402,11 @@ function M:appAccountName()
     local account = self.settings:get("account", {})
     return type(account) == "table" and type(account.name) == "string" and account.name ~= ""
         and account.name or nil
+end
+
+--- Whether there is a login (我的 shows the way in without one).
+function M:appLoggedIn()
+    return self.settings:is_cookie_configured()
 end
 
 -- 我的 as last read, kept for the next time the page opens (library_db shelf extras).

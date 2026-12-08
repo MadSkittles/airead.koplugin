@@ -371,5 +371,14 @@ expect(#dialogs == 1, "old shelf cache repeated the upgrade hint before a refres
 host.shelf_group_key = "archive:7"
 host:onAiReadAccountChanged()
 expect(host.shelf_groups == nil and host.shelf_group_key == nil, "account switch retained old groups")
+-- A login while the App showed: the App is told its tab to come back on (fresh).
+local reopened
+host.reopenAiReadAppFresh = function(_self, tab) reopened = tab or "none" end
+host.app_shell = { closed = false, active = "me", close = function(shell) shell.closed = true end }
+host:onAiReadAccountChanged()
+expect(reopened == "me", "the App comes back on its tab after a login")
+host.app_shell = nil
+host:onAiReadAccountChanged()
+expect(reopened == "none", "nothing to bring back without the App")
 
 print(("bookshelf_pagination_spec: %d checks"):format(checks))
