@@ -65,6 +65,8 @@ local fake_settings = {
         if value == nil then return default end
         return value
     end,
+    is_cookie_configured = function() return false end,
+    is_api_configured = function() return false end,
 }
 
 local migrations_ran = false
@@ -87,6 +89,14 @@ package.preload["airead.lib.diagnostics"] = function()
         configure = function() end,
         environment = function(version) return { version = version, device = "Emulator" } end,
         record = function(event, fields) diagnostic_records[#diagnostic_records + 1] = { event, fields } end,
+        watch = function(reason) diagnostic_records[#diagnostic_records + 1] = { "watch", { reason = reason } } end,
+        unwatch = function() end,
+        begin = function() return {} end,
+        finish = function() return 0 end,
+        in_main_process = function() return true end,
+        now_ms = function() return 0 end,
+        mark = function() return 0 end,
+        since = function() return nil end,
     }
 end
 local cover_installs = {}
@@ -309,6 +319,14 @@ for _i, entry in ipairs(diagnostic_records) do
     end
 end
 expect(starts == 1, "one start line per process: " .. starts)
+-- And with the install's picture (login, switches) and the check for a freeze while starting.
+local start_entry, start_watch
+for _i, entry in ipairs(diagnostic_records) do
+    if entry[1] == "plugin_start" then start_entry = entry[2] end
+    if entry[1] == "watch" and entry[2].reason == "start" then start_watch = true end
+end
+expect(start_entry and start_entry.login ~= nil and start_entry.sync_open ~= nil and start_watch,
+    "start line: the install's picture, and the stall check")
 
 -- 启动时打开 aiRead (我的 → 设置): off by default. On, a KOReader that starts into its file
 -- manager opens the App on the first tick, once per process; one that starts into a book (or

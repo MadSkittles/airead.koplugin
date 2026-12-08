@@ -11,6 +11,8 @@ local function expect(condition, message)
 end
 
 local responses = {}
+-- The time a stubbed request takes (response.ms), on the diagnostics clock.
+local fake_clock = { ms = 0 }
 package.preload["ltn12"] = function()
     return { source = { string = function(value) return function() return value end end } }
 end
@@ -26,6 +28,7 @@ end
 package.preload["socket.http"] = function()
     return { request = function(options)
         local response = table.remove(responses, 1) or { code = 200, body = "{}" }
+        if response.ms then fake_clock.ms = fake_clock.ms + response.ms end
         if response.raise then return nil, response.raise end
         if options.sink then options.sink(response.body or "") end
         return 1, response.code, response.headers or {}, response.status
@@ -88,5 +91,22 @@ local before = #recorded
 responses = { { code = 500, body = "" } }
 client:request({ url = "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv", skip_cookie = true })
 expect(#recorded == before, "requests to other services are not written")
+
+-- A request on KOReader's own thread that takes two seconds or more held the reader that long:
+-- its API and milliseconds are written (answered or not), and a stall meanwhile names it.
+Diagnostics.now_ms = function() return fake_clock.ms end
+recorded = {}
+responses = { { code = 200, body = "{}", ms = 3000 } }
+client:request({ url = "https://i.weread.qq.com/api/agent/gateway", method = "POST", body = "{}", skip_cookie = true,
+    diagnostic_api = "/shelf/sync" })
+expect(#recorded == 1 and recorded[1].event == "http_slow" and recorded[1].fields.api == "shelf.sync"
+    and recorded[1].fields.ms == 3000, "a slow request on KOReader's thread")
+responses = { { code = 200, body = "{}", ms = 300 } }
+client:request({ url = "https://weread.qq.com/web/book/info", skip_cookie = true })
+expect(#recorded == 1, "a quick one is not written")
+responses = { { code = 200, body = "", ms = 2500 } }
+client:request({ url = "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv", skip_cookie = true })
+expect(recorded[2] and recorded[2].event == "http_slow" and recorded[2].fields.api == "other"
+    and recorded[2].fields.ms == 2500, "another service's slow request: written without its name")
 
 print(("client_diagnostics_spec: %d checks"):format(checks))
