@@ -28,6 +28,7 @@ local ReadingTimeLedger = require("airead.lib.reading_time_ledger")
 local Settings = require("airead.lib.settings")
 local Updater = require("airead.lib.updater")
 local UpdaterUI = require("airead.ui.updater")
+local WorkerSettings = require("airead.lib.worker_settings")
 
 local _ = PluginUtil.tr
 
@@ -136,6 +137,11 @@ function WeReadPlugin:init()
     self.login_worker = BackgroundWorker:new{
         temp_dir = self.settings.data_dir .. "/workers",
     }
+    -- The progress checks' own worker: they never wait behind a download.
+    self.sync_worker = BackgroundWorker:new{
+        temp_dir = self.settings.data_dir .. "/workers",
+        min_available_kb = 64 * 1024,
+    }
     self.qr_login = QRLogin:new(self, self.client, self.settings, self.login_worker)
     self.read_report = ReadReport:new{
         settings = self.settings,
@@ -240,6 +246,34 @@ function WeReadPlugin:init()
         upload_position_async = function(book_id, position, elapsed_seconds, on_done, options)
             return self.read_report:upload_position_async(
                 book_id, position, elapsed_seconds, on_done, options)
+        end,
+        -- The check's requests in a child process: on KOReader's thread they froze a Kindle woken
+        -- in a network for seconds (several requests, and the renewal of an expired session).
+        -- What the child renewed comes back as from the other workers (airead.lib.worker_settings).
+        fetch_remote_async = function(book_id, chapters, on_done)
+            local worker = self.sync_worker
+            if not (worker and worker:available()) then return false end
+            local expected = WorkerSettings.fingerprint(self.settings)
+            local started = worker:start{
+                kind = "progress_pull",
+                queue = true,
+                timeout = 60,
+                task = function()
+                    local renewed = WorkerSettings.capture(self.settings)
+                    local remote, err = self.progress_sync:_fetch_remote(book_id, chapters)
+                    return { remote = remote, error = err ~= nil and tostring(err) or nil, auth = renewed() }
+                end,
+                on_done = function(result)
+                    local value = type(result) == "table" and result.ok and type(result.value) == "table"
+                        and result.value or nil
+                    if value and type(value.auth) == "table" then
+                        WorkerSettings.merge(self.settings, expected, value.auth)
+                    end
+                    if value then return on_done(value.remote, value.error) end
+                    on_done(nil, type(result) == "table" and tostring(result.error or "worker failed") or "worker failed")
+                end,
+            }
+            return started == true
         end,
         goto_fraction = function(fraction)
             -- Not rounded to a whole percent: that is several pages in a long book.
