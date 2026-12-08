@@ -39,10 +39,10 @@ local function lookup()
     return socket.dns.toip(NetProbe.HOST) ~= nil
 end
 
+-- Android too (KOReader forks there as well); where no child can start, the link check decides.
 local function default_runner()
     local ok, FFIUtil = pcall(require, "ffi/util")
     if not ok or type(FFIUtil.runInSubProcess) ~= "function" then return nil end
-    if type(FFIUtil.isAndroid) == "function" and FFIUtil.isAndroid() then return nil end
     local ffi = require("ffi")
     require("ffi/posix_h")
     return {

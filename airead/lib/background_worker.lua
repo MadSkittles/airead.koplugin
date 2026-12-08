@@ -67,10 +67,11 @@ local function memory_error(value)
         or text:find("enomem", 1, true)
 end
 
+-- Android too: KOReader forks there as well (cover extraction, cancellable lookups). Without a
+-- runner the App's covers never downloaded and other background work ran on KOReader's thread.
 local function default_runner()
     if type(FFIUtil.runInSubProcess) ~= "function"
         or type(FFIUtil.isSubProcessDone) ~= "function" then return nil end
-    if type(FFIUtil.isAndroid) == "function" and FFIUtil.isAndroid() then return nil end
     return {
         run = function(callback)
             return FFIUtil.runInSubProcess(callback, false, false)
