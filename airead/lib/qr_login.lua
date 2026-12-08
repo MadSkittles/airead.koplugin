@@ -559,12 +559,15 @@ function QRLogin:_complete(login_result, generation)
         end
         logger.info("login completed")
         self.host:refreshLoginMenu()
-        self.host:showInfo(T(
-            _("WeRead login successful.\n\nAccount: %1\nCookie: %2\nOfficial API key: %3"),
-            account_name,
-            _("configured"),
-            _("configured")
-        ))
+        -- After the App, if it showed, came back for the new account (the next tick).
+        UIManager:scheduleIn(0.3, function()
+            self.host:showInfo(T(
+                _("WeRead login successful.\n\nAccount: %1\nCookie: %2\nOfficial API key: %3"),
+                account_name,
+                _("configured"),
+                _("configured")
+            ))
+        end)
         local on_login = self.on_login
         self.on_login = nil
         if type(on_login) == "function" then UIManager:scheduleIn(0.5, on_login) end

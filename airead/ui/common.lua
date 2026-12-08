@@ -41,9 +41,32 @@ function M:offerWeReadRelogin(retry)
 end
 
 --- 一次扫码登录: the e-ink QR scan makes the whole login (airead.ui.eink_login); on_login runs
---- after it. A failure there offers the web QR login (startWebLogin).
+--- after it. A failure there offers the web QR login (startWebLogin). Logged out (a first login),
+--- a few words come first: what to scan, and the Skills API key it needs, with the web QR login
+--- as the other way; scanning again for an expired login goes straight to the QR code.
 function M:startLogin(on_login)
-    self:einkLogin():start(on_login, { login = true })
+    if self.settings:is_cookie_configured() then
+        return self:einkLogin():start(on_login, { login = true })
+    end
+    local dialog
+    local function choose(start)
+        return function()
+            UIManager:close(dialog)
+            start()
+        end
+    end
+    dialog = require("ui/widget/buttondialog"):new{
+        title = _("Log in with WeChat: scan the QR code shown next and confirm the login on the phone. WeRead then lists this device as an e-ink reader (BOOX) under its login devices.\n\nBefore scanning, get an API key in the WeRead app: Me → Settings → WeRead Skill → Get API Key."),
+        title_align = "left",
+        buttons = {
+            { { text = _("Scan to log in"), callback = choose(function()
+                self:einkLogin():start(on_login, { login = true })
+            end) } },
+            { { text = _("Web QR login"), callback = choose(function() self:startWebLogin(on_login) end) } },
+            { { text = _("Cancel"), callback = choose(function() end) } },
+        },
+    }
+    UIManager:show(dialog)
 end
 
 --- The web QR login: the fallback when the e-ink login cannot be used (账户管理 → 网页版扫码登录).
@@ -265,7 +288,10 @@ function M:requireLogin(require_cookie, require_api_key)
     if not missing_cookie and not missing_api_key then
         return true
     end
-    self:showTransientInfo(_("Please scan the QR code to log in first."), 2)
+    -- Logged out, the login's own words say what is needed (startLogin).
+    if self.settings:is_cookie_configured() then
+        self:showTransientInfo(_("Please scan the QR code to log in first."), 2)
+    end
     UIManager:scheduleIn(0.2, function()
         self:startLogin()
     end)
