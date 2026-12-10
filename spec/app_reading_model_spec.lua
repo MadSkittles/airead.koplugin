@@ -29,6 +29,11 @@ expect(Reading.percent_text(71.9) == "71%" and Reading.percent_text(nil) == "0%"
 expect(Reading.eta_minutes(46, 30) == 23, "46 pages × 30 s = 23 min")
 expect(Reading.eta_minutes(1, 10) == 1, "under a minute rounds up to 1")
 expect(Reading.eta_minutes(10, nil) == nil and Reading.eta_minutes(0, 30) == nil, "unknown speed or nothing left")
+-- A book with no reading time yet (KOReader's average of 0/0) or pages it cannot count: unknown,
+-- not "约 nan 分钟后读完".
+local nan = 0 / 0
+expect(Reading.eta_minutes(46, nan) == nil and Reading.eta_minutes(nan, 30) == nil, "NaN: unknown")
+expect(Reading.eta_minutes(math.huge, 30) == nil and Reading.eta_minutes(46, math.huge) == nil, "infinite: unknown")
 
 -- Auto page turn interval steps by 5 s within 5..300.
 expect(Reading.next_interval(30, 1) == 35 and Reading.next_interval(30, -1) == 25, "interval steps")
