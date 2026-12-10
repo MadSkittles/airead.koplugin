@@ -92,10 +92,21 @@ start({ upload_on_close = false })
 expect(values.sync.pull_on_open == nil and values.sync.upload_on_close == false, "one set: left alone")
 start({ pull_on_open = true })
 expect(values.sync.pull_on_open == true and values.sync.upload_on_close == nil, "the other set: left alone")
--- Only once.
+-- A new install of 1.2.0-beta.14: both repairs done (nothing to repair yet), then its start's
+-- diagnostics saved {} before anything else read the switches. An empty table is never a choice:
+-- both on at the next start, whenever it was saved.
+values = { auth_schema_version = Settings.AUTH_SCHEMA_VERSION, progress_switches_fixed = true,
+    progress_switches_defaulted = true, sync = {} }
+settings = Settings:new()
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == true, "a new install of beta.14: both on")
+expect(ProgressSync._config({ settings = settings }).pull_on_open == true, "and it syncs progress again")
 start({})
 values.sync = {}
 Settings:new()
-expect(values.sync.pull_on_open == nil, "only once")
+expect(values.sync.pull_on_open == true and values.sync.upload_on_close == true, "an empty table saved later: both on")
+-- Both turned off since: a choice, kept.
+values.sync = { pull_on_open = false, upload_on_close = false }
+Settings:new()
+expect(values.sync.pull_on_open == false and values.sync.upload_on_close == false, "both off by choice: kept")
 
 print(("settings_progress_switches_spec: %d checks"):format(checks))
