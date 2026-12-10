@@ -233,16 +233,14 @@ function Settings:new()
         obj.store:saveSetting("progress_switches_fixed", true)
         legacy_changed = true
     end
-    -- Until 1.2.0-beta.7 the progress sync read its switches with an empty table as the default:
-    -- a new install kept {} and synced nothing, though both are on by default. Neither switch
-    -- ever set: both on, once; one set was a choice and stays.
-    if not obj.store:readSetting("progress_switches_defaulted", nil) then
-        local sync = obj.store:readSetting("sync", nil)
-        if type(sync) == "table" and sync.pull_on_open == nil and sync.upload_on_close == nil then
-            sync.pull_on_open, sync.upload_on_close = true, true
-            obj.store:saveSetting("sync", sync)
-        end
-        obj.store:saveSetting("progress_switches_defaulted", true)
+    -- Until 1.2.0-beta.7 the progress sync, and in 1.2.0-beta.14 the diagnostics at start, read the
+    -- switches with an empty table as the default: a new install kept {} and synced nothing, though
+    -- both are on by default. Neither switch ever set: both on. One set was a choice and stays; an
+    -- empty table never is one, so this holds at every start.
+    local sync = obj.store:readSetting("sync", nil)
+    if type(sync) == "table" and sync.pull_on_open == nil and sync.upload_on_close == nil then
+        sync.pull_on_open, sync.upload_on_close = true, true
+        obj.store:saveSetting("sync", sync)
         legacy_changed = true
     end
     for _, key in ipairs({
@@ -289,6 +287,15 @@ function Settings:get(key, default)
         books[book_id] = BookStore.load(self, book_id, index)
     end
     return books
+end
+
+--- A setting as get() reads it (a key never saved reads as its default), without saving anything:
+--- for code that only looks, like the diagnostics log. KOReader saves a default given to the first
+--- read of a key, so a look with get() and a default of its own decides what the plugin reads later.
+function Settings:peek(key)
+    local value = self.store:readSetting(key)
+    if value == nil then return deepcopy(defaults[key]) end
+    return value
 end
 
 --- One book's record (nil when there is none), without reading the others' record files.

@@ -48,6 +48,7 @@ local host = setmetatable({
             if values[key] == nil then return default end
             return values[key]
         end,
+        peek = function(_self, key) return values[key] end,
         is_cookie_configured = function() return true end,
         is_api_configured = function() return true end,
     },

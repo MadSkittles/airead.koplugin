@@ -1309,22 +1309,25 @@ function M:diagnosticsEnvironment()
     local env = Diagnostics.environment(self.version)
     local ok_worker, BackgroundWorker = pcall(require, "airead.lib.background_worker")
     if ok_worker and type(BackgroundWorker.can_fork) == "function" then env.fork = BackgroundWorker.can_fork() == true end
-    -- What cannot be read is left out: the log must never fail because of it.
+    -- What cannot be read is left out: the log must never fail because of it. It only looks
+    -- (peek): this runs at start, often the first read of a setting, and what get() reads first
+    -- is saved.
     pcall(function()
         local settings = self.settings
-        local account = settings:get("account", {})
+        local function peek(key) return settings:peek(key) or {} end
+        local account = peek("account")
         local logged_in = settings:is_cookie_configured() or settings:is_api_configured()
         local method = type(account) == "table" and account.login_method or nil
         env.login = not logged_in and "none" or (method ~= nil and method ~= "" and tostring(method) or "unknown")
-        local sync = settings:get("sync", {})
+        local sync = peek("sync")
         env.sync_open, env.sync_close = sync.pull_on_open == true, sync.upload_on_close == true
-        local report = settings:get("read_report", {})
+        local report = peek("read_report")
         env.report = report.enabled and tostring(report.mode or "on") or "off"
-        local cache = settings:get("cache", {})
+        local cache = peek("cache")
         env.prefetch = cache.auto_prefetch_next_chapter and (tonumber(cache.prefetch_chapter_count) or 0) or 0
         env.annotations = cache.show_annotations ~= false
-        env.open_on_start = settings:get("open_app_on_start", false) == true
-        local update = settings:get("update", {})
+        env.open_on_start = settings:peek("open_app_on_start") == true
+        local update = peek("update")
         env.auto_update = update.auto_check == true
         env.channel = type(update.channel) == "string" and update.channel ~= "" and update.channel or "default"
     end)

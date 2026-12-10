@@ -65,6 +65,7 @@ local fake_settings = {
         if value == nil then return default end
         return value
     end,
+    peek = function(_self, key) return settings_values[key] end,
     is_cookie_configured = function() return false end,
     is_api_configured = function() return false end,
 }
