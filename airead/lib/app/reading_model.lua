@@ -37,10 +37,18 @@ function ReadingModel.percent_text(percent)
     return tostring(math.floor(tonumber(percent) or 0)) .. "%"
 end
 
---- Whole minutes left (rounded up), or nil when the speed or the remaining pages are unknown.
+-- A real, finite number (NaN compares false with everything: it passed the checks below).
+local function finite(value)
+    return value ~= nil and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+--- Whole minutes left (rounded up), or nil when the speed or the remaining pages are unknown
+--- (also NaN or infinite: a book with no reading time yet averages 0/0 seconds a page).
 function ReadingModel.eta_minutes(pages_left, seconds_per_page)
     pages_left, seconds_per_page = tonumber(pages_left), tonumber(seconds_per_page)
-    if not pages_left or pages_left <= 0 or not seconds_per_page or seconds_per_page <= 0 then return nil end
+    if not finite(pages_left) or pages_left <= 0 or not finite(seconds_per_page) or seconds_per_page <= 0 then
+        return nil
+    end
     return math.max(1, math.ceil(pages_left * seconds_per_page / 60))
 end
 
