@@ -49,6 +49,10 @@ function M:showEndOfBookDialog(book_id)
     if chapters then
         local chapter_info = { self:getChapterInfoFromFile(book, file_path) }
         current_idx, is_full_book = chapter_info[1], chapter_info[3]
+        if chapter_info[4] and self.rangeCurrentIndex then
+            -- A 章节版 file: the chapter being read in it.
+            current_idx, is_full_book = self:rangeCurrentIndex({ range = chapter_info[4] }), false
+        end
     end
     -- The chapter-nav row is shown only for single downloaded chapters (a mapped
     -- current chapter that is not part of a full-book EPUB); "next chapter"
@@ -61,11 +65,10 @@ function M:showEndOfBookDialog(book_id)
             _("This action requires an open WeRead book."), 1)
     end
 
-    -- Keep the reader quick menu in sync with the global display preference.
-    -- Document-level matching may be incomplete while chapters are being
+    -- Keep the reader quick menu in sync with the 划线想法与笔记 switches (the master switch and
+    -- this book's). Document-level matching may be incomplete while chapters are being
     -- prepared, but the user's show/hide choice is still authoritative here.
-    local cache = self.settings:get("cache", {})
-    local annotations_visible = cache.show_annotations ~= false
+    local annotations_visible = self:annotationsShown()
     EndOfBookDialog.show({
         show_chapter_nav = true,
         show_next_chapter = true,
@@ -115,7 +118,14 @@ function M:showEndOfBookDialog(book_id)
             end
         end,
         on_toggle_annotations = function()
-            self:toggleAnnotationVisibility()
+            -- This book's switch; with the master switch off, where to turn it on.
+            local changed, on, guided, why = self:toggleBookAnnotations()
+            if why == "master_off" then
+                self:showTransientInfo(_("Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"), 2)
+            elseif changed and not guided then
+                self:showTransientInfo(on and _("Underlines shown in this book")
+                    or _("Underlines hidden in this book"), 1)
+            end
         end,
         on_close_book = function()
             -- Mirror KOReader's ReaderStatus:openFileBrowser(): closing the

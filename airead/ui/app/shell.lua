@@ -36,6 +36,7 @@ local AppShell = InputContainer:extend{
     tabs = nil,      -- { { name = "store", icon = "compass", view = <view> }, ... }
     active = nil,    -- name of the active tab
     on_close = nil,
+    on_exit = nil,   -- optional function(): Back on the root page (the App leaves to KOReader); nil: close
     secondary_root = false, -- the root view is a secondary page too ("←" closes the shell)
     hide_status = false,    -- no status bar (reader-side pages, like the reference ones)
     minute_refresh = nil,   -- optional function() -> bool: 每分钟自动刷新 (repaint the status bar)
@@ -240,7 +241,11 @@ function AppShell:onCloseAppShell()
         self:pop()
         return true
     end
-    self:close()
+    if self.on_exit then
+        self.on_exit()
+    else
+        self:close()
+    end
     return true
 end
 

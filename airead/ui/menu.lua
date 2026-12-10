@@ -104,7 +104,7 @@ function M:getMainMenuItems()
             text_func = function()
                 if self.settings.mock_endpoint then return _("Mock account (no QR login)") end
                 local account = self.settings:get("account", {})
-                if account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+                if self:isScanLogin() then
                     local name = type(account.name) == "string" and account.name or ""
                     if name == "" then name = _("Unknown account") end
                     return T(_("Logged in · %1"), name)
@@ -115,11 +115,10 @@ function M:getMainMenuItems()
             enabled_func = function() return not self.settings.mock_endpoint end,
             callback = self:safeCallback(_("QR login"), function(touchmenu_instance)
                 self._login_menu_instance = touchmenu_instance
-                local account = self.settings:get("account", {})
-                if account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+                if self:isScanLogin() then
                     self:showAccountStatus()
                 else
-                    self.qr_login:start()
+                    self:startLogin()
                 end
             end),
         },
@@ -188,17 +187,19 @@ function M:getMainMenuItems()
             }
         end
         reader_items[#reader_items + 1] = {
-            text = _("Show underlines and thoughts"),
+            -- 划线想法与笔记: the master switch (airead.ui.annotation_switches); each book's own
+            -- switch is in the reading toolbar's 排版 panel.
+            text = _("Underlines, thoughts and notes"),
             checked_func = function()
                 -- The checkbox reflects the user's display preference.  Annotation
                 -- data may still be downloading (or may be unavailable for this
                 -- document), but that must not make a checked preference render
                 -- as unchecked.
-                return self.settings:get("cache", {}).show_annotations ~= false
+                return self:annotationsMasterOn()
             end,
             keep_menu_open = true,
             check_callback_updates_menu = true,
-            callback = self:safeCallback(_("Show underlines and thoughts"), function(touchmenu_instance)
+            callback = self:safeCallback(_("Underlines, thoughts and notes"), function(touchmenu_instance)
                 self:toggleAnnotationVisibility()
                 if touchmenu_instance then touchmenu_instance:updateItems() end
             end),
@@ -448,7 +449,6 @@ function M:getSettingsMenuItems()
                                                 self.settings:set("cache", cache)
                                                 self.settings:flush()
                                                 if not enabled then
-                                                    self:cancelAnnotationPrefetch()
                                                     self.downloader:cancelPrefetch(
                                                         "setting_disabled")
                                                 elseif self._current_weread_book_id then
@@ -483,7 +483,7 @@ function M:getSettingsMenuItems()
                                 {
                                     text_func = function()
                                         local count = tonumber(self.settings:get("cache").prefetch_chapter_count)
-                                        return T(_("Chapters to prefetch: %1"), count or 1)
+                                        return T(_("Chapters to prefetch: %1"), count or 10)
                                     end,
                                     enabled_func = function()
                                         return self.settings:get("cache").auto_prefetch_next_chapter
@@ -491,13 +491,14 @@ function M:getSettingsMenuItems()
                                     end,
                                     sub_item_table_func = function()
                                         local items = {}
-                                        for _i, count in ipairs({ 1, 10, 50, 100 }) do
+                                        -- 章节版 files read ahead ten chapters at a time at least.
+                                        for _i, count in ipairs({ 10, 20, 50, 100 }) do
                                             items[#items + 1] = {
-                                                text = count == 1 and _("1 chapter") or T(_("%1 chapters"), count),
+                                                text = T(_("%1 chapters"), count),
                                                 keep_menu_open = true,
                                                 checked_func = function()
                                                     return (tonumber(self.settings:get("cache").prefetch_chapter_count)
-                                                        or 1) == count
+                                                        or 10) == count
                                                 end,
                                                 callback = function(touchmenu_instance)
                                                     local cache = self.settings:get("cache")
@@ -520,39 +521,6 @@ function M:getSettingsMenuItems()
                                         end
                                         return items
                                     end,
-                                },
-                                {
-                                    text = _("Prefetch underlines and thoughts"),
-                                    keep_menu_open = true,
-                                    check_callback_updates_menu = true,
-                                    enabled_func = function()
-                                        return self.settings:get("cache").auto_prefetch_next_chapter
-                                            == true
-                                    end,
-                                    checked_func = function()
-                                        return self:isAnnotationPrefetchEnabled()
-                                    end,
-                                    callback = self:safeCallback(
-                                        _("Prefetch underlines and thoughts"),
-                                        function(touchmenu_instance)
-                                            local function apply(enabled)
-                                                self:setAnnotationPrefetchEnabled(enabled)
-                                                if touchmenu_instance then
-                                                    touchmenu_instance:updateItems()
-                                                end
-                                            end
-                                            if self:isAnnotationPrefetchEnabled() then
-                                                apply(false)
-                                                return
-                                            end
-                                            UIManager:show(ConfirmBox:new{
-                                                text = _("Prefetching underlines and thoughts adds extra requests and may significantly increase prefetch time. Continue?"),
-                                                ok_text = _("Confirm"),
-                                                ok_callback = self:safeCallback(
-                                                    _("Confirm"), function() apply(true) end),
-                                                cancel_text = _("Cancel"),
-                                            })
-                                        end),
                                 },
                                 {
                                     text = _("Show prefetch notifications"),
@@ -714,6 +682,17 @@ function M:getSettingsMenuItems()
                         keep_menu_open = true,
                         callback = self:safeCallback(_("Account status"), function()
                             self:showAccountStatus()
+                        end),
+                    },
+                    {
+                        -- The fallback when the e-ink QR login cannot be used (no rewards,
+                        -- removing books or WeChat articles with it).
+                        text = _("Web QR login"),
+                        enabled_func = function() return not self.settings.mock_endpoint end,
+                        keep_menu_open = true,
+                        callback = self:safeCallback(_("Web QR login"), function(touchmenu_instance)
+                            self._login_menu_instance = touchmenu_instance
+                            self:startWebLogin()
                         end),
                     },
                     {
@@ -931,16 +910,10 @@ function M:getUpdateMenuItems()
         text = _("Automatically check once an hour"),
         keep_menu_open = true,
         check_callback_updates_menu = true,
-        checked_func = function()
-            return self.settings:get("update").auto_check == true
-        end,
+        checked_func = function() return self.updater:auto_check_on() end,
         callback = self:safeCallback(_("Automatically check once an hour"),
             function(touchmenu_instance)
-                local update = self.settings:get("update")
-                update.auto_check = not (update.auto_check == true)
-                self.settings:set("update", update)
-                self.settings:flush()
-                if update.auto_check then self.updater:schedule_auto_check() end
+                self.updater:set_auto_check(not self.updater:auto_check_on())
                 if touchmenu_instance then touchmenu_instance:updateItems() end
             end),
     })
@@ -971,6 +944,27 @@ function M:getUpdateMenuItems()
                     ok_callback = function() apply(true) end,
                 })
             end),
+    })
+    -- The update channel, named like GitHub's: Release, or Pre-release (the pre-releases before
+    -- each release as well).
+    local function channel_name(channel)
+        return channel == "pre-release" and _("Pre-release") or _("Release")
+    end
+    local channels = {}
+    for _i, channel in ipairs({ "release", "pre-release" }) do
+        channels[#channels + 1] = {
+            text = channel_name(channel),
+            radio = true,
+            checked_func = function() return self.updater:channel() == channel end,
+            callback = self:safeCallback(_("Update channel"), function()
+                self.updater:set_channel(channel)
+            end),
+        }
+    end
+    table.insert(items, {
+        text_func = function() return T(_("Update channel: %1"), channel_name(self.updater:channel())) end,
+        keep_menu_open = true,
+        sub_item_table = channels,
     })
     return items
 end

@@ -166,10 +166,14 @@ function AccountPage:render(width, _height)
         W.vspace(CARD_GAP),
         weekly_card(self, inner),
         W.vspace(Theme.ref(36)),
-        W.linkRow(inner, _("E-ink client authorization"), self.host:appEinkSubtitle(),
-            function() self.host:showAppEinkAuthorization() end),
-        W.linkRow(inner, _("Login status"), self.host:appLoginSubtitle(), function() self.host:showAccountStatus() end),
     }
+    -- With 一次扫码登录 the authorization is the login itself: no row of its own.
+    if self.host:appShowsEinkAuthorization() then
+        body[#body + 1] = W.linkRow(inner, _("E-ink client authorization"), self.host:appEinkSubtitle(),
+            function() self.host:showAppEinkAuthorization() end)
+    end
+    body[#body + 1] = W.linkRow(inner, _("Login status"), self.host:appLoginSubtitle(),
+        function() self.host:showAccountStatus() end)
     if self.account and self.account.failed and not self.account.balance and not self.account.card then
         body[#body + 1] = W.vspace(Theme.ref(20))
         body[#body + 1] = W.text(_("Could not load the account. Tap ⟳ to try again."), Theme.ref(26),

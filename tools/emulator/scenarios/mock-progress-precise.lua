@@ -9,14 +9,14 @@
 local dev = ...
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
-assert(dev.plugin().settings.mock_endpoint, "mock-progress-precise must run in the mock profile")
+local ENDPOINT = assert(dev.plugin().settings.mock_endpoint, "mock-progress-precise must run in the mock profile")
 local BOOK = "900001"
 
 local function http_json(method, path, body)
     local http, ltn12, json = require("socket.http"), require("ltn12"), require("json")
     local chunks, payload = {}, body and json.encode(body) or nil
     http.request{
-        url = "http://127.0.0.1:8765" .. path, method = method,
+        url = ENDPOINT .. path, method = method,
         source = payload and ltn12.source.string(payload) or nil,
         sink = ltn12.sink.table(chunks),
         headers = payload and { ["Content-Type"] = "application/json", ["Content-Length"] = tostring(#payload) } or nil,
@@ -245,7 +245,9 @@ dev.run{
     {4, function() dev.shot("progress-full-restored"); check_restored_start("restore in the full book") end},
     {1.5, function() check_restored_end("restore in the full book") end},
     {1, function()
+        -- Flushed: a restart before the next flush left progress sync off in the mock profile.
         dev.plugin().settings:set("sync", saved_sync)
+        dev.plugin().settings:flush()
         dev.log("PROGRESS summary: " .. table.concat(results, " | "))
         dev.done()
     end},

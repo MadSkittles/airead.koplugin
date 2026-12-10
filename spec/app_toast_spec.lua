@@ -32,12 +32,17 @@ package.preload["ui/gesturerange"] = function() return { new = function(_self, o
 package.preload["device"] = function()
     return { screen = { getWidth = function() return 600 end, getHeight = function() return 800 end } }
 end
-local shown, scheduled = {}, {}
+local shown, scheduled, closed = {}, {}, {}
 package.preload["ui/uimanager"] = function()
     return {
         show = function(_self, widget) shown[#shown + 1] = widget end,
-        close = function() end,
+        close = function(_self, widget) closed[#closed + 1] = widget end,
         scheduleIn = function(_self, delay, callback) scheduled[#scheduled + 1] = { delay, callback } end,
+        unschedule = function(_self, callback)
+            for index = #scheduled, 1, -1 do
+                if scheduled[index][2] == callback then table.remove(scheduled, index) end
+            end
+        end,
     }
 end
 package.preload["airead.ui.app.theme"] = function()
@@ -52,4 +57,19 @@ W.toast("已保存")
 local box = shown[#shown]
 expect(box and box.toast == true, "a KOReader toast: input goes through to the page")
 expect(#scheduled == 1 and scheduled[1][1] == 1.6, "it closes by itself")
+table.remove(scheduled, 1)[2]()
+expect(closed[#closed] == box, "closed")
+
+-- One toast at a time: a new one replaces one still showing (two in a row were drawn over
+-- each other, both unreadable: 已添加书签 over 书签已保存在本机…).
+closed = {}
+local first = W.toast("已添加书签")
+local second = W.toast("书签已保存在本机，暂时无法同步到微信读书")
+expect(#closed == 1 and closed[1] == first and shown[#shown] == second, "the second replaces the first")
+expect(#scheduled == 1 and scheduled[1][1] == 1.6, "only the second's close is due")
+table.remove(scheduled, 1)[2]()
+expect(#closed == 2 and closed[2] == second, "the second closes by itself")
+-- Nothing showing: nothing to replace.
+local third = W.toast("已取消书签")
+expect(#closed == 2 and shown[#shown] == third, "shown, nothing closed")
 print(("app_toast_spec: %d checks"):format(checks))

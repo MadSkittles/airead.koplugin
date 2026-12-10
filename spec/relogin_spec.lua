@@ -13,12 +13,16 @@ package.preload["ui/bidi"] = function() return { dirpath = function(path) return
 package.preload["ui/widget/confirmbox"] = function()
     return { new = function(_self, options) return options end }
 end
+package.preload["ui/widget/buttondialog"] = function()
+    return { new = function(_self, options) return options end }
+end
 package.preload["ui/widget/infomessage"] = function() return {} end
 package.preload["ui/widget/menu"] = function() return {} end
 package.preload["ui/uimanager"] = function()
     return {
         scheduleIn = function(_self, _delay, callback) callback() end,
         show = function(_self, widget) shown[#shown + 1] = widget end,
+        close = function() end,
     }
 end
 package.preload["ui/network/manager"] = function() return { isOnline = function() return true end } end
@@ -47,8 +51,16 @@ local host = setmetatable({
         get = function(_self, key, default) if values[key] == nil then return default end return values[key] end,
         set = function(_self, key, value) values[key] = value end,
         flush = function() end,
+        -- An expired login still has its cookies (scanning again skips the first-login words).
+        is_cookie_configured = function() return type(values.cookies) == "table" and values.cookies.wr_skey ~= nil end,
     },
-    qr_login = { start = function(_self, on_login) logins[#logins + 1] = on_login or true end },
+    -- 一次扫码登录: every login question scans the e-ink QR code (the login mode).
+    einkLogin = function()
+        return { start = function(_self, on_login, opts)
+            if opts and opts.login then logins[#logins + 1] = on_login or true end
+        end }
+    end,
+    qr_login = { start = function() error("the web QR login is only the fallback") end },
     showInfo = function(_self, text) infos[#infos + 1] = text end,
     closeBusy = function() end,
 }, { __index = Common })
@@ -102,7 +114,35 @@ logins = {}
 host:showAccountStatus()
 local status = shown[#shown]
 expect(status.ok_text == "Scan again" and status.text:find("读者", 1, true), "account status offers 重新扫码")
+expect(status.text:find("Web QR login", 1, true), "a web login says so: " .. status.text)
 status.ok_callback()
 expect(#logins == 1, "QR login started without clearing the account")
+values.account = { name = "读者", login_method = "eink", login_time = 5 }
+host:showAccountStatus()
+expect(shown[#shown].text:find("Login method: QR login", 1, true), "the e-ink login is the QR login: " .. shown[#shown].text)
+
+-- Logged out, a login starts with a few words on what to scan and what it needs (the Skills API
+-- key), and offers the web QR login; the QR code comes after 扫码登录.
+host.settings.is_cookie_configured = function() return false end
+host.showTransientInfo = function() end
+local web_logins = 0
+host.qr_login = { start = function() web_logins = web_logins + 1 end }
+logins = {}
+expect(host:requireLogin(true, false) == false, "not logged in")
+local guide = shown[#shown]
+expect(#logins == 0 and guide.title and guide.title:find("WeRead Skill", 1, true), "the guide first: "
+    .. tostring(guide.title))
+expect(guide.buttons[1][1].text == "Scan to log in" and guide.buttons[2][1].text == "Web QR login"
+    and guide.buttons[3][1].text == "Cancel", "扫码登录 / 网页版扫码登录 / 取消")
+guide.buttons[1][1].callback()
+expect(#logins == 1, "the QR code after 扫码登录")
+host:startLogin()
+shown[#shown].buttons[2][1].callback()
+expect(web_logins == 1 and #logins == 1, "or the web QR login")
+-- Logged in (an expired login scanned again): straight to the QR code.
+host.settings.is_cookie_configured = function() return true end
+local before = #shown
+host:startLogin()
+expect(#logins == 2 and #shown == before, "no guide for scanning again")
 
 print(("relogin_spec: %d checks"):format(checks))

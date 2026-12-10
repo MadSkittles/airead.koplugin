@@ -17,6 +17,10 @@ Worker.__index = Worker
 local DEFAULT_MIN_AVAILABLE_KB = 64 * 1024
 local DEFAULT_TIMEOUT_SECONDS = 180
 local DEFAULT_CANCEL_GRACE_SECONDS = 5
+-- A run this long or longer goes to the diagnostics log even when it succeeded.
+local SLOW_SECONDS = 30
+-- Kinds already written as unable to use child processes (once per KOReader process).
+local refused_kinds = {}
 local DEFAULT_POLL_INTERVAL = 0.25
 local MEMORY_COOLDOWN_SECONDS = 30
 
@@ -67,10 +71,11 @@ local function memory_error(value)
         or text:find("enomem", 1, true)
 end
 
+-- Android too: KOReader forks there as well (cover extraction, cancellable lookups). Without a
+-- runner the App's covers never downloaded and other background work ran on KOReader's thread.
 local function default_runner()
     if type(FFIUtil.runInSubProcess) ~= "function"
         or type(FFIUtil.isSubProcessDone) ~= "function" then return nil end
-    if type(FFIUtil.isAndroid) == "function" and FFIUtil.isAndroid() then return nil end
     return {
         run = function(callback)
             return FFIUtil.runInSubProcess(callback, false, false)
@@ -82,6 +87,11 @@ local function default_runner()
             return FFIUtil.terminateSubProcess(pid)
         end,
     }
+end
+
+--- Whether background work can run in child processes here (the diagnostics log's picture).
+function Worker.can_fork()
+    return default_runner() ~= nil
 end
 
 function Worker:new(options)
@@ -162,7 +172,12 @@ function Worker:_complete(request, result)
 end
 
 function Worker:_launch(request)
+    local kind = request.options.kind or "worker"
     if not self.runner then
+        if not refused_kinds[kind] then
+            refused_kinds[kind] = true
+            Diagnostics.record("worker_refused", { reason = "no_fork", task = kind })
+        end
         self:_complete(request, { ok = false, error = "worker_unavailable" })
         return false, "worker_unavailable"
     end
@@ -174,7 +189,7 @@ function Worker:_launch(request)
     collectgarbage("collect")
     local free_kb = self:availableMemoryKB()
     if free_kb and free_kb < self.min_available_kb then
-        Diagnostics.record("worker_refused", { reason = "low_memory", memory_kb = free_kb })
+        Diagnostics.record("worker_refused", { reason = "low_memory", memory_kb = free_kb, task = kind })
         self:_complete(request, {
             ok = false, error = "low_memory", available_kb = free_kb,
         })
@@ -207,7 +222,9 @@ function Worker:_launch(request)
                 while remaining > 0 do
                     if cancelled() then error("__weread_worker_cancelled__", 0) end
                     local slice = math.min(remaining, 0.1)
-                    if type(FFIUtil.usleep) == "function" then
+                    -- KOReader's usleep is the C function itself on Linux (type "cdata"),
+                    -- a Lua function on Windows.
+                    if FFIUtil.usleep ~= nil then
                         FFIUtil.usleep(math.floor(slice * 1000000))
                     end
                     remaining = remaining - slice
@@ -235,6 +252,8 @@ function Worker:_launch(request)
             self.memory_cooldown_until = now + MEMORY_COOLDOWN_SECONDS
             detail = "low_memory"
         end
+        Diagnostics.record("worker_refused", { reason = detail == "low_memory" and "low_memory" or "fork_failed",
+            task = kind, memory_kb = free_kb })
         self:_complete(request, { ok = false, error = detail,
             available_kb = free_kb })
         return false, detail
@@ -304,6 +323,28 @@ function Worker:cancel(request, reason)
     return true
 end
 
+--- The diagnostics log keeps runs that failed, timed out or were slow: the kind, the outcome, the
+--- seconds and the kind of error (codes only). Cancelled runs (superseded, closed) are not written.
+local function record_done(job, result, now)
+    local seconds = now - (tonumber(job.started_at) or now)
+    local outcome
+    if result.ok then
+        if seconds >= SLOW_SECONDS then outcome = "slow" end
+    elseif job.request.cancel_reason == "worker_timeout" then
+        outcome = "timeout"
+    elseif not result.cancelled then
+        outcome = "error"
+    end
+    if not outcome then return end
+    local error_kind
+    if outcome == "error" then
+        local ok, ErrorText = pcall(require, "airead.lib.error_text")
+        error_kind = ok and ErrorText.kind(result.error) or nil
+    end
+    Diagnostics.record("worker_done", { task = job.request.options.kind or "worker", outcome = outcome,
+        seconds = seconds, kind = error_kind })
+end
+
 function Worker:_poll()
     local job = self.job
     if not job then self:_startPending(); return end
@@ -343,6 +384,7 @@ function Worker:_poll()
     end
     self.job = nil
     self:_cleanup(job)
+    record_done(job, result, now)
     self:_complete(job.request, result)
     self:_startPending()
 end

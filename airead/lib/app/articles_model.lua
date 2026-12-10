@@ -3,13 +3,17 @@
 and the page an article opens from.
 
   GET /config?synckey=0            accountsets.mpBookGranted -> showWx (1 or 0)
-  GET /mp/list?count=50&listType=&showWx=&synckey=0 (first page) or &maxIdx=<smallest idx>
+  GET /mp/list?listType=0&showWx=&synckey=0 (文章收藏, the whole list at once)
+      -> { lists = { { reviewId, bookId, account, title, url, key, updateTime, … } }, removedKeys }
+         without idx, oldest saved first
+  GET /mp/list?count=50&listType=1&showWx=&synckey=0 (浮窗, first page) or &maxIdx=<smallest idx>
       -> { lists|data|updated = { { reviewId, idx, title, account, key } }, removedKeys, continueFlag }
   GET /review/single?reviewId=     review.type 16, review.mpInfo.doc_url (mp.weixin.qq.com)
 
 The request and paging rules follow 觅阅 MiuRead (miuread/eink_client.lua mp_list / mp_content and
-miuread/mp.lua native_feed, AGPL-3.0). Checked with scripts/verify_eink_protocol.py on the real
-service: the lists answer { lists, synckey }; /review/single answers type 16 with mpInfo.doc_url,
+miuread/mp.lua native_feed, AGPL-3.0), except the count of 文章收藏: with a count the service now
+answers an empty list (scripts/verify_eink_protocol.py article-variants, 2026-12-01). Checked with
+scripts/verify_eink_protocol.py on the real service: /review/single answers type 16 with mpInfo.doc_url,
 payType, inner, title and mp_name (mpInfo.content is only a short summary), and the doc_url page
 holds the article in #js_content. Pure: no network, no UI texts.
 ]]
@@ -45,10 +49,47 @@ function ArticlesModel.show_wx(config)
     return nil
 end
 
+--- The /mp/list query. 文章收藏 has no count: with one the service answers an empty list for
+-- every listType, without one the whole 文章收藏 at once (checked 2026-12-01). 微信浮窗文章 keeps
+-- the paged query, as the service then ignores listType and would answer the 文章收藏 again.
 function ArticlesModel.list_query(kind, cursor, show_wx)
-    local query = { count = ArticlesModel.PAGE_SIZE, listType = kind, showWx = show_wx }
+    local query = { listType = kind, showWx = show_wx }
+    if kind ~= ArticlesModel.FAVORITES then query.count = ArticlesModel.PAGE_SIZE end
     if cursor then query.maxIdx = cursor else query.synckey = 0 end
     return query
+end
+
+-- Items without idx (the whole 文章收藏) come oldest saved first: read them from the end.
+local function newest_first(list)
+    for _i, item in ipairs(list) do
+        if type(item) == "table" and item.idx ~= nil then return list end
+    end
+    local reversed = {}
+    for index = #list, 1, -1 do reversed[#reversed + 1] = list[index] end
+    return reversed
+end
+
+--- What a /mp/list response held, for the diagnostics log: { count = articles in its list
+-- fields, fields = its field names joined by "." (letters first, whole names, at most 64
+-- characters; "none" for none) }. Never a value.
+function ArticlesModel.shape(response)
+    local count, names = 0, {}
+    if type(response) == "table" then
+        for _i, field in ipairs(LIST_FIELDS) do
+            if type(response[field]) == "table" then count = count + #response[field] end
+        end
+        for key in pairs(response) do
+            if type(key) == "string" and key:match("^%a[%w_]*$") then names[#names + 1] = key end
+        end
+        table.sort(names)
+    end
+    local joined = ""
+    for _i, name in ipairs(names) do
+        local next_value = joined == "" and name or (joined .. "." .. name)
+        if #next_value > 64 then break end
+        joined = next_value
+    end
+    return { count = count, fields = joined ~= "" and joined or "none" }
 end
 
 --- Merge one /mp/list response into the list state (nil for the first page).
@@ -76,7 +117,7 @@ function ArticlesModel.merge(state, response, kind)
         if list ~= nil then
             if type(list) ~= "table" then return nil, "invalid" end
             recognized = true
-            for _j, item in ipairs(list) do
+            for _j, item in ipairs(newest_first(list)) do
                 local id = type(item) == "table" and scalar(item.reviewId) or ""
                 if id == "" then return nil, "invalid" end
                 local previous = rows[positions[id] or 0] or {}

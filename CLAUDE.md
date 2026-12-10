@@ -25,6 +25,9 @@ airead/lib/footnotes.lua      Network-free book-footnote scanning, indexing, con
 airead/lib/cookie.lua         Cookie header parsing and merging
 airead/lib/crypto.lua         SHA-256, MD5 (pure Lua)
 airead/lib/downloader.lua     Book/chapter download engine (state machine + standby guard)
+airead/lib/range_plan.lua     章节版 files: which chapters go into which file (pure)
+airead/lib/range_worker.lua   章节版 download in a background process (fetch into the workspace, pack)
+airead/lib/range_files.lua    章节版 files in place; a new version of the open file waits for the reader
 airead/lib/i18n.lua           Chinese translations (zh table, _() wrapper)
 airead/lib/position_mapper.lua Pure KOReader ↔ WeRead chapter/offset mapping
 airead/lib/external_annotations_db.lua Per-local-book SQLite annotation storage and migration
@@ -37,6 +40,7 @@ airead/ui/menu.lua            Main menu and settings menu composition
 airead/ui/common.lua          Shared dialog, network-task, and account UI helpers
 airead/ui/cache.lua           Cache settings, directory selection, scan, and cleanup flows
 airead/ui/library.lua         Bookshelf, book, chapter, public-account, and search flows
+airead/ui/range_reader.lua    Reading 章节版 files: open a chapter, read on, read ahead, 下载章节范围
 airead/ui/read_report.lua     Reading-report settings, target picker, and statistics flow
 airead/ui/annotations_controller.lua Annotation visibility and thought-link interaction
 airead/ui/reader_navigation.lua End-of-book navigation integration
@@ -60,8 +64,8 @@ Two protected branches: `beta` for pre-releases and `main` (the default branch) 
 - "Protect beta" is the same for `beta`, except that it also takes merge commits: they bring `main` back into `beta` after a release, nothing else.
 - "Outside pull requests need the owner's approval" covers both branches: pull requests from anyone but the owner need the owner's approval, given again after new pushes. The owner (repository admin) bypasses it: Claude may merge the owner's pull requests once CI passes, and other people's only after the owner approved them.
 - Branch from `beta`, push, and open a pull request into it: `gh pr create -R MadSkittles/airead.koplugin --base beta`. Always name the repository: a clone may have other remotes, and `gh` could pick one of them.
-- Merge with squash only, with the noreply author: `gh pr merge <n> --squash --author-email 7587356+MadSkittles@users.noreply.github.com`. A rebase merge on GitHub records the merger's primary email as committer, so it is not allowed.
-- A release takes `beta` into `main`: a pull request from `beta`, squash-merged the same way. Then bring `main` back into `beta`, so that the next one shows only what is new: branch `sync/main` from `beta`, `git merge origin/main`, open a pull request into `beta` and merge it with a merge commit (`gh pr merge <n> --merge --author-email 7587356+MadSkittles@users.noreply.github.com`).
+- Merge with squash only, with the noreply author: `gh pr merge <n> --admin --squash --author-email 7587356+MadSkittles@users.noreply.github.com --subject "<title> (#<n>)"`. For the owner's pull requests `--admin` only skips the owner-approval ruleset; CI is still required. A rebase merge on GitHub records the merger's primary email as committer, so it is not allowed.
+- A release takes `beta` into `main`: a pull request from `beta`, squash-merged the same way. Then bring `main` back into `beta`, so that the next one shows only what is new: branch `sync/main` from `beta`, `git merge origin/main`, open a pull request into `beta` and merge it with a merge commit (`gh pr merge <n> --admin --merge --author-email 7587356+MadSkittles@users.noreply.github.com`).
 - After merging, update the local branch with `git pull --ff-only` and delete the work branch.
 - CI runs on pull requests and on pushes to both branches. The KOReader integration test runs on pushes to `beta` and `main` (only when plugin files changed) and gates the Release workflow: a version `X.Y.Z-label` on `beta` becomes a GitHub pre-release, `X.Y.Z` on `main` a release.
 - CI uses Ubuntu's LuaJIT, built with Lua 5.2 compatibility: there `os.execute` returns `true`/`nil`, while KOReader's LuaJIT returns the exit status. Spec helpers must accept both.

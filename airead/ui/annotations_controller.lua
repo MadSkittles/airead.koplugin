@@ -32,13 +32,23 @@ local ANNOTATION_HIDE_CSS =
 -- this from onReaderReady starts partial rerendering; its seamless reload then
 -- creates a new plugin instance and repeats the same rerender forever.
 function M:onReadSettings()
-    if not self.ui or not self.ui.document or not self:detectWeReadBook() then
+    if not self.ui or not self.ui.document then
         return
     end
+    if not self:detectWeReadBook() then
+        -- 本机书籍 read with the App interface have the top bar too.
+        if self.reserveWeReadTopBarEarly and self.localBookUsesAppChrome
+            and self:localBookUsesAppChrome(self.ui.document.file, self.ui.doc_settings) then
+            self:reserveWeReadTopBarEarly()
+        end
+        return
+    end
+    -- The App top bar's room, so the first layout is the one read (and the one cached on close).
+    if self.reserveWeReadTopBarEarly then self:reserveWeReadTopBarEarly() end
     -- 段间距 / 首行缩进 (reader chrome) ride on the style tweaks; install before rendering.
     local typeset_css = self.installWeReadTypesetCss and self:installWeReadTypesetCss() or false
     if self.applyWeReadColumnsEarly then self:applyWeReadColumnsEarly() end
-    local hide = self.settings:get("cache").show_annotations == false
+    local hide = not self:annotationsShown()
         or (self._usesUnifiedAnnotations and self:_usesUnifiedAnnotations())
     if not hide and not typeset_css then
         return
@@ -69,7 +79,7 @@ function M:applyAnnotationVisibility()
     if not self.ui or not self.ui.document then
         return
     end
-    local show = self.settings:get("cache").show_annotations ~= false
+    local show = self:annotationsShown()
     if self._xpointer_overlay then
         self._xpointer_overlay:setEnabled(show)
         if show and self._refreshAnnotationOverlay then self:_refreshAnnotationOverlay() end
@@ -100,33 +110,7 @@ function M:applyAnnotationVisibility()
     end
 end
 
-function M:toggleAnnotationVisibility()
-    local cache = self.settings:get("cache")
-    cache.show_annotations = not (cache.show_annotations ~= false)
-    self.settings:set("cache", cache)
-    self.settings:flush()
-    if not cache.show_annotations then
-        ThoughtPopup.closeVisible()
-        self._thought_popup_open = nil
-    end
-    self:applyAnnotationVisibility()
-    if cache.show_annotations and self.ensureAnnotationDisplay then
-        local context = self._annotation_context
-        local summary = context and self:_annotationSummary(context)
-        if (not summary or summary.chapters == 0)
-            and self:ensureAnnotationDisplay() then
-            return true
-        end
-    end
-    self:showTransientInfo(cache.show_annotations
-        and _("Underlines and thoughts shown")
-        or _("Underlines and thoughts hidden"), 1)
-    return true
-end
-
-function M:onToggleAiReadAnnotations()
-    return self:toggleAnnotationVisibility()
-end
+-- The switches (toggleAnnotationVisibility, the book's switch): airead.ui.annotation_switches.
 
 -- True when the tap falls in the configured left/right page-turn edge zone.
 -- Honours cache.ignore_edge_thought_taps and cache.edge_tap_ratio.
@@ -190,7 +174,7 @@ function M:_installLinkFilter()
             return link
         end
         if (plugin._usesUnifiedAnnotations and plugin:_usesUnifiedAnnotations())
-            or plugin.settings:get("cache").show_annotations == false
+            or not plugin:annotationsShown()
             or isPageTurnEdgeTap(plugin, ges) then
             return nil
         end
@@ -205,7 +189,7 @@ function M:_installLinkFilter()
             -- detect the link with the *original* getter and suppress only our
             -- current or legacy thought anchors.
             if (plugin._usesUnifiedAnnotations and plugin:_usesUnifiedAnnotations())
-            or plugin.settings:get("cache").show_annotations == false
+            or not plugin:annotationsShown()
                 or isPageTurnEdgeTap(plugin, ges) then
                 local link = plugin._orig_getLinkFromGes(link_self, ges)
                 if link then
@@ -566,7 +550,7 @@ function M:_onThoughtTap(ges)
     -- for our anchors, so we normally return above before reaching here. Kept as a
     -- defensive fall-through in case the filter is not active.
     if (self._usesUnifiedAnnotations and self:_usesUnifiedAnnotations())
-        or self.settings:get("cache").show_annotations == false then
+        or not self:annotationsShown() then
         return false
     end
 

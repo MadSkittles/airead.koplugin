@@ -8,7 +8,11 @@ local UIManager = require("ui/uimanager")
 local PluginUtil = require("airead.lib.plugin_util")
 local AccountModel = require("airead.lib.app.account_model")
 local ArticlesModel = require("airead.lib.app.articles_model")
+local DerivedLogin = require("airead.lib.derived_login")
+local Diagnostics = require("airead.lib.diagnostics")
 local FinishState = require("airead.lib.app.finish_state")
+local NetErrors = require("airead.lib.net_errors")
+local RateLimit = require("airead.lib.rate_limit")
 local Content = require("airead.lib.content")
 local ProfileModel = require("airead.lib.app.profile_model")
 local RewardsModel = require("airead.lib.app.rewards_model")
@@ -31,6 +35,7 @@ function M:openAiReadApp(tab)
         return
     end
     local AppShell = require("airead.ui.app.shell")
+    local started = Diagnostics.now_ms()
     self.app_shelf_snapshot = nil
     self.app_shell = AppShell:new{
         tabs = {
@@ -40,12 +45,20 @@ function M:openAiReadApp(tab)
         },
         active = tab or "shelf",
         minute_refresh = function() return self.chromeStatus and self:chromeStatus().auto_refresh end,
+        on_exit = function() self:closeAiReadApp() end,
         on_close = function()
             self.app_shell = nil
             if self.app_cover_loader then self.app_cover_loader:cancel() end
         end,
     }
     UIManager:show(self.app_shell)
+    Diagnostics.watch("app_open")
+    -- After the first paint: how long the App took to show, and the whole way back from a book
+    -- closed just before (KOReader closing the document included).
+    UIManager:nextTick(function()
+        Diagnostics.record("app_open", { ms = Diagnostics.now_ms() - started,
+            close_ms = Diagnostics.since("close", 120000) })
+    end)
     UIManager:scheduleIn(1.5, function() self:appFlushPendingProgress() end)
 end
 
@@ -59,10 +72,16 @@ function M:onShowAiReadApp()
     return true
 end
 
---- "返回 KOReader": close the App and do not bring it back after reading.
+--- "返回 KOReader" (and Back on the App's root page): close the App, do not bring it back after
+--- reading, and leave KOReader's file browser in its start folder (home, where KOReader opens it at
+--- start-up). KOReader shows the folder of the book it closes: after a book read from the App,
+--- the book's download folder lay under the App.
 function M:closeAiReadApp()
     AppState.reopen_tab, AppState.reopen_pages = nil, nil
     if self.app_shell then self.app_shell:close() end
+    -- The file chooser's goHome: FileManager:goHome asks to set a home folder when there is none.
+    local chooser = self.ui and self.ui.file_chooser
+    if chooser and chooser.goHome then chooser:goHome() end
 end
 
 --- Called by closeWeReadUI() before a document opens: remember the tab and the pages opened
@@ -77,28 +96,55 @@ function M:suspendAiReadAppForReading()
     end
 end
 
---- Bring the App back on the file manager after a book opened from it is closed.
+--- After a login (the account changed): the App that showed comes back fresh on the same tab,
+--- without the pages of the previous account (or of none); while a book is open, when it closes.
+--- tab: the App's tab before the change, nil when it was not showing.
+function M:reopenAiReadAppFresh(tab)
+    AppState.reopen_pages = nil
+    if not tab then return end
+    if self.ui and self.ui.document then
+        AppState.reopen_tab = tab
+        return
+    end
+    AppState.reopen_tab = nil
+    UIManager:nextTick(function() self:openAiReadApp(tab) end)
+end
+
+--- Bring the App back on the file manager after a book opened from it is closed. This plugin
+-- instance is created with the file manager; onShow below does it once KOReader shows that, the
+-- next tick in case the event never comes.
 function M:maybeReopenAiReadApp()
+    if not AppState.reopen_tab or not self.ui or self.ui.document then return end
+    UIManager:nextTick(function() self:reopenAiReadApp() end)
+end
+
+--- KOReader tells the file manager it is shown (Show) before painting it. The App put on it now
+-- is painted instead (it covers the screen). Opened a tick later, the file manager was painted
+-- and refreshed first whenever the book closed from a task (the reading toolbar's ← runs on the
+-- next tick): a second full refresh on the way back.
+function M:onShow()
+    if self.ui and not self.ui.document then self:reopenAiReadApp() end
+end
+
+function M:reopenAiReadApp()
     if not AppState.reopen_tab or not self.ui or self.ui.document then return end
     local tab, pages = AppState.reopen_tab, AppState.reopen_pages
     AppState.reopen_tab, AppState.reopen_pages = nil, nil
-    UIManager:nextTick(function()
-        self:openAiReadApp(tab)
-        local shell = self.app_shell
-        if not shell or type(pages) ~= "table" or #pages == 0 then return end
-        -- The pages belong to the plugin instance of the file manager that opened the book; this
-        -- is a new one. Pages that reach the plugin through view.host follow it; a page without
-        -- (a generic list whose rows were built by the old instance) ends the restored pages.
-        for _i, view in ipairs(pages) do
-            if type(view) ~= "table" or view.host == nil then break end
-            view.host = self
-            shell.stack[#shell.stack + 1] = view
-        end
-        if #shell.stack == 0 then return end
-        local view = shell:currentView()
-        if view and view.onShow then view:onShow(shell) end
-        shell:refresh("flashui")
-    end)
+    self:openAiReadApp(tab)
+    local shell = self.app_shell
+    if not shell or type(pages) ~= "table" or #pages == 0 then return end
+    -- The pages belong to the plugin instance of the file manager that opened the book; this
+    -- is a new one. Pages that reach the plugin through view.host follow it; a page without
+    -- (a generic list whose rows were built by the old instance) ends the restored pages.
+    for _i, view in ipairs(pages) do
+        if type(view) ~= "table" or view.host == nil then break end
+        view.host = self
+        shell.stack[#shell.stack + 1] = view
+    end
+    if #shell.stack == 0 then return end
+    local view = shell:currentView()
+    if view and view.onShow then view:onShow(shell) end
+    shell:refresh("flashui")
 end
 
 ------------------------------------------------------------------------------
@@ -367,28 +413,99 @@ function M:appAccountName()
         and account.name or nil
 end
 
---- Nickname and reading-time summary; callback(profile) always fires.
+--- Whether there is a login (我的 shows the way in without one).
+function M:appLoggedIn()
+    return self.settings:is_cookie_configured()
+end
+
+-- 我的 as last read, kept for the next time the page opens (library_db shelf extras).
+local PROFILE_KEY = "app_profile"
+
+local function overlay(base, fresh)
+    local out = {}
+    for key, value in pairs(type(base) == "table" and base or {}) do out[key] = value end
+    for key, value in pairs(type(fresh) == "table" and fresh or {}) do out[key] = value end
+    return out
+end
+
+--- The reads behind 我的: nickname, the 账户 row ("书币 18.60 | 会员卡还剩 20 天", read-only web
+--- reads) and reading time. A value that could not be read is left out. renewal_needed: a child
+--- process found the web session expired (NetErrors.renewal_needed).
+function M:fetchAppProfile()
+    local client = self.client
+    local profile = {}
+    if self.settings:is_cookie_configured() then
+        local account = self:fetchAppAccountData()
+        profile.account_text = self:appAccountSubtitle(account)
+        profile.renewal_needed = account.renewal_needed
+    end
+    local ok_user, user = pcall(client.gateway, client, "/user", {})
+    if ok_user and type(user) == "table" and type(user.name) == "string" and user.name ~= "" then
+        profile.name = user.name
+    end
+    local ok_all, overall = pcall(client.gateway, client, "/readdata/detail", { mode = "overall", baseTime = 0 })
+    local ok_week, weekly = pcall(client.gateway, client, "/readdata/detail", { mode = "weekly", baseTime = os.time() })
+    for key, value in pairs(ProfileModel.summary(ok_all and overall or nil, ok_week and weekly or nil)) do
+        profile[key] = value
+    end
+    return profile
+end
+
+function M:appProfileWorker()
+    if not self.app_profile_worker then
+        self.app_profile_worker = require("airead.lib.background_worker"):new{
+            temp_dir = self.settings.data_dir .. "/workers",
+        }
+    end
+    return self.app_profile_worker
+end
+
+--- Nickname, 账户 row and reading time for 我的: callback(profile) fires at once with what was kept
+--- from last time, then with the new answer. The reads run in a background worker (a child
+--- process), so the page takes taps meanwhile; they took seconds on a Kindle, with the page
+--- frozen until they were done.
 function M:loadAppProfile(callback)
-    local profile = { name = self:appAccountName() }
-    if not self.settings:is_api_configured() then return callback(profile) end
-    local started = self:runOnlineTask(_("Reading statistics"), function()
-        local client = self.client
-        -- 账户 row: "书币 18.60 | 会员卡还剩 20 天" (read-only web reads).
-        if self.settings:is_cookie_configured() then
-            profile.account_text = self:appAccountSubtitle(self:fetchAppAccountData())
-        end
-        local ok_user, user = pcall(client.gateway, client, "/user", {})
-        if ok_user and type(user) == "table" and type(user.name) == "string" and user.name ~= "" then
-            profile.name = user.name
-        end
-        local ok_all, overall = pcall(client.gateway, client, "/readdata/detail", { mode = "overall", baseTime = 0 })
-        local ok_week, weekly = pcall(client.gateway, client, "/readdata/detail", { mode = "weekly", baseTime = os.time() })
-        for key, value in pairs(ProfileModel.summary(ok_all and overall or nil, ok_week and weekly or nil)) do
-            profile[key] = value
-        end
+    local kept = overlay({ name = self:appAccountName() },
+        self.library_db and self.library_db:getShelfExtra(PROFILE_KEY))
+    callback(kept)
+    if not self.settings:is_api_configured() or not self:isNetworkConnected() then return end
+    self:appReadProfile(kept, callback, false)
+end
+
+function M:appReadProfile(kept, callback, renewed)
+    local function apply(fresh)
+        local profile = overlay(kept, fresh)
+        profile.renewal_needed = nil
+        if self.library_db then self.library_db:cacheShelfExtra(PROFILE_KEY, profile) end
         callback(profile)
-    end)
-    if started == false then callback(profile) end
+        return profile
+    end
+    local started, why = self:appProfileWorker():start{
+        kind = "profile",
+        task = function()
+            -- This child's copy of the client: an expired web session is left to KOReader's process.
+            self.client.renewal_disabled = true
+            return self:fetchAppProfile()
+        end,
+        on_done = function(result)
+            local fresh = type(result) == "table" and result.ok and type(result.value) == "table"
+                and result.value or nil
+            if not fresh then return end
+            local profile = apply(fresh)
+            if fresh.renewal_needed and not renewed then
+                self:runOnlineTask(_("Account"), function()
+                    if pcall(self.client.renew_cookie, self.client) then
+                        self:appReadProfile(profile, callback, true)
+                    end
+                end, nil, { silent_offline = true })
+            end
+        end,
+    }
+    if started or why == "worker_busy" then return end
+    -- No child process here (or too little memory for one): the reads run here, as before.
+    self:runOnlineTask(_("Reading statistics"), function()
+        apply(self:fetchAppProfile())
+    end, nil, { silent_offline = true })
 end
 
 ------------------------------------------------------------------------------
@@ -449,13 +566,11 @@ function M:appStartReading(book)
     end)
 end
 
---- Open `chapter` of `book` now: the cached file, or download it and open it when done
--- (no confirmation, like the reference App).
-function M:appOpenChapterNow(book, chapter)
-    local cached = book.cached_chapters
-        and book.cached_chapters[tostring(chapter.chapterUid or chapter.chapterId or 1)]
-    if cached and PluginUtil.file_exists(cached) then return self:openFile(cached) end
-    self.downloader:start(book, { chapter }, "chapter", { single_chapter = true, open_on_complete = true })
+--- Open `chapter` of `book` now: in the file holding it, or download it (into a 章节版 file,
+-- airead.ui.range_reader) and open it when done (no confirmation, like the reference App).
+-- opts: remember (a jump the reader may come back from).
+function M:appOpenChapterNow(book, chapter, opts)
+    return self:openWeReadChapter(book, chapter, opts)
 end
 
 --- 书评 of `book`: the App page in `shell` (filter: "all" | "good" | "fair" | "poor"), or the
@@ -579,8 +694,12 @@ end
 
 --- Wi-Fi is back: everything that waited goes out quietly (other books' progress, queued
 --- notes, offline reading time), and the open book's progress is checked if it could not be
---- before.
+--- before. Whether the network worked before says nothing now (airead.lib.net_probe).
 function M:onNetworkConnected()
+    Diagnostics.record("network", { result = "connected" })
+    -- What goes out now runs while the network settles: a freeze then shows in the log.
+    Diagnostics.watch("network")
+    require("airead.lib.net_probe").invalidate()
     UIManager:scheduleIn(3, function()
         self:appFlushPendingProgress()
         if self.syncAllWeReadWrites then self:syncAllWeReadWrites() end
@@ -588,7 +707,15 @@ function M:onNetworkConnected()
         if self.progress_sync and self.progress_sync.recheck_if_unverified then
             self.progress_sync:recheck_if_unverified()
         end
+        -- The open book's underlines and thoughts that could not be downloaded offline.
+        if self.scheduleAutomaticAnnotations and self.ui and self.ui.document then
+            self:scheduleAutomaticAnnotations("network", 0.1)
+        end
     end)
+end
+
+function M:onNetworkDisconnected()
+    Diagnostics.record("network", { result = "disconnected" })
 end
 
 function M:appSyncSubtitle()
@@ -658,6 +785,12 @@ local function article_list(eink, kind, state)
     end
     local response = eink:request("GET", "/mp/list", ArticlesModel.list_query(kind, state and state.cursor, show_wx))
     local merged, err = ArticlesModel.merge(state, response, kind)
+    -- What WeRead answered (counts and field names only), for when a list stays empty.
+    local shape = ArticlesModel.shape(response)
+    Diagnostics.record("articles_loaded", {
+        kind = kind, stage = state and state.cursor and "more" or "first", show_wx = show_wx,
+        count = shape.count, fields = shape.fields, more = merged and merged.more, result = merged and "ok" or err,
+    })
     if not merged then error("article list: " .. tostring(err), 0) end
     merged.show_wx = show_wx
     return merged
@@ -864,11 +997,10 @@ function M:showAppAccount()
     if self.app_shell and self.settings:is_cookie_configured() then
         return self.app_shell:push(require("airead.ui.app.account_page"):new(self))
     end
-    local account = self.settings:get("account", {})
-    if type(account) == "table" and account.login_method == "qr" and tonumber(account.login_time or 0) > 0 then
+    if self:isScanLogin() then
         self:showAccountStatus()
     else
-        self.qr_login:start()
+        self:startLogin()
     end
 end
 
@@ -884,6 +1016,9 @@ function M:fetchAppAccountData()
         balance = ok_balance and AccountModel.balance_text(balance) or nil,
         card = ok_card and AccountModel.member_card(summary, os.time()) or nil,
         failed = not (ok_balance and ok_card) or nil,
+        -- Read in a child process: the expired web session is renewed by KOReader's own process.
+        renewal_needed = (not ok_balance and NetErrors.renewal_needed(balance))
+            or (not ok_card and NetErrors.renewal_needed(summary)) or nil,
     }
 end
 
@@ -959,7 +1094,16 @@ end
 function M:appEinkExpiredAfter(err, retry)
     if not self:appEinkRefused(err) then return nil end
     self:showAppEinkAuthorization(retry)
+    if DerivedLogin.active(self.settings) then
+        return _("Your WeRead login has expired. Scan the QR code again to log in.")
+    end
     return _("The e-ink client authorization has expired.")
+end
+
+--- Whether the account page shows 墨水屏客户端授权: not with 一次扫码登录, where the authorization
+--- is the login itself (revoking it would log out).
+function M:appShowsEinkAuthorization()
+    return not DerivedLogin.active(self.settings)
 end
 
 --- Authorize this device as an e-ink client (one scan), or show the authorization with 取消授权.
@@ -967,6 +1111,21 @@ end
 -- authorization the service refused asks for the new scan instead (which keeps this device).
 function M:showAppEinkAuthorization(on_done, lead)
     local eink = self:einkClient()
+    -- 一次扫码登录: the authorization is the login. While it works a feature just goes on; once
+    -- refused, logging in again (the same scan) renews it.
+    if DerivedLogin.active(self.settings) then
+        if eink:authorized() then
+            if on_done then on_done() end
+            return
+        end
+        UIManager:show(require("ui/widget/confirmbox"):new{
+            text = _("Your WeRead login has expired. Scan the QR code again to log in? Your books, notes and settings stay as they are."),
+            ok_text = _("Scan again"),
+            cancel_text = _("Later"),
+            ok_callback = function() self:startLogin(on_done) end,
+        })
+        return
+    end
     local text
     if eink:expired() then
         text = _("The e-ink client authorization has expired. Scan the QR code again to renew it.")
@@ -1137,9 +1296,63 @@ end
 function M:appLoginSubtitle()
     local account = self.settings:get("account", {})
     local name = type(account) == "table" and type(account.name) == "string" and account.name ~= "" and account.name
-    local method = type(account) == "table" and account.login_method == "qr" and _("QR login") or nil
+    local method = type(account) == "table" and (account.login_method == "eink" and _("QR login")
+        or account.login_method == "qr" and _("Web QR login")) or nil
     if not self.settings:is_cookie_configured() then return _("Not logged in") end
     return table.concat({ name or _("Logged in"), method }, " · ")
+end
+
+--- The diagnostics log's picture of this install (codes and true/false only): versions, device and
+--- platform, whether background work can use child processes, the kind of login, and the
+--- switches that change what runs. Written at start and on top of an export.
+function M:diagnosticsEnvironment()
+    local env = Diagnostics.environment(self.version)
+    local ok_worker, BackgroundWorker = pcall(require, "airead.lib.background_worker")
+    if ok_worker and type(BackgroundWorker.can_fork) == "function" then env.fork = BackgroundWorker.can_fork() == true end
+    -- What cannot be read is left out: the log must never fail because of it. It only looks
+    -- (peek): this runs at start, often the first read of a setting, and what get() reads first
+    -- is saved.
+    pcall(function()
+        local settings = self.settings
+        local function peek(key) return settings:peek(key) or {} end
+        local account = peek("account")
+        local logged_in = settings:is_cookie_configured() or settings:is_api_configured()
+        local method = type(account) == "table" and account.login_method or nil
+        env.login = not logged_in and "none" or (method ~= nil and method ~= "" and tostring(method) or "unknown")
+        local sync = peek("sync")
+        env.sync_open, env.sync_close = sync.pull_on_open == true, sync.upload_on_close == true
+        local report = peek("read_report")
+        env.report = report.enabled and tostring(report.mode or "on") or "off"
+        local cache = peek("cache")
+        env.prefetch = cache.auto_prefetch_next_chapter and (tonumber(cache.prefetch_chapter_count) or 0) or 0
+        env.annotations = cache.show_annotations ~= false
+        env.open_on_start = settings:peek("open_app_on_start") == true
+        local update = peek("update")
+        env.auto_update = update.auto_check == true
+        env.channel = type(update.channel) == "string" and update.channel ~= "" and update.channel or "default"
+    end)
+    return env
+end
+
+--- The export's header: the install's picture, what waits to be sent (books with queued notes,
+--- books with progress to send, hours of offline reading time) and WeRead's cooldown left.
+function M:diagnosticsExportHeader()
+    local header = self:diagnosticsEnvironment()
+    pcall(function()
+        local count = 0
+        for _book in pairs(self.settings:get("pending_write_books", {}) or {}) do count = count + 1 end
+        header.pending_writes = count
+    end)
+    pcall(function() header.pending_progress = self.progress_sync and self.progress_sync:pending_count() or 0 end)
+    pcall(function()
+        local rows = self.library_db and self.library_db:loadOfflineReading()
+        header.backlog = type(rows) == "table" and #rows or 0
+    end)
+    pcall(function()
+        local left = (tonumber(RateLimit.until_time()) or 0) - RateLimit.now()
+        header.rate_limited_s = left > 0 and math.floor(left) or 0
+    end)
+    return header
 end
 
 --- 问题反馈: where to report, and 导出诊断信息 (airead.lib.diagnostics): the log of what the
@@ -1151,8 +1364,7 @@ function M:showAppFeedback()
         ok_text = _("Export diagnostics"),
         cancel_text = _("Close"),
         ok_callback = function()
-            local Diagnostics = require("airead.lib.diagnostics")
-            local path, err = Diagnostics.export(self.settings.cache_dir, Diagnostics.environment(self.version))
+            local path, err = Diagnostics.export(self.settings.cache_dir, self:diagnosticsExportHeader())
             UIManager:show(require("ui/widget/infomessage"):new{
                 text = path and T(_("Diagnostics saved to:\n%1"), path)
                     or T(_("Could not export diagnostics:\n%1"), tostring(err)),

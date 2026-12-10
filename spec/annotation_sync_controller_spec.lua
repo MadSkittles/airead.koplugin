@@ -50,7 +50,9 @@ local host = {
         get_chapter_reviews_batch = function()
             return true, { reviews = {} }
         end },
-    settings = { get = function() return cache end, set = function() end, flush = function() end },
+    settings = { get = function() return cache end, set = function() end, flush = function() end,
+        is_api_configured = function() return true end },
+    backgroundNetworkReady = function() return true end,
     _xpointer_overlay = { setRecords = function(self, records) self.records = records end,
         setEnabled = function() end },
     showInfo = function(_self, message) notices[#notices + 1] = message end,
@@ -82,6 +84,8 @@ host.prefetch_worker = {
     cancel = function() return true end,
 }
 for k,v in pairs(Controller) do host[k] = v end
+-- The 划线想法与笔记 switches (airead.ui.annotation_switches): the master switch here.
+host.annotationsShown = function() return cache.show_annotations ~= false end
 local store = helper.new()
 host.annotation_store = store
 host.external_annotations_db = store.legacy
@@ -110,18 +114,14 @@ local function drain()
 end
 assert(not host:_annotationsVisibleForCurrentDocument(),
     "an unmatched clean document must not appear to have visible annotations")
-assert(host:ensureAnnotationDisplay() and #shown == 1 and calls == 0,
-    "unmatched display must ask before starting network work")
-shown[1].ok_callback()
+-- Showing underlines never asks: the automatic work (annotation_automatic_spec) is scheduled.
+assert(host:ensureAnnotationDisplay() == false and #shown == 0 and calls == 0 and #scheduled == 1,
+    "showing underlines asked a question or started network work at once")
+table.remove(scheduled)
+-- The manual 继续匹配 (menu) downloads and matches with its progress dialog.
+host:startUnifiedAnnotationSync({ offline = false })
 drain()
 assert(calls == 1 and #host._xpointer_overlay.records == 1)
-assert(store:get("book", "meta", "enabled") == true)
-assert(not host:isAnnotationPrefetchEnabled(),
-    "annotation prefetch must default to off")
-assert(host:setAnnotationPrefetchEnabled(true)
-        and cache.prefetch_annotations == true
-        and host:isAnnotationPrefetchEnabled(),
-    "annotation prefetch preference was not enabled globally")
 assert(prevented == allowed and prevented == 1, "standby guard leaked after completion")
 assert(applied == 1 and store:get("book", "display", "single"))
 assert(host:_annotationsVisibleForCurrentDocument(),
@@ -156,16 +156,16 @@ host._reader_session_gen = 2
 drain()
 assert(calls == 1 and prevented == allowed)
 -- Prefetch shares source data and never touches the open document.
-cache.auto_prefetch_next_chapter = true
 host:prefetchChapterAnnotations({ book_id = "book" }, { chapterUid = "2" })
 drain()
 assert(calls == 2 and store:get("book", "source", "2"))
 assert(not store:get("book", "projection", "single:2"))
--- Turning off preparation suppresses future annotation requests.
-host:setAnnotationPrefetchEnabled(false)
+-- Underlines hidden (划线想法与笔记 off): no annotation requests.
+cache.show_annotations = false
 host:prefetchChapterAnnotations({ book_id = "book" }, { chapterUid = "3" })
 drain()
 assert(calls == 2)
+cache.show_annotations = true
 -- Multi-select keeps source catalog order, including noncontiguous choices.
 context.chapters = { { chapterUid = "1" }, { chapterUid = "2" }, { chapterUid = "3" } }
 local picker_options, chosen
@@ -217,142 +217,28 @@ store:put("book", "display", "single", nil)
 host:onUnifiedAnnotationsReady()
 assert(store:get("book", "display", "single") == true,
     "an existing partial projection was not activated when reopening the book")
--- Opening a book never matches positions. Downloads need both switches and
--- must remain in the worker, including old checkpoints and refresh attempts.
+-- A download in another process (a 章节版 read-ahead caching chapter sources) can hold the
+-- book's database while the reader writes: the reader's connections never wait, so the job
+-- tries again shortly from its saved progress, without a "paused" message.
 do
-    local preferences, online = {}, true
-    local launched, network, overlays, cancel_count = {}, {}, 0, 0
-    local automatic_context = {
-        path = "automatic", book_id = "automatic", document_key = "automatic",
-        binding = { automatic = true }, store = store, statuses = {}, ranges = {},
-        chapters = { { chapterUid = "partial" }, { chapterUid = "cached" }, { chapterUid = "new" } },
-    }
-    local automatic = setmetatable({
-        _reader_session_gen = 1,
-        settings = {
-            get = function(_self, key, default) return key == "cache" and preferences or default end,
-            set = function() end, flush = function() end,
-        },
-        ui = { document = { file = "automatic",
-            findAllText = function() error("automatic position matching") end } },
-        client = {
-            get_chapter_underlines = function(_self, _book, uid)
-                network[#network + 1] = "underlines:" .. uid
-                return true, { underlines = {} }
-            end,
-            build_chapter_review_batches = function(_self, ranges)
-                local batches = {}
-                for _, range in ipairs(ranges) do batches[#batches + 1] = { { range = range } } end
-                return batches
-            end,
-            get_chapter_reviews_batch = function(_self, _book, _uid, batch)
-                network[#network + 1] = "thoughts:" .. batch[1].range
-                return true, { reviews = {} }
-            end,
-        },
-        _prepareAnnotationContext = function() return automatic_context end,
-        _usesUnifiedAnnotations = function() return true end,
-        _refreshAnnotationOverlay = function() overlays = overlays + 1 end,
-        isNetworkConnected = function() return online end,
-    }, { __index = Controller })
-    local worker_available = true
-    automatic.prefetch_worker = {
-        available = function() return worker_available end,
-        start = function(_self, options)
-            launched[#launched + 1] = options
-            options.on_launch(123, 96 * 1024)
-            return true, options
-        end,
-        cancel = function(_self, handle)
-            cancel_count = cancel_count + 1
-            handle.on_done({ ok = false, cancelled = true })
-            return true
-        end,
-    }
-    store:put("automatic", "meta", "enabled", true)
-    store:put("automatic", "download", "partial", { revision = "1", next_batch = 2,
-        underlines = { { range = "0-1", markText = "a" }, { range = "2-3", markText = "b" } } }, "partial")
-    store:put("automatic", "batch", "partial:1", {}, "partial")
-    store:put("automatic", "source_status", "cached", { revision = "1" }, "cached")
-    store:put("automatic", "matching", "automatic:cached", { next_index = 17 }, "cached")
-    local queued_before = #scheduled
-    for _, switches in ipairs({ { false, false }, { true, false }, { false, true } }) do
-        preferences.auto_prefetch_next_chapter, preferences.prefetch_annotations = unpack(switches)
-        automatic:onUnifiedAnnotationsReady()
-        automatic:prefetchChapterAnnotations({ book_id = "automatic" }, { chapterUid = "new" })
-        automatic:_runAnnotationJob(automatic_context, { background = true })
-        assert(#launched == 0 and #network == 0 and #scheduled == queued_before,
-            "disabled automatic work reached a worker or the UI scheduler")
+    local write = store.write
+    local busy = 1
+    store.write = function(self, ...)
+        if busy > 0 then
+            busy = busy - 1
+            error("common/lua-ljsqlite3/init.lua:60: ljsqlite3[busy] database is locked")
+        end
+        return write(self, ...)
     end
-    preferences.auto_prefetch_next_chapter, preferences.prefetch_annotations = true, true
-    online = false
-    automatic:onUnifiedAnnotationsReady()
-    assert(#launched == 0)
-    online = true
-    automatic:onUnifiedAnnotationsReady()
-    assert(#launched == 1 and launched[1].kind == "annotation"
-        and #network == 0 and #scheduled == queued_before and overlays == 5)
-    local result = launched[1].task({ checkCancelled = function() end,
-        emit = function(state) assert(state.stage ~= "match") end, sleep = function() end })
-    launched[1].on_done({ ok = true, value = result })
-    assert(#network == 1 and network[1] == "thoughts:2-3",
-        "automatic resume redownloaded completed batches or started untouched chapters")
-    assert(store:get("automatic", "source_status", "partial")
-        and not store:get("automatic", "download", "partial")
-        and not store:get("automatic", "projection", "automatic:partial")
-        and store:get("automatic", "matching", "automatic:cached").next_index == 17,
-        "automatic download changed document positions or lost a matching checkpoint")
-    automatic:onUnifiedAnnotationsReady()
-    assert(#launched == 1, "completed source triggered automatic matching")
-
-    -- An interrupted refresh keeps the old source, but still needs resuming.
-    store:put("automatic", "refresh", "cached", true, "cached")
-    automatic:onUnifiedAnnotationsReady()
-    assert(#launched == 2)
-    automatic:_runAnnotationJob(automatic_context, { background = true })
-    automatic:setAnnotationPrefetchEnabled(false)
-    assert(cancel_count == 1 and not automatic._external_annotation_sync
-        and not automatic._annotation_pending_prefetch and #launched == 2,
-        "disabling thought prefetch allowed queued automatic work to launch")
-
-    preferences.prefetch_annotations = true
-    automatic:onUnifiedAnnotationsReady()
-    automatic:_runAnnotationJob(automatic_context, { background = true })
-    preferences.auto_prefetch_next_chapter = false
-    automatic:cancelAnnotationPrefetch()
-    assert(cancel_count == 2 and not automatic._external_annotation_sync
-        and not automatic._annotation_pending_prefetch,
-        "disabling chapter prefetch did not cancel annotations")
-    assert(store:get("automatic", "refresh", "cached")
-        and store:get("automatic", "source_status", "partial"), "cancellation discarded saved data")
-
-    preferences.auto_prefetch_next_chapter = true
-    worker_available = false
-    automatic:onUnifiedAnnotationsReady()
-    assert(#launched == 3 and #network == 1 and #scheduled == queued_before
-        and not automatic._external_annotation_sync, "worker unavailable fell back to the UI thread")
-    worker_available = true
-    store:put("automatic", "manual_only", "automatic", true)
-    automatic:onUnifiedAnnotationsReady()
-    assert(#launched == 3, "opening after clearing started an automatic refresh")
-    store:put("automatic", "manual_only", "automatic", nil)
-
-    -- Changing preferences must not cancel a manual operation, including one
-    -- already waiting for the background child to exit.
-    automatic.prefetch_worker.cancel = function() return true end
-    automatic:onUnifiedAnnotationsReady()
-    automatic:_runAnnotationJob(automatic_context, { offline = true })
-    automatic:setAnnotationPrefetchEnabled(false)
-    assert(automatic._annotation_pending_prefetch
-        and not automatic._annotation_pending_prefetch.options.prefetch)
-    launched[4].on_done({ ok = false, cancelled = true })
-    local manual = automatic._external_annotation_sync
-    assert(manual and not manual.prefetch)
-    automatic:cancelAnnotationPrefetch()
-    assert(automatic._external_annotation_sync == manual and not manual.cancelled)
-    automatic:_cancelUnifiedAnnotationSync()
+    local notices_before = #notices
+    context.chapters = { { chapterUid = "busy" } }
+    context.statuses = {}
+    host:_runAnnotationJob(context, {})
     drain()
-    assert(prevented == allowed, "automatic cancellation leaked a standby guard")
+    store.write = write
+    assert(busy == 0 and store:get("book", "projection", "single:busy")
+        and #notices == notices_before + 1 and notices[#notices]:find("Matched", 1, true),
+        "a busy database interrupted the job instead of retrying it")
 end
 -- Clearing is the explicit refresh path: shared annotations and every file's
 -- coordinates are removed book-wide, even for chapters absent from the current

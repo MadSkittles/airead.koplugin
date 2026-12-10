@@ -2,6 +2,7 @@ local Cookie = require("airead.lib.cookie")
 local Device = require("device")
 local I18n = require("airead.lib.i18n")
 local InputDialog = require("ui/widget/inputdialog")
+local LoginFinish = require("airead.lib.login_finish")
 local logger = require("airead.lib.logger").scoped("QRLogin")
 local QRMessage = require("ui/widget/qrmessage")
 local T = require("ffi/util").template
@@ -16,8 +17,6 @@ local BASE_URL = "https://weread.qq.com"
 local SKILLS_PAGE_URL = BASE_URL .. "/r/weread-skills"
 local LOGIN_UID_URL = BASE_URL .. "/api/auth/getLoginUid"
 local LOGIN_INFO_URL = BASE_URL .. "/api/auth/getLoginInfo"
-local USER_INFO_URL = BASE_URL .. "/api/userInfo"
-local API_KEY_URL = BASE_URL .. "/api/skills/apikeyGet?only_show=1"
 local LOGIN_SESSION_TIMEOUT_SECONDS = 300
 -- getLoginInfo is a long poll: WeRead holds it ~55 s, then answers LOGIN_TIMEOUT
 -- (canRetry), or answers as soon as the phone confirms. The one-time login result is
@@ -209,33 +208,6 @@ function QRLogin:_poll_protocol(uid, otp)
     return data
 end
 
-function QRLogin:_authenticated_get(url, cookies, web_login_vid, access_token, stage)
-    for attempt = 1, 3 do
-        local ok, data, response_headers = pcall(function()
-            return self:_request_json(url, {
-                method = "GET",
-                timeout = { 10, 20 },
-                headers = {
-                    ["Accept"] = "application/json, text/plain, */*",
-                    ["Referer"] = SKILLS_PAGE_URL,
-                    ["Cookie"] = Cookie.to_header(cookies),
-                    ["X-Vid"] = web_login_vid,
-                    ["X-Skey"] = access_token,
-                },
-            }, stage)
-        end)
-        if ok then
-            return data, merge_response_cookies(cookies, response_headers)
-        end
-        local retryable = tostring(data):find("HTTP 401", 1, true) ~= nil
-        if not retryable or attempt == 3 then
-            error(data)
-        end
-        logger.warn(stage, "temporarily unauthorized; retrying:", tostring(attempt))
-        sleep_seconds(0.5)
-    end
-end
-
 function QRLogin:_complete_protocol(login_result, generation)
     if type(login_result) ~= "table" or login_result.succeed ~= true then
         error("QR login has not succeeded")
@@ -259,59 +231,20 @@ function QRLogin:_complete_protocol(login_result, generation)
         cookies.wr_rt = WeRead.urlencode(refresh_token)
     end
 
-    local user_url = USER_INFO_URL .. "?userVid=" .. WeRead.urlencode(web_login_vid)
-    local user_info
-    user_info, cookies = self:_authenticated_get(
-        user_url,
-        cookies,
-        web_login_vid,
-        access_token,
-        "userInfo"
-    )
-
-    local api_result
-    local api_key = ""
-    for attempt = 1, 3 do
-        api_result, cookies = self:_authenticated_get(
-            API_KEY_URL,
-            cookies,
-            web_login_vid,
-            access_token,
-            "apikeyGet"
-        )
-        api_key = type(api_result.apikey) == "string" and api_result.apikey or ""
-        if api_key ~= "" then
-            break
-        end
-        if attempt < 3 then
-            sleep_seconds(0.5)
-        end
-    end
-    if api_key == "" then
-        error(_("No official API key was returned. This account has not enabled WeRead Skill.\n\nOpen WeRead app → Me → Settings → WeRead Skill → Get API Key, then scan again."))
-    end
+    local found = LoginFinish.details(function(url, opts, stage)
+        return self:_request_json(url, opts, stage)
+    end, cookies, web_login_vid, access_token, sleep_seconds)
     if generation ~= self.generation then
         error("QR login was cancelled")
     end
 
     local account = {
-        name = type(user_info.name) == "string" and user_info.name or "",
+        name = found.name,
         user_vid = web_login_vid,
         login_method = "qr",
         login_time = os.time(),
     }
-    self.settings:update_auth({
-        cookies = cookies,
-        api_key = api_key,
-        wr_ticket = "",
-        wr_wrpa = "",
-        account = account,
-    }, { replace_cookies = true })
-    -- What waits to be sent belongs to the account that made it: another account drops it.
-    require("airead.lib.account_data").claim(self.settings, web_login_vid)
-    if self.host.onAiReadAccountChanged then
-        self.host:onAiReadAccountChanged()
-    end
+    LoginFinish.save(self.settings, self.host, { cookies = found.cookies, api_key = found.api_key, account = account })
     self.login_cookies = nil
     return account
 end
@@ -626,12 +559,15 @@ function QRLogin:_complete(login_result, generation)
         end
         logger.info("login completed")
         self.host:refreshLoginMenu()
-        self.host:showInfo(T(
-            _("WeRead login successful.\n\nAccount: %1\nCookie: %2\nOfficial API key: %3"),
-            account_name,
-            _("configured"),
-            _("configured")
-        ))
+        -- After the App, if it showed, came back for the new account (the next tick).
+        UIManager:scheduleIn(0.3, function()
+            self.host:showInfo(T(
+                _("WeRead login successful.\n\nAccount: %1\nCookie: %2\nOfficial API key: %3"),
+                account_name,
+                _("configured"),
+                _("configured")
+            ))
+        end)
         local on_login = self.on_login
         self.on_login = nil
         if type(on_login) == "function" then UIManager:scheduleIn(0.5, on_login) end

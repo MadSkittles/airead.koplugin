@@ -89,14 +89,29 @@ function M:setupWeReadReaderChrome(book_id, opts)
             overrides = { "tap_backward" },
         },
     })
-    -- "(<)" in the top bar closes the book (only while the top bar is shown).
+    -- "(<)" in the top bar closes the book (only while the top bar is shown). The zone is KOReader's
+    -- whole top-left corner (1/8 of the screen down): the top 4% alone was less than the bar (on a
+    -- 1072x1448 Kindle the bar is 75 px, the icon 12..63, 4% 58), and the taps below went to
+    -- KOReader's corner gesture (toggle page flipping, nothing for an EPUB) and did nothing.
     self.ui:registerTouchZones({
         {
             id = "airead_chrome_topbar_back",
             ges = "tap",
-            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 0.04 },
-            handler = function() return self:onAiReadTopBarBack() end,
+            screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 0.15, ratio_h = 1 / 8 },
+            handler = function(ges) return self:onAiReadTopBarBack(ges) end,
             overrides = { "tap_top_left_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
+        },
+    })
+    -- The top bar's bookmark slot (where its ribbon shows, through to the right edge) adds or
+    -- removes the page's bookmark, as KOReader's top-right corner does: the ribbon sits left of
+    -- that corner, where a tap opened the toolbar. The zone is wide; the handler checks the slot.
+    self.ui:registerTouchZones({
+        {
+            id = "airead_chrome_topbar_bookmark",
+            ges = "tap",
+            screen_zone = { ratio_x = 0.5, ratio_y = 0, ratio_w = 0.5, ratio_h = 1 / 8 },
+            handler = function(ges) return self:onAiReadTopBarBookmarkTap(ges) end,
+            overrides = { "tap_top_right_corner", "tap_forward", "tap_backward", "readermenu_tap", "readermenu_ext_tap" },
         },
     })
     self:installWeReadMenuTaps()
@@ -470,14 +485,26 @@ function M:runWeReadCornerAction(action)
     end
 end
 
---- 添加／取消书签 on the current page, with a toast.
+--- A tap on the top bar's bookmark slot (recorded by paintWeReadTopBar; nil while the bar is
+--- hidden) adds or removes the page's bookmark; elsewhere the tap goes on.
+function M:onAiReadTopBarBookmarkTap(ges)
+    local slot = self._weread_bookmark_slot
+    local pos = ges and ges.pos
+    if not (slot and pos) then return false end
+    if pos.x < slot.x or pos.x > slot.x + slot.w or pos.y < slot.y or pos.y > slot.y + slot.h then return false end
+    self:chromeToggleBookmark()
+    return true
+end
+
+--- 添加／取消书签 on the current page, with a toast. The toast comes first: a notice the toggle
+--- shows itself (the bookmark sync's 书签已保存在本机…) then replaces it rather than being covered.
 function M:chromeToggleBookmark()
     local bookmark = self.ui and self.ui.bookmark
     if not bookmark then return end
     local page = self.ui.paging and self.ui:getCurrentPage() or self.ui.document:getXPointer()
     local was = bookmark:isPageBookmarked(page)
-    bookmark:onToggleBookmark()
     require("airead.ui.app.widgets").toast(was and _("Bookmark removed") or _("Bookmark added"))
+    bookmark:onToggleBookmark()
 end
 
 ------------------------------------------------------------------------------
@@ -543,10 +570,9 @@ local function header_font_for(height_px)
     return math.max(14, math.floor((height_px - 3.5) / 1.39 + 0.5))
 end
 
-function M:applyWeReadTopBar()
-    if not (self.ui and self.ui.document and self.ui.rolling and self.view) then return end
-    if not self:chromeStatus().top_bar then return self:removeWeReadTopBar() end
-    -- Per document only: the book's own header font setting is restored on removal.
+-- crengine's header line at the top bar's height: it reserves the room, our painter covers it.
+-- Per document only: the book's own header font setting is restored on removal.
+local function reserve_top_bar(self)
     local cre = self.ui.document._document
     if cre and cre.setIntProperty then
         if self._weread_header_font == nil and cre.getIntProperty then
@@ -556,8 +582,26 @@ function M:applyWeReadTopBar()
         cre:setIntProperty("crengine.page.header.font.size",
             header_font_for(require("airead.ui.app.theme").px(TOPBAR_UNITS)))
     end
-    -- crengine: 0 = header line shown. It reserves the room; our painter covers it.
+    -- crengine: 0 = header line shown.
     self.ui:handleEvent(Event:new("SetStatusLine", 0))
+    self._weread_topbar_room = true
+end
+
+--- From onReadSettings, before the first render: the top bar's room, so the book is laid out
+--- once, at the page height it is read with. Reserved when the book was ready, it changed the
+--- page height after the layout: the book was laid out twice, and the layout KOReader caches on
+--- close (with the header) never matched the next open's first one (without it).
+function M:reserveWeReadTopBarEarly()
+    if not (self.ui and self.ui.document and self.ui.rolling) then return false end
+    if not (chrome_settings(self).enabled and self:chromeStatus().top_bar) then return false end
+    reserve_top_bar(self)
+    return true
+end
+
+function M:applyWeReadTopBar()
+    if not (self.ui and self.ui.document and self.ui.rolling and self.view) then return end
+    if not self:chromeStatus().top_bar then return self:removeWeReadTopBar() end
+    if not self._weread_topbar_room then reserve_top_bar(self) end
     local painter = { paintTo = function(_widget, bb, x, y) self:paintWeReadTopBar(bb, x, y) end }
     if self.view.registerViewModule then
         self.view:registerViewModule("airead_topbar", painter)
@@ -575,7 +619,7 @@ end
 function M:removeWeReadTopBar(closing)
     if self.view and self.view.view_modules then self.view.view_modules.airead_topbar = nil end
     if self.view and self.view.dogear then self.view.dogear.paintTo = nil end -- back to the class method
-    if self._weread_topbar and not closing and self.ui and self.ui.document then
+    if self._weread_topbar_room and not closing and self.ui and self.ui.document then
         local cre = self.ui.document._document
         if self._weread_header_font and cre and cre.setIntProperty then
             cre:setIntProperty("crengine.page.header.font.size", self._weread_header_font)
@@ -583,11 +627,17 @@ function M:removeWeReadTopBar(closing)
         self.ui:handleEvent(Event:new("SetStatusLine", self.ui.document.configurable.status_line or 1))
     end
     self._weread_topbar = nil
+    self._weread_topbar_room = nil
     self._weread_header_font = nil
 end
 
-function M:onAiReadTopBarBack()
+--- "(<)": back to the App / file browser. A tap counts only on the bar itself (painted; a
+--- quarter of its height of slack under it): its zone is KOReader's whole top-left corner, and
+--- under the bar a tap meant for the first lines (the previous page) closed the book.
+function M:onAiReadTopBarBack(ges)
     if not self._weread_topbar then return false end
+    local pos, area = ges and ges.pos, self._weread_topbar_area
+    if pos and (not area or pos.y > area.y + area.h * 1.25) then return false end
     self:chromeExit()
     return true
 end
@@ -604,7 +654,12 @@ end
 
 function M:paintWeReadTopBar(bb, x, y)
     local height = self.ui.document:getHeaderHeight() or 0
-    if height <= 0 then return end
+    if height <= 0 then
+        self._weread_bookmark_slot, self._weread_topbar_area = nil, nil
+        return
+    end
+    -- Where the bar is: its "(<)" and bookmark taps count only here.
+    self._weread_topbar_area = { y = y, h = height }
     local IconWidget = require("ui/widget/iconwidget")
     local TextWidget = require("ui/widget/textwidget")
     local Theme = require("airead.ui.app.theme")
@@ -618,11 +673,16 @@ function M:paintWeReadTopBar(bb, x, y)
     local right = W.deviceStatus{ wifi = status.wifi, battery = status.battery }
     local bookmark = self.ui.bookmark
     local position = self.ui.paging and self.ui:getCurrentPage() or self.ui.document:getXPointer()
+    local ribbon_h = math.floor(height * 0.7)
+    local ribbon_w, ribbon_gap = math.floor(ribbon_h * 0.7), W.hspace(10)
+    -- The bookmark slot: the ribbon's place (drawn or not) through to the right edge, a gap's
+    -- width wider on the left (onAiReadTopBarBookmarkTap).
+    local slot_x = x + width - margin - right:getSize().w - 2 * ribbon_gap:getSize().w - ribbon_w
+    self._weread_bookmark_slot = { x = slot_x, y = y, w = x + width - slot_x, h = height }
     if bookmark and bookmark:isPageBookmarked(position) then
-        local ribbon_h = math.floor(height * 0.7)
-        table.insert(right, 1, W.hspace(10))
+        table.insert(right, 1, ribbon_gap)
         table.insert(right, 1, IconWidget:new{
-            file = Theme.icon("bookmark-ribbon"), width = math.floor(ribbon_h * 0.7), height = ribbon_h, alpha = true,
+            file = Theme.icon("bookmark-ribbon"), width = ribbon_w, height = ribbon_h, alpha = true,
         })
     end
     right:resetLayout()
@@ -664,6 +724,15 @@ function M:uninstallWeReadFooter()
     end
 end
 
+-- The book percentage's chapter fields in `ctx` (airead.lib.app.reading_model.book_percent).
+local function chapter_fields(ctx, chapter)
+    if not chapter then return end
+    ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
+    if chapter.range then
+        ctx.range_first, ctx.range_count = chapter.range.first, chapter.range.last - chapter.range.first + 1
+    end
+end
+
 -- The chapter context of the footer's percent, worked out once per document (false: none, e.g.
 -- a local book: its own pages count).
 function M:chromeFooterChapter()
@@ -680,10 +749,7 @@ function M:chromeFooterRightText(page, count, status)
     if status.page then parts[#parts + 1] = string.format("%d / %d", page, count) end
     if status.percent then
         local ctx = { page = page, page_count = count }
-        local chapter = self:chromeFooterChapter()
-        if chapter then
-            ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
-        end
+        chapter_fields(ctx, self:chromeFooterChapter())
         parts[#parts + 1] = ReadingModel.percent_text(ReadingModel.book_percent(ctx))
     end
     return table.concat(parts, "  ")
@@ -744,9 +810,9 @@ local MENU_TAPS = {
 }
 
 --- Taps at the top and bottom of the page, where KOReader opens its own menus, open the App
---- toolbar instead. Only the tap methods of this book's KOReader module instances are
---- replaced, so every zone keeps its place and precedence (highlights, links, corners, the
---- top bar's "(<)", 返回原进度); swipes still open KOReader's menus.
+--- toolbar instead, the bottom-left corner's too. Only the tap methods of this book's KOReader
+--- module instances are replaced, so every zone keeps its place and precedence (highlights,
+--- links, corners, the top bar's "(<)", 返回原进度); swipes still open KOReader's menus.
 function M:installWeReadMenuTaps()
     if self._chrome_menu_taps then return end
     local saved = {}
@@ -760,6 +826,22 @@ function M:installWeReadMenuTaps()
                 self:showWeReadReaderToolbar()
                 return true
             end
+        end
+    end
+    -- KOReader's bottom-left corner tap (on a device with a front light: the light on/off) is the
+    -- footer's clock here, where a tap at the bottom opens the toolbar: it opens the toolbar too.
+    -- The gesture's zone keeps its place (links, underlines and highlights go first); the light
+    -- stays in the toolbar's 设备控制 and on KOReader's left-edge swipe.
+    local gestures = self.ui and self.ui.gestures
+    if type(gestures) == "table" and type(gestures.gestureAction) == "function" then
+        local original = gestures.gestureAction
+        saved[#saved + 1] = { module = gestures, method = "gestureAction", value = rawget(gestures, "gestureAction") }
+        gestures.gestureAction = function(target, action, ges)
+            if action == "tap_left_bottom_corner" then
+                self:showWeReadReaderToolbar()
+                return true
+            end
+            return original(target, action, ges)
         end
     end
     self._chrome_menu_taps = saved
@@ -796,6 +878,7 @@ end
 
 function M:chromeBook()
     if not self._chrome_book_id then return nil end
+    if self.settings.get_book then return self.settings:get_book(self._chrome_book_id) end
     return self.settings:get("books", {})[tostring(self._chrome_book_id)]
 end
 
@@ -826,20 +909,29 @@ function M:chromeChapterContext()
     if not (book and doc) then return nil end
     local chapters = self:ensureChaptersLoaded(book)
     if type(chapters) ~= "table" or #chapters == 0 then return nil end
-    local index, _chapter, full_book = self:getChapterInfoFromFile(book, doc.file)
-    return { index = index, count = #chapters, full_book = full_book, chapters = chapters, book = book }
+    local index, _chapter, full_book, range = self:getChapterInfoFromFile(book, doc.file)
+    if range and self.rangeCurrentIndex then
+        -- A 章节版 file: the chapter at the top of the page, as for one chapter per file.
+        index = self:rangeCurrentIndex({ range = range })
+        full_book = false
+    end
+    return { index = index, count = #chapters, full_book = full_book, chapters = chapters, book = book,
+        range = range }
 end
+
 
 function M:chromeState()
     local doc = self.ui.document
     local page, page_count = self.ui:getCurrentPage() or 1, doc:getPageCount() or 1
     local ctx = { page = page, page_count = page_count }
     local chapter = self:chromeChapterContext()
-    if chapter then
-        ctx.chapter_index, ctx.chapter_count, ctx.full_book = chapter.index, chapter.count, chapter.full_book
-    end
+    chapter_fields(ctx, chapter)
     local percent = ReadingModel.book_percent(ctx)
     local total_pages = (ctx.full_book or not ctx.chapter_count) and page_count or page_count * ctx.chapter_count
+    if ctx.range_count and ctx.chapter_count then
+        -- A 章节版 file: its pages are those of range_count chapters.
+        total_pages = math.floor(page_count / ctx.range_count * ctx.chapter_count)
+    end
     local speed = self.ui.statistics and tonumber(self.ui.statistics.avg_time)
     local info = self._chrome_readinfo or {}
     local settings = chrome_settings(self)
@@ -856,10 +948,15 @@ function M:chromeState()
             or ((not chapter or chapter.full_book) and percent >= 95) or false,
         finished = self._chrome_local and self:chromeLocalFinished()
             or (not self._chrome_local and self:chromeWeReadFinished()),
+        -- 下载章节 for a WeRead book read chapter by chapter (a full book has them all).
+        download_chapters = not self._chrome_local and chapter ~= nil and not chapter.full_book or false,
     }
 end
 
 function M:chromeExit()
+    -- Once: the toolbar's ← runs on the next tick, so two taps read together (made while
+    -- KOReader was busy) give two, and KOReader's onHome reads the closed reader's document.
+    if not (self.ui and self.ui.document) then return end
     self:stopWeReadAutoTurn()
     -- onHome = close + show the file browser (where the App reopens on its tab); a bare
     -- onClose would leave nothing on screen when the book was opened at start-up.
@@ -906,6 +1003,7 @@ function M:chromeAdjacentChapter(delta)
         self:showTransientInfo(delta > 0 and _("Already the last chapter") or _("Already the first chapter"), 2)
         return
     end
+    -- Inside a 章节版 file this goes to the chapter in it; past its ends, to the next file.
     self:appOpenChapterNow(chapter.book, target)
 end
 
@@ -1124,9 +1222,9 @@ end
 
 ------------------------------------------------------------------------------
 -- 段间距 / 首行缩进: CSS appended to KOReader's style tweaks for WeRead books, so every
--- stylesheet rebuild keeps it. Values are per book; the last change is the default for
--- new books. Installed from onReadSettings (before the first render): applying CSS
--- after the book is ready can make KOReader reload the document over and over.
+-- stylesheet rebuild keeps it. Values are per book; a long press on the row makes one the
+-- default for new books. Installed from onReadSettings (before the first render): applying
+-- CSS after the book is ready can make KOReader reload the document over and over.
 
 function M:chromeTypesetValues()
     local defaults = chrome_settings(self).typeset_defaults
@@ -1143,6 +1241,8 @@ function M:chromeTypesetValues()
     }
 end
 
+--- This book's 段间距 / 首行缩进 (a long press makes a value the default for new books:
+--- chromeSetTypesetDefault).
 function M:chromeSetTypesetValue(key, value)
     local doc_settings = self.ui and self.ui.doc_settings
     if doc_settings then
@@ -1151,12 +1251,54 @@ function M:chromeSetTypesetValue(key, value)
         book[key] = value
         doc_settings:saveSetting("airead_typeset", book)
     end
+    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
+end
+
+local function save_typeset_default(self, key, value)
     local settings = chrome_settings(self)
     settings.typeset_defaults = type(settings.typeset_defaults) == "table" and settings.typeset_defaults or {}
     settings.typeset_defaults[key] = value
     self.settings:set("reader_chrome", settings)
     self.settings:flush()
-    if self.applyAnnotationVisibility then self:applyAnnotationVisibility() end
+end
+
+-- KOReader's own defaults for new books, as a long press in its bottom menu writes them: the
+-- crengine option under the "copt_" prefix (read by Configurable:loadDefaults).
+local KOREADER_DEFAULTS = {
+    font_size = { "copt_font_size" },
+    font_base_weight = { "copt_font_base_weight" },
+    line_spacing = { "copt_line_spacing" },
+    h_margins = { "copt_h_page_margins", pair = true },
+    v_margins = { "copt_t_page_margin", "copt_b_page_margin" },
+}
+
+--- Long press on a 排版 row: its value (the one shown, a tap still waiting included) becomes
+--- the default for books opened for the first time; books already opened keep theirs.
+--- Returns the row's label and the value as shown, for the message.
+function M:chromeSetTypesetDefault(key)
+    if key == "indent" then
+        local on = self:chromeIndentOn()
+        save_typeset_default(self, "indent", on)
+        return _("First-line indent"), on and _("On") or _("Off")
+    end
+    for _i, spec in ipairs(TYPESET) do
+        if spec.key == key then
+            local conf = self.ui.document.configurable or {}
+            local pending = self._typeset_pending or {}
+            local value = pending[key] or tonumber(typeset_value(conf, spec, self)) or spec.min
+            if spec.css then
+                save_typeset_default(self, key, value)
+            else
+                local targets = KOREADER_DEFAULTS[key]
+                for _j, setting in ipairs(targets) do
+                    G_reader_settings:saveSetting(setting, targets.pair and { value, value } or value)
+                end
+            end
+            local text = spec.css and string.format("%g", value)
+                or (string.format(spec.step < 1 and "%.1f" or "%d", value):gsub("%.0$", ""))
+            return _(spec.label), text .. (spec.suffix or "")
+        end
+    end
 end
 
 function M:chromeIndentOn()
@@ -1350,25 +1492,30 @@ function M:chromeToggleDeviceSwitch(key)
     end
 end
 
+--- The device's quick settings (设置 → 系统设置): { label, description, callback }.
 function M:chromeDeviceActions()
     local Device = require("device")
     local actions = {}
     if Device:hasFrontlight() then
-        actions[#actions + 1] = { label = _("Brightness"), callback = function()
-            self.ui:handleEvent(Event:new("ShowFlDialog"))
-        end }
+        actions[#actions + 1] = { label = _("Brightness"),
+            description = _("Adjust the front light's brightness and warmth"), callback = function()
+                self.ui:handleEvent(Event:new("ShowFlDialog"))
+            end }
     end
-    actions[#actions + 1] = { label = _("Night mode"), callback = function()
-        UIManager:broadcastEvent(Event:new("ToggleNightMode"))
-    end }
+    actions[#actions + 1] = { label = _("Night mode"),
+        description = _("White text on black, easier to read in the dark"), callback = function()
+            UIManager:broadcastEvent(Event:new("ToggleNightMode"))
+        end }
     if Device:hasWifiToggle() then
-        actions[#actions + 1] = { label = _("Wi-Fi"), callback = function()
-            self.ui:handleEvent(Event:new("ToggleWifi"))
-        end }
+        actions[#actions + 1] = { label = _("Wi-Fi"),
+            description = _("Turn wireless networking on or off"), callback = function()
+                self.ui:handleEvent(Event:new("ToggleWifi"))
+            end }
     end
-    actions[#actions + 1] = { label = _("Refresh screen"), callback = function()
-        UIManager:setDirty("all", "full")
-    end }
+    actions[#actions + 1] = { label = _("Refresh screen"),
+        description = _("Redraw the whole screen once to clear ghosting"), callback = function()
+            UIManager:setDirty("all", "full")
+        end }
     return actions
 end
 

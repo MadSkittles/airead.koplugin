@@ -70,6 +70,7 @@ local host = setmetatable({
         return { books = { { bookId = "900001", title = "山谷来信", author = "作者甲" },
             { bookId = "MP_WXS_1", title = "某公众号" } } }
     end,
+    appReadingStatsPage = function() return { name = "reading stats page" } end,
 }, { __index = function(_t, key) return AppSettings[key] or ReadReportUI[key] end })
 
 -- 启用阅读时间上报
@@ -101,12 +102,17 @@ expect(config.mode == "manual" and config.book_id == "900001" and config.book_ti
 host:setReadReportAuto()
 expect(config.mode == "auto" and config.book_id == "" and config.book_title == "", "back to auto")
 
--- The App page.
+-- The App page: 阅读统计 first (the reading time on this device and on WeRead), then the report
+-- settings.
 local rows = host:readingTimeRows(shell)
 local titles = {}
 for _i, row in ipairs(rows) do titles[#titles + 1] = row.title end
-expect(table.concat(titles, ",") == "Enable reading time report,Only report when reading,Report interval,"
-    .. "Report target,Report status", table.concat(titles, ","))
+expect(table.concat(titles, ",") == "Reading statistics,Enable reading time report,Only report when reading,"
+    .. "Report interval,Report target,Report status", table.concat(titles, ","))
+expect(rows[1].subtitle == "Reading time on this device and on WeRead", "what the statistics row shows")
+rows[1].link()
+expect(pushed and pushed.name == "reading stats page", "it opens the 阅读统计 page")
+table.remove(rows, 1)
 expect(rows[1].get() == true and rows[2].get() == false, "switch states follow the settings")
 rows[2].set(true)
 expect(config.report_on_open == true, "the switch writes the setting")

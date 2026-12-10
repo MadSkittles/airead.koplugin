@@ -99,6 +99,7 @@ local thought_popup = {
     contrast = 9,
 }
 local available_version
+local update_channel = "release"
 local annotations_visible = false
 local annotation_menu_updates = 0
 local prefetch_cancellations = 0
@@ -121,7 +122,11 @@ local host = {
     },
     downloader = { cancelPrefetch = function() end },
     cancelAnnotationPrefetch = function() prefetch_cancellations = prefetch_cancellations + 1 end,
-    updater = { available_version = function() return available_version end },
+    updater = {
+        available_version = function() return available_version end,
+        channel = function() return update_channel end,
+        set_channel = function(_self, value) update_channel = value end,
+    },
     isAnnotationPrefetchEnabled = function()
         return cache.prefetch_annotations == true
     end,
@@ -132,6 +137,7 @@ local host = {
     toggleAnnotationVisibility = function()
         cache.show_annotations = not (cache.show_annotations ~= false)
     end,
+    annotationsMasterOn = function() return cache.show_annotations ~= false end,
     safeCallback = function(_self, _label, callback) return callback end,
 }
 for key, value in pairs(Menu) do host[key] = value end
@@ -258,8 +264,8 @@ local last_settings_item = settings_items[#settings_items]
 expect(last_settings_item and last_settings_item.text == "About",
     "about is the last settings menu item")
 local about_items = last_settings_item and last_settings_item.sub_item_table_func()
-expect(about_items and #about_items == 5,
-    "about contains version, author and three update settings")
+expect(about_items and #about_items == 6,
+    "about contains version, author and four update settings")
 for index, item in ipairs(about_items or {}) do
     expect(item.keep_menu_open == true,
         "about item " .. index .. " keeps the menu open")
@@ -272,9 +278,19 @@ expect(about_items[3] and about_items[3].text == "Check for updates"
         and about_items[4].text == "Automatically check once an hour"
         and about_items[5].text == "Prefer proxy for updates",
     "update settings follow the author at the same level")
+-- The update channel, Release or Pre-release, chosen in its submenu.
+local channel_item = about_items[6]
+expect(channel_item and channel_item.text_func() == "Update channel: %1", "the update channel comes last")
+local channels = channel_item.sub_item_table
+expect(channels[1].text == "Release" and channels[2].text == "Pre-release"
+    and channels[1].radio and channels[1].checked_func() and not channels[2].checked_func(),
+    "Release and Pre-release, the current one checked")
+channels[2].callback()
+expect(update_channel == "pre-release" and channels[2].checked_func(), "Pre-release chosen")
+update_channel = "release"
 available_version = "0.7.0"
 local update_available_items = last_settings_item.sub_item_table_func()
-expect(#update_available_items == 5
+expect(#update_available_items == 6
         and update_available_items[3].text == "Update to v%1",
     "available update replaces the check item without adding another item")
 available_version = nil
@@ -329,7 +345,7 @@ expect(menu_has(weread_reader_items, "Sync progress now")
     "WeRead book menu retained the local-book annotation submenu")
 local visibility_item
 for _, item in ipairs(weread_reader_items) do
-    if item.text == "Show underlines and thoughts" then visibility_item = item end
+    if item.text == "Underlines, thoughts and notes" then visibility_item = item end
 end
 expect(visibility_item and not visibility_item.checked_func(),
     "hidden annotation preference should show an unchecked item")
@@ -370,14 +386,14 @@ expect(prefetch ~= nil, "download settings contain a prefetch submenu")
 expect(footnote_popup == nil, "footnote display is controlled by the reader")
 
 local prefetch_items = prefetch and prefetch.sub_item_table_func() or {}
-expect(#prefetch_items == 4, "chapter prefetch: the switch, how many chapters, two related preferences")
+expect(#prefetch_items == 3, "chapter prefetch: the switch, how many chapters, notifications")
 -- (T leaves templates as they are in this spec.)
 expect(prefetch_items[2] and prefetch_items[2].text_func() == "Chapters to prefetch: %1"
     and not prefetch_items[2].enabled_func(), "the number of chapters, available once prefetch is on")
 local count_items = prefetch_items[2].sub_item_table_func()
 local count_labels = {}
 for _i, item in ipairs(count_items) do count_labels[#count_labels + 1] = item.text end
-expect(table.concat(count_labels, ",") == "1 chapter,%1 chapters,%1 chapters,%1 chapters",
+expect(table.concat(count_labels, ",") == "%1 chapters,%1 chapters,%1 chapters,%1 chapters",
     table.concat(count_labels, ","))
 count_items[3].callback()
 expect(cache.prefetch_chapter_count == 50 and count_items[3].checked_func(), "50 chapters chosen")
@@ -385,12 +401,12 @@ cache.prefetch_chapter_count = nil
 expect(prefetch_items[1] and prefetch_items[1].text
         == "Automatically prefetch next chapter",
     "automatic prefetch is the parent switch")
-expect(prefetch_items[3] and not prefetch_items[3].enabled_func(),
-    "annotation prefetch is disabled while automatic prefetch is off")
-expect(prefetch_items[3] and prefetch_items[3].text
-        == "Prefetch underlines and thoughts",
-    "annotation prefetch uses the short label")
-expect(prefetch_items[4] and not prefetch_items[4].enabled_func(),
+-- Underlines and thoughts follow 划线想法与笔记 (airead.ui.annotation_switches): no switch here.
+for _i, item in ipairs(prefetch_items) do
+    expect(item.text ~= "Prefetch underlines and thoughts", "no annotation prefetch switch")
+end
+expect(prefetch_items[3] and prefetch_items[3].text == "Show prefetch notifications"
+        and not prefetch_items[3].enabled_func(),
     "notification setting is disabled while automatic prefetch is off")
 
 local menu_updates = 0
@@ -405,23 +421,12 @@ shown_widget.ok_callback()
 expect(cache.auto_prefetch_next_chapter == true and menu_updates == 1,
     "automatic prefetch is enabled only after confirmation")
 
-expect(prefetch_items[3].enabled_func() and not prefetch_items[3].checked_func(),
-    "annotation prefetch is available and defaults to off")
-prefetch_items[3].callback({
-    updateItems = function() menu_updates = menu_updates + 1 end,
-})
-expect(shown_widget.text:find("adds extra requests", 1, true),
-    "enabling annotation prefetch explains the extra work")
-shown_widget.ok_callback()
-expect(cache.prefetch_annotations == true and menu_updates == 2,
-    "annotation prefetch is enabled and refreshes the menu")
-expect(prefetch_items[4].enabled_func(),
+expect(prefetch_items[3].enabled_func(),
     "notification setting is enabled while automatic prefetch is on")
 
 prefetch_items[1].callback({ updateItems = function() end })
-expect(not cache.auto_prefetch_next_chapter and cache.prefetch_annotations
-        and prefetch_cancellations == 1,
-    "disabling chapter prefetch cancels annotations while retaining the child preference")
+expect(not cache.auto_prefetch_next_chapter and prefetch_cancellations == 0,
+    "disabling chapter prefetch leaves underlines and thoughts alone")
 
 local underline_settings
 for _, item in ipairs(settings_items) do

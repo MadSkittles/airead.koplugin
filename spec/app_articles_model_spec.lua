@@ -13,12 +13,18 @@ expect(Articles.show_wx({ accountsets = { mpBookGranted = true } }) == 1, "grant
 expect(Articles.show_wx({ accountsets = { mpBookGranted = 0 } }) == 0, "not granted")
 expect(Articles.show_wx({ accountsets = {} }) == nil and Articles.show_wx(nil) == nil, "unknown")
 
--- First page: synckey 0; later pages: maxIdx = the smallest idx seen so far.
+-- 文章收藏: no count. With a count the service answers an empty list (any listType, checked
+-- 2026-12-01); without one, the whole list at once.
 local first = Articles.list_query(Articles.FAVORITES, nil, 1)
-expect(first.count == 50 and first.listType == 0 and first.showWx == 1 and first.synckey == 0 and first.maxIdx == nil,
-    "first page query")
+expect(first.count == nil and first.listType == 0 and first.showWx == 1 and first.synckey == 0 and first.maxIdx == nil,
+    "文章收藏: the whole list, no count")
+-- 微信浮窗文章 keeps the paged query: without a count the service ignores listType and answers
+-- the 文章收藏 again. First page: synckey 0; later pages: maxIdx = the smallest idx seen so far.
+local floating_first = Articles.list_query(Articles.FLOATING, nil, 1)
+expect(floating_first.count == 50 and floating_first.listType == 1 and floating_first.synckey == 0, "浮窗 first page")
 local next_page = Articles.list_query(Articles.FLOATING, 1200, 0)
-expect(next_page.listType == 1 and next_page.maxIdx == 1200 and next_page.synckey == nil, "next page query")
+expect(next_page.listType == 1 and next_page.maxIdx == 1200 and next_page.synckey == nil and next_page.count == 50,
+    "next page query")
 
 local function item(id, idx, extra)
     local row = { reviewId = id, idx = idx, title = "标题 " .. id, account = "账号 " .. id, key = "k" .. id }
@@ -29,6 +35,20 @@ end
 -- The real (empty) response: { lists = {}, synckey = n }.
 local empty = Articles.merge(nil, { lists = {}, synckey = 7 }, Articles.FAVORITES)
 expect(empty and #empty.rows == 0 and empty.more == false and empty.cursor == nil, "empty list")
+
+-- The whole 文章收藏 (the real shape, 2026-12-01): no idx, oldest saved first, no paging fields.
+local saved = {}
+for n = 1, 60 do
+    saved[n] = { reviewId = "MP_WXS_1_" .. n, bookId = "MP_WXS_1", account = "账号", mpavatar = "", title = "文章 " .. n,
+        url = "http://mp.weixin.qq.com/s/" .. n, thumbUrl = "", type = 0, fromWechat = 1, updateTime = 1500000000 + n,
+        key = "key" .. n }
+end
+local whole = Articles.merge(nil, { lists = saved, removed = {}, removedKeys = {}, synckey = 9 }, Articles.FAVORITES)
+expect(whole and #whole.rows == 60, "all saved articles")
+expect(whole.rows[1].review_id == "MP_WXS_1_60" and whole.rows[60].review_id == "MP_WXS_1_1",
+    "newest saved first: " .. tostring(whole.rows[1].review_id))
+expect(whole.rows[1].title == "文章 60" and whole.rows[1].account == "账号" and whole.rows[1].key == "key60", "row fields")
+expect(whole.more == false and whole.cursor == nil, "nothing more to load")
 
 -- Rows newest first (largest idx), the cursor is the smallest idx, continueFlag says more.
 local state = Articles.merge(nil, { lists = { item("a", 30), item("b", 50), item("c", 40) }, continueFlag = 1 },
@@ -52,6 +72,19 @@ expect(guessed.more == true and guessed.cursor == 101 and #guessed.rows == 50, "
 -- A cursor that does not move down stops paging (no endless loop).
 local stuck = Articles.merge(guessed, { data = { item("f1", 101) }, continueFlag = 1 }, Articles.FLOATING)
 expect(stuck.more == false, "cursor did not move")
+
+-- What a list response held, for the diagnostics log: how many articles, and its field names
+-- (names only, letters first; never more than 64 characters).
+local shape = Articles.shape({ lists = { {}, {} }, synckey = 3, removed = {}, removedKeys = {} })
+expect(shape.count == 2 and shape.fields == "lists.removed.removedKeys.synckey", tostring(shape.fields))
+shape = Articles.shape({ ["odd key"] = 1, data = { {} }, updated = { {} } })
+expect(shape.count == 2 and shape.fields == "data.updated", "odd names left out: " .. tostring(shape.fields))
+local wide = {}
+for index = 1, 20 do wide["field" .. string.format("%02d", index)] = true end
+shape = Articles.shape(wide)
+expect(#shape.fields <= 64 and shape.fields:sub(1, 16) == "field01.field02." and not shape.fields:find("%.$"),
+    "whole names, at most 64 characters: " .. shape.fields)
+expect(Articles.shape(nil).count == 0 and Articles.shape(nil).fields == "none", "no response")
 
 -- Malformed responses are errors, not empty lists.
 local bad, err = Articles.merge(nil, { synckey = 1 }, Articles.FAVORITES)

@@ -14,6 +14,7 @@ local reading_fields = {
     chapter_idx = true,
     chapter_offset = true,
     chapter_uid = true,
+    exact_page = true,
     last_local_position = true,
     last_pull_at = true,
     last_remote_position = true,
@@ -195,6 +196,30 @@ function BookStore.save(settings, book_id, book)
         remove_file(dir .. "/articles.json")
     end
     return true, { cache_dir = dir }
+end
+
+--- Whether every field of `patch` is kept in a book's reading_state.json.
+function BookStore.reading_only(patch)
+    for key in pairs(patch) do
+        if not reading_fields[key] then return false end
+    end
+    return true
+end
+
+--- Change reading-state fields of one book, reading and writing its reading_state.json only: the
+--- rest of a record can be large (a long book's chapter lists). patch: field → value, false
+--- removes the field; every field must be a reading field (BookStore.reading_only).
+function BookStore.patch_reading_state(settings, book_id, index, patch)
+    local dir = resolved_dir(settings, book_id, index)
+    local path = dir .. "/reading_state.json"
+    local state = read_json(path) or {}
+    for key, value in pairs(patch) do
+        if not reading_fields[key] then return false, "not a reading field: " .. tostring(key) end
+        if value == false then state[key] = nil else state[key] = value end
+    end
+    if has_values(state) then return write_json(path, state, dir) end
+    remove_file(path)
+    return true
 end
 
 function BookStore.is_minimal_index(books)

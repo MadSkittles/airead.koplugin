@@ -46,7 +46,13 @@ local host = setmetatable({
         getCurrentPage = function() return 3 end,
         bookmark = {
             isPageBookmarked = function() return marked end,
-            onToggleBookmark = function() toggles = toggles + 1; marked = not marked end,
+            onToggleBookmark = function()
+                toggles = toggles + 1
+                marked = not marked
+                -- What the toggle shows itself (the bookmark sync: 书签已保存在本机…) comes after
+                -- ours and replaces it (one toast at a time).
+                toasts[#toasts + 1] = "sync notice " .. toggles
+            end,
         },
     },
 }, { __index = Chrome })
@@ -60,7 +66,8 @@ expect(release(1, 1) == false, "no pending corner hold: release not taken")
 
 expect(hold(2, 10) == true, "bookmark corner takes the hold")
 expect(toggles == 0, "nothing happens before the release")
-expect(release(2, 10.6) == true and toggles == 1 and toasts[#toasts] == "Bookmark added", "bookmark toggled after 1 s")
+expect(release(2, 10.6) == true and toggles == 1 and toasts[#toasts - 1] == "Bookmark added"
+    and toasts[#toasts] == "sync notice 1", "bookmark toggled after 1 s; our toast first, the toggle's own after it")
 
 expect(hold(2, 20) == true and release(2, 20.2) == true and toggles == 1, "early release cancels")
 expect(hold(2, 30) == true and release(4, 31) == true and toggles == 1, "drag to another corner cancels")
@@ -73,7 +80,7 @@ expect(hold(4, 40) == true and release(4, 40.6) == true and dirty[#dirty] and di
 host:chromeSetCornerAction("top_left", "bookmark")
 expect(host:chromeCornerActions().top_left == "bookmark" and saved.reader_chrome.corners.top_left == "bookmark",
     "choice saved")
-expect(hold(1, 50) == true and release(1, 50.7) == true and toggles == 2 and toasts[#toasts] == "Bookmark removed",
+expect(hold(1, 50) == true and release(1, 50.7) == true and toggles == 2 and toasts[#toasts - 1] == "Bookmark removed",
     "chosen action runs")
 host:chromeSetCornerAction("top_left", "bogus")
 expect(host:chromeCornerActions().top_left == "bookmark", "unknown action ignored")

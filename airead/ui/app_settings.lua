@@ -92,7 +92,8 @@ function M:prefetchOn()
 end
 
 local function sync_settings(self)
-    local sync = self.settings:get("sync", {})
+    -- With the defaults: KOReader saves the default of a first read (see ProgressSync:_config).
+    local sync = self.settings:get("sync")
     return type(sync) == "table" and sync or {}
 end
 
@@ -113,16 +114,17 @@ function M:progressUploadOn() return sync_settings(self).upload_on_close == true
 function M:setProgressUpload(on) set_sync(self, "upload_on_close", on) end
 
 -- 相邻章节预加载: how many chapters after the one being read are kept downloaded.
-local PREFETCH_COUNTS = { 1, 10, 50, 100 }
+local PREFETCH_COUNTS = { 10, 20, 50, 100 }
 
 local function prefetch_count_label(count)
-    return count == 1 and _("1 chapter") or T(_("%1 chapters"), count)
+    return T(_("%1 chapters"), count)
 end
 
 function M:prefetchCount()
     local cache = self.settings:get("cache", {})
     local count = type(cache) == "table" and tonumber(cache.prefetch_chapter_count) or nil
-    return math.max(1, math.floor(count or 1))
+    -- 章节版 files read ahead ten chapters at a time at least.
+    return math.max(10, math.floor(count or 10))
 end
 
 function M:setPrefetchCount(count)
@@ -136,11 +138,10 @@ end
 function M:prefetchSubtitle()
     if not self:prefetchOn() then return _("Off") end
     local count = self:prefetchCount()
-    if count == 1 then return _("Download the next chapter in the background") end
     return T(_("Download the next %1 chapters in the background"), count)
 end
 
---- 相邻章节预加载 chooser: off, or 1 / 10 / 50 / 100 chapters ahead (turning it on asks first,
+--- 相邻章节预加载 chooser: off, or 10 / 20 / 50 / 100 chapters ahead (turning it on asks first,
 --- as the switch did: it uses a background process, network and storage).
 function M:choosePrefetch(shell)
     local on, current = self:prefetchOn(), self:prefetchCount()
@@ -178,7 +179,7 @@ function M:setPrefetch(on)
     self.settings:set("cache", cache)
     self.settings:flush()
     if not on then
-        if self.cancelAnnotationPrefetch then pcall(self.cancelAnnotationPrefetch, self) end
+        -- Underlines and thoughts follow 划线想法与笔记 instead (airead.ui.annotation_switches).
         if self.downloader and self.downloader.cancelPrefetch then
             pcall(self.downloader.cancelPrefetch, self.downloader, "setting_disabled")
         end
@@ -300,6 +301,11 @@ function M:readingSettingsRows(shell)
             end },
         { title = _("Default highlight style"), subtitle_func = function() return self:highlightStyleName() end,
             link = function() self:toggleHighlightStyle() end },
+        -- 划线想法与笔记: the master switch (airead.ui.annotation_switches).
+        { title = _("Underlines, thoughts and notes"),
+            subtitle = _("Friends' underlines and thoughts and your notes in the text, downloaded when a book opens"),
+            get = function() return self:annotationsMasterOn() end,
+            set = function(value) self:setAnnotationsMasterOn(value) end },
         { title = _("Left tap turns to the next page"), subtitle = _("Tap the left side of the page to go forward"),
             get = function() return self:leftTapNextOn() end,
             set = function(value) self:setLeftTapNext(value) end },
@@ -341,26 +347,98 @@ function M:openOnStartRow()
     }
 end
 
---- 设置 → 版本更新: the update channel (this project's GitHub Releases). A version found
---- by an earlier check shows on the row; tapping offers it, or checks now.
-function M:versionUpdateRow()
+--- 设置 → 系统设置: the device's quick settings (airead.ui.reader_chrome), then 启动时打开
+--- aiRead. Every row says what it does.
+function M:systemSettingsRows()
+    local rows = {}
+    for _i, action in ipairs(self:chromeDeviceActions()) do
+        rows[#rows + 1] = { title = action.label, subtitle = action.description, link = action.callback }
+    end
+    rows[#rows + 1] = self:openOnStartRow()
+    return rows
+end
+
+-- The running version, and one found by an earlier check.
+local function version_subtitle(self)
     local version = tostring(self.version or "")
     local available = self.updater and self.updater:available_version()
+    return available and T(_("aiRead %1 · v%2 available"), version, available) or "aiRead " .. version
+end
+
+--- 设置 → 版本更新 (this project's GitHub Releases): the version on the row (a found one too);
+--- the row opens the 版本更新 page.
+function M:versionUpdateRow(shell)
     return {
         title = _("Version update"),
-        subtitle = available and T(_("aiRead %1 · v%2 available"), version, available) or "aiRead " .. version,
-        link = function() self.updater:show_cached_update() end,
+        subtitle_func = function() return version_subtitle(self) end,
+        link = function()
+            if shell then shell:push(self:versionUpdatePage(shell))
+            else self.updater:show_cached_update() end
+        end,
     }
+end
+
+--- The 版本更新 page, like the KOReader menu's update settings: 检查更新 (offers a version
+--- found earlier, or checks now), 每小时自动检查一次 and 更新通道.
+function M:versionUpdatePage(shell)
+    return require("airead.ui.app.toggle_page"):new(_("Version update"), {
+        { title = _("Check for updates"), subtitle_func = function() return version_subtitle(self) end,
+            link = function() self.updater:show_cached_update() end },
+        { title = _("Automatically check once an hour"),
+            subtitle = _("Checks in the background when online, and tells you about a new version"),
+            get = function() return self.updater:auto_check_on() end,
+            set = function(on) self.updater:set_auto_check(on) end },
+        self:updateChannelRow(shell),
+    })
+end
+
+-- An update channel by its GitHub name, and what it brings.
+local function update_channel_label(channel)
+    if channel == "pre-release" then return _("Pre-release"), _("Also the pre-releases before a release") end
+    return _("Release"), _("Releases only")
+end
+
+--- 版本更新 → 更新通道: Release (releases only) or Pre-release (the pre-releases before each
+--- release as well), named like GitHub's.
+function M:updateChannelRow(shell)
+    return {
+        title = _("Update channel"),
+        subtitle_func = function()
+            local name, what = update_channel_label(self.updater and self.updater:channel())
+            return name .. " · " .. what
+        end,
+        link = function() self:chooseUpdateChannel(shell) end,
+    }
+end
+
+function M:chooseUpdateChannel(shell)
+    local current = self.updater and self.updater:channel()
+    local dialog
+    local buttons = {}
+    for _i, channel in ipairs({ "release", "pre-release" }) do
+        buttons[#buttons + 1] = { {
+            text = (channel == current and "✓ " or "") .. update_channel_label(channel),
+            callback = function()
+                UIManager:close(dialog)
+                if channel ~= current then self.updater:set_channel(channel) end
+                if shell then shell:refresh() end
+            end,
+        } }
+    end
+    dialog = require("ui/widget/buttondialog"):new{ title = _("Update channel"), buttons = buttons }
+    UIManager:show(dialog)
 end
 
 ------------------------------------------------------------------------------
 -- 同步阅读数据 → 阅读时间上报 as an App page (the original menu's switches, interval, target
 -- book and status).
 
---- Rows of the 阅读时间上报 page.
+--- Rows of the 阅读时间上报 page: 阅读统计 (airead.ui.app.reading_stats_page), then the settings.
 function M:readingTimeRows(shell)
     local function rr() return self.settings:get("read_report") end
     return {
+        { title = _("Reading statistics"), subtitle = _("Reading time on this device and on WeRead"),
+            link = function() if shell then shell:push(self:appReadingStatsPage()) end end },
         { title = _("Enable reading time report"), subtitle = _("Report reading time to WeRead while you read"),
             get = function() return rr().enabled == true end,
             set = function(value)
@@ -454,24 +532,17 @@ function M:appSettingsPage()
     return TogglePage:new(_("Settings"), {
         { title = _("Reading settings"), subtitle = _("Cover, status bar, gestures and reading preferences"),
             link = function() shell:push(TogglePage:new(_("Reading settings"), self:readingSettingsRows(shell))) end },
-        { title = _("System settings"), subtitle = _("Brightness, night mode and Wi-Fi"),
-            link = function()
-                local rows = {}
-                for _i, action in ipairs(self:chromeDeviceActions()) do
-                    rows[#rows + 1] = { title = action.label, link = action.callback }
-                end
-                shell:push(TogglePage:new(_("System settings"), rows))
-            end },
-        -- Order and texts of the reference page (1.0.0 video); the chooser marks the
-        -- current size.
+        { title = _("System settings"), subtitle = _("Brightness, night mode, Wi-Fi and startup"),
+            link = function() shell:push(TogglePage:new(_("System settings"), self:systemSettingsRows())) end },
+        -- Order and texts of the reference page (1.0.0 video), then 更多设置: one page. The
+        -- chooser marks the current size.
         { title = _("Font size"), subtitle = _("Interface text; reading typesetting is set while reading"),
             link = function() self:chooseAppFontScale(shell) end },
-        self:openOnStartRow(),
         { title = _("Clear cache"), subtitle = _("Images, articles and downloaded books"),
             link = function() shell:push(require("airead.ui.app.cache_page"):new(self)) end },
         { title = _("Account"), subtitle = name and T(_("Current account: %1"), name) or _("Login status and account"),
             link = function() self:showAppAccount() end },
-        self:versionUpdateRow(),
+        self:versionUpdateRow(shell),
         { title = _("More settings"), subtitle = _("All aiRead plugin settings"),
             link = function()
                 if not self:showAppMenuEntry(_("Settings")) then self:showInfo(_("Settings are not available here.")) end

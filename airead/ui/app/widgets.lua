@@ -38,12 +38,23 @@ local Tappable = InputContainer:extend{
 function Tappable:init()
     local size = self[1]:getSize()
     self.dimen = Geom:new{ x = 0, y = 0, w = size.w, h = size.h }
-    self.ges_events = {
-        TapApp = { GestureRange:new{ ges = "tap", range = function() return self.dimen end } },
-    }
+    self.ges_events = {}
+    if self.callback then
+        self.ges_events.TapApp = { GestureRange:new{ ges = "tap", range = function() return self.dimen end } }
+    end
     if self.hold_callback then
         self.ges_events.HoldApp = { GestureRange:new{ ges = "hold", range = function() return self.dimen end } }
     end
+end
+
+--- Its own tap and hold stay with it. KOReader sends an event to the children first: a
+--- Tappable inside (a row's − cell) took the row's long press, and a row with a tap would have
+--- pressed − for a tap on its label. The gesture itself still reaches the innermost first.
+function Tappable:handleEvent(event)
+    if event.handler == "onTapApp" or event.handler == "onHoldApp" then
+        return self[event.handler](self)
+    end
+    return InputContainer.handleEvent(self, event)
 end
 
 function Tappable:onTapApp()
@@ -488,7 +499,15 @@ end
 
 ------------------------------------------------------------------------------
 --- Black toast with white text near the bottom (reference feedback style).
+-- The toast on screen ({ close }), replaced by the next one: two in a row were drawn over each
+-- other in the same place and neither could be read.
+local current_toast
+
 function W.toast(text, timeout)
+    if current_toast then
+        UIManager:unschedule(current_toast.close)
+        current_toast.close()
+    end
     local Screen = Device.screen
     -- 1.0.0 video: a square black box 91 px high, 32 px white text with 20 px on the sides,
     -- its bottom 182 px above the bottom of the screen (reader and App pages alike).
@@ -510,7 +529,13 @@ function W.toast(text, timeout)
     -- A KOReader toast never takes input: a tap while it shows still reaches the page below.
     box.toast = true
     UIManager:show(box, "fast", region, x, y)
-    UIManager:scheduleIn(timeout or 1.6, function() UIManager:close(box, "fast", region) end)
+    local entry = {}
+    entry.close = function()
+        if current_toast == entry then current_toast = nil end
+        UIManager:close(box, "fast", region)
+    end
+    current_toast = entry
+    UIManager:scheduleIn(timeout or 1.6, entry.close)
     return box
 end
 

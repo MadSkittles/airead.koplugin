@@ -56,16 +56,16 @@ expect(overlay.last_metrics.candidates == 1 and overlay.last_metrics.boxes == 1,
     "paint metrics do not describe the visible page")
 expect(overlay.last_metrics.cache_hit == false, "first paint unexpectedly hit cache")
 
-local hit = overlay:hitTest({ x = 20, y = 25 })
-expect(hit and hit.id == "visible", "tap did not resolve the visible overlay record")
-expect(overlay:hitTest({ x = 200, y = 200 }) == nil,
+local hits = overlay:hitTestAll({ x = 20, y = 25 })
+expect(#hits == 1 and hits[1].id == "visible", "tap did not resolve the visible overlay record")
+expect(#overlay:hitTestAll({ x = 200, y = 200 }) == 0,
     "tap outside the underline unexpectedly hit")
 
 overlay:paintTo(buffer, 0, 0)
 expect(box_calls == 1, "page cache did not avoid repeated XPointer projection")
 expect(overlay.last_metrics.cache_hit == true, "second paint did not report cache hit")
 expect(sort_calls == 1, "page repaint repeated underline sorting")
-expect(draw_calls == 24 and overlay:hitTest({ x = 20, y = 25 }).id == "visible",
+expect(draw_calls == 24 and overlay:hitTestAll({ x = 20, y = 25 })[1].id == "visible",
     "cached lines changed drawing or thought hit targets")
 
 -- Unified projections are ordered by their start XPointer. Build the interval
@@ -214,16 +214,18 @@ local popup_host = {
     },
     _xpointer_overlay = {
         enabled = true,
-        hitTest = function()
-            return {
+        hitTestAll = function()
+            return { {
                 items = {
                     { abstract = "quote", author = "alice", content = "body" },
                 },
-            }
+            } }
         end,
     },
 }
 for name, method in pairs(Controller) do popup_host[name] = method end
+-- The popup's items for the records under the tap (yours first, then the other readers').
+for name, method in pairs(require("airead.ui.own_notes_controller")) do popup_host[name] = method end
 expect(popup_host:_onXPointerOverlayTap({ pos = { x = 100, y = 100 } }) == true,
     "local-book thought tap was not consumed")
 expect(shown_popup and shown_popup.position == "bottom"
@@ -235,6 +237,16 @@ expect(shown_popup and shown_popup.position == "bottom"
 expect(shown_popup.doc_font_name == "Book Font"
         and shown_popup.doc_margins.left == 11,
     "local-book popup did not reuse the document typography")
+-- The reader's own KOReader highlight under the tap goes first (its menu: note, delete, edit):
+-- the underline taps came before KOReader's, and a highlight on a passage the other readers
+-- underlined too could not be opened.
+shown_popup = nil
+popup_host.ui.view = { highlight = { visible_boxes = { { index = 1, rect = { x = 90, y = 95, w = 60, h = 20 } } } } }
+expect(popup_host:_onXPointerOverlayTap({ pos = { x = 100, y = 100 } }) == false and shown_popup == nil,
+    "own highlight under the tap: KOReader's")
+expect(popup_host:_onXPointerOverlayTap({ pos = { x = 200, y = 100 } }) == true and shown_popup ~= nil,
+    "beside it: the underline's thoughts")
+popup_host.ui.view = nil
 
 local bind_host = {
     ui = { document = { file = "/books/test.epub" } },

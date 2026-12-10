@@ -69,6 +69,19 @@ host.stopWeReadAutoTurn = function() end
 host.ui.onHome = function(ui) ui.went_home = true end
 host.ui.onClose = function(ui) ui.closed_only = true end
 expect(host:onAiReadTopBarBack() == true and host.ui.went_home and not host.ui.closed_only, "back goes home")
+-- A tap: only on the bar (a quarter of its height of slack under it). Its zone is KOReader's
+-- whole top-left corner, and under the bar a tap meant for the first lines closed the book.
+host._weread_topbar_area = { y = 0, h = 42 }
+host.ui.went_home = nil
+expect(host:onAiReadTopBarBack({ pos = { x = 30, y = 20 } }) == true and host.ui.went_home, "on the bar: back")
+host.ui.went_home = nil
+expect(host:onAiReadTopBarBack({ pos = { x = 30, y = 50 } }) == true and host.ui.went_home, "just under it: back")
+host.ui.went_home = nil
+expect(host:onAiReadTopBarBack({ pos = { x = 30, y = 62 } }) == false and not host.ui.went_home,
+    "on the first lines: not back")
+host._weread_topbar_area = nil
+expect(host:onAiReadTopBarBack({ pos = { x = 30, y = 20 } }) == false and not host.ui.went_home,
+    "no bar painted: not back")
 
 -- 每分钟自动刷新 (off by default): repaint the status strips on every minute while reading.
 expect(host:chromeStatus().auto_refresh == false, "auto refresh off by default")

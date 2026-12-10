@@ -1,5 +1,6 @@
 local AccountData = require("airead.lib.account_data")
 local Diagnostics = require("airead.lib.diagnostics")
+local ErrorText = require("airead.lib.error_text")
 local PositionMapper = require("airead.lib.position_mapper")
 local ReaderAnchor = require("airead.lib.reader_anchor")
 local SourcePosition = require("airead.lib.source_position")
@@ -20,7 +21,6 @@ local BUSY_RETRY_SECONDS = 2
 local PENDING_NEWER_SLACK_SECONDS = 60
 local PENDING_MAX_FAILURES = 5
 local BUSY_RETRY_LIMIT = 10
-local SAME_THRESHOLD_PERCENT = 2
 local SOURCE_CONFLICT_THRESHOLD_PERCENT = 2
 -- WeRead stores 30 characters from the position as its summary (the Web Reader sends 20).
 local SUMMARY_CHARS = 30
@@ -33,6 +33,9 @@ local MAX_STREAMS = 4
 -- while (a chapter download takes seconds, not minutes).
 local SHARED_PENDING = {}
 local PENDING_JUMP_SECONDS = 10 * 60
+-- Uploads on their way, by book id. The one made when a book closes is answered after the file
+-- manager's plugin instance took over, whose pending flush must not send it a second time.
+local UPLOADS_RUNNING = {}
 
 local function log(level, ...)
     if type(logger[level]) == "function" then
@@ -45,6 +48,38 @@ local function copy(value)
     local result = {}
     for key, item in pairs(value) do result[key] = copy(item) end
     return result
+end
+
+--- An error as a code for the diagnostics log: a code stays, other text becomes its kind
+--- (airead.lib.error_text), an HTTP status or "error"; its own text may name a book or a path.
+local function error_code(err)
+    if err == nil then return nil end
+    local text = tostring(err)
+    if #text <= 40 and text:match("^[%w_]+$") then return text end
+    local kind = ErrorText.kind(text)
+    if kind then return kind end
+    local status = text:match("HTTP (%d%d%d)")
+    return status and ("http_" .. status) or "error"
+end
+
+local function percents(local_position, remote, fields)
+    fields = fields or {}
+    fields.local_percent = type(local_position) == "table" and tonumber(local_position.percent) or nil
+    fields.remote_percent = type(remote) == "table" and tonumber(remote.percent) or nil
+    return fields
+end
+
+--- One line per progress check in the diagnostics log: what started it (trigger: open, resume,
+--- retry, manual, network), how it ended (outcome) and why (a code).
+local function trace(trigger, outcome, reason, fields)
+    local record = { trigger = trigger, outcome = outcome, reason = reason }
+    for key, value in pairs(fields or {}) do record[key] = value end
+    Diagnostics.record("progress_pull", record)
+end
+
+local function trigger_of(options)
+    options = options or {}
+    return options.trigger or (options.manual and "manual") or "open"
 end
 
 -- Seconds since the epoch (WeRead sometimes answers in milliseconds).
@@ -136,10 +171,19 @@ function ProgressSync:new(options)
         detect_book = options.detect_book,
         get_book = options.get_book,
         get_chapters = options.get_chapters,
+        -- Optional: read_chapters(book), the chapters read without writing anything (in a child
+        -- process, where get_chapters' database write could make one of KOReader's fail).
+        read_chapters = options.read_chapters,
         refresh_catalog = options.refresh_catalog,
         get_file_context = options.get_file_context,
         run_online = options.run_online,
         upload_position = options.upload_position,
+        -- Optional: upload_position_async(book_id, position, elapsed, on_done(accepted, outcome))
+        -- sends from a child process; uploads use it when given.
+        upload_position_async = options.upload_position_async,
+        -- Optional: fetch_remote_async(book_id, chapters, on_done(remote, err)) → true when a child
+        -- process asks the cloud (_fetch_remote there); the check runs in the process otherwise.
+        fetch_remote_async = options.fetch_remote_async,
         goto_fraction = options.goto_fraction,
         open_chapter = options.open_chapter,
         -- Optional, for precise positions: capture_anchor() → airead.lib.reader_anchor
@@ -166,12 +210,20 @@ function ProgressSync:new(options)
 end
 
 function ProgressSync:_config()
-    return self.settings:get("sync", {})
+    -- Read with the defaults (both switches on): KOReader saves the default of a first read, and
+    -- this is usually the first, when a new install opens its first book.
+    return self.settings:get("sync") or {}
 end
 
 function ProgressSync:_persist(book_id, patch)
     book_id = tostring(book_id or "")
     if book_id == "" or type(patch) ~= "table" then return false end
+    -- This book's files only: get/set("books") decode and encode every book's record, and closing
+    -- a book saved twice before the App could appear.
+    if self.settings.patch_book then
+        self.settings:patch_book(book_id, patch)
+        return true
+    end
     local books = self.settings:get("books", {})
     local book = books[book_id] or { book_id = book_id }
     for key, value in pairs(patch) do
@@ -238,6 +290,7 @@ function ProgressSync:capture_local()
     local chapters
     local current_chapter
     local is_full_book
+    local range
     if cached and cached.book_id == book_id and cached.path == path then
         book = cached.book
         chapters = cached.chapters
@@ -251,7 +304,7 @@ function ProgressSync:capture_local()
             return nil, "catalog_unavailable"
         end
         local _index
-        _index, current_chapter, is_full_book =
+        _index, current_chapter, is_full_book, range =
             self.get_file_context(book, path)
         self.document_context = {
             book_id = book_id,
@@ -262,13 +315,16 @@ function ProgressSync:capture_local()
             is_full_book = is_full_book == true,
             document_chapters = document_chapter_uids(
                 book, path, chapters, current_chapter, is_full_book == true),
+            -- A 章节版 file (some chapters of the book): positions are of its own text.
+            is_range = range ~= nil,
             path = path,
         }
         cached = self.document_context
     end
-    -- The page's text located in the chapter source; else the legacy estimate from the
-    -- document percent.
-    local position = self:_anchored_position(cached)
+    -- The page a jump to the cloud left the reader on: the cloud's exact place (觅阅). Else the
+    -- page's text located in the chapter source; else the legacy estimate from the document
+    -- percent.
+    local position = self:_exact_here(book_id, path, book) or self:_anchored_position(cached)
     if not position then
         local fraction = self:_local_fraction()
         if fraction == nil then return nil, "position_unavailable" end
@@ -279,6 +335,7 @@ function ProgressSync:capture_local()
             {
                 catalog = cached.position_catalog,
                 is_full_book = is_full_book == true,
+                document_chapters = cached.is_range and cached.document_chapters or nil,
                 current_chapter_uid = uid_of(current_chapter),
                 summary = book.summary or book.title or "",
             }
@@ -296,6 +353,7 @@ function ProgressSync:capture_local()
         current_chapter = current_chapter,
         is_full_book = is_full_book == true,
         document_chapters = cached.document_chapters,
+        is_range = cached.is_range,
         path = path,
     }
 end
@@ -504,6 +562,7 @@ end
 
 -- Move the reader to `jump` in the open file: the precise position when the reader can
 -- find it, else the fraction (of the book for combined files, of the chapter otherwise).
+-- true, "precise" when the page shown holds the place itself (its text, or its chapter's start).
 function ProgressSync:_goto(jump, context)
     if type(self.goto_position) == "function" and jump.chapter_uid then
         local target = copy(jump)
@@ -512,11 +571,52 @@ function ProgressSync:_goto(jump, context)
         if ok and moved then
             log("info", "jumped to cloud position:", "how=", tostring(how),
                 "located=", tostring(jump.located))
-            return true
+            return true, (how == "text" or how == "start") and "precise" or nil
         end
         log("info", "precise jump unavailable:", tostring(ok and how or moved))
     end
     return self.goto_fraction(jump.fraction)
+end
+
+-- The open page's start (crengine's xpointer), or nil.
+function ProgressSync:_page_xpointer()
+    local document = self.get_document()
+    if not document or type(document.getXPointer) ~= "function" then return nil end
+    local ok, xpointer = pcall(document.getXPointer, document)
+    return ok and type(xpointer) == "string" and xpointer or nil
+end
+
+--- 觅阅's passive exact position. A jump to a cloud position shows the page holding it, and the
+--- text at the page's top is not that place. Kept with the book: while the reader stays on that
+--- page (the same file and page start), its position is the cloud's, so closing or reopening
+--- there neither uploads the page top over the other device's exact place nor counts as a move.
+--- page_position: captured on that page. Returns the exact position, or nil when none is kept.
+function ProgressSync:_remember_exact(book_id, page_position, remote)
+    if type(page_position) ~= "table" or type(remote) ~= "table" or remote.has_chapter_offset == false
+        or tostring(page_position.chapter_uid) ~= tostring(remote.chapter_uid) then
+        return nil
+    end
+    local path, xpointer = document_path(self.get_document()), self:_page_xpointer()
+    if not path or not xpointer then return nil end
+    local exact = copy(page_position)
+    exact.chapter_offset = tonumber(remote.chapter_offset) or exact.chapter_offset
+    exact.summary = remote.summary or exact.summary
+    exact.percent = tonumber(remote.percent) or exact.percent
+    exact.precise = true
+    self.exact_page = { book_id = tostring(book_id), path = path, xpointer = xpointer, position = exact }
+    self:_persist(book_id, { exact_page = self.exact_page })
+    return copy(exact)
+end
+
+--- The kept exact position when the reader is on its page (see _remember_exact), else nil.
+function ProgressSync:_exact_here(book_id, path, book)
+    local kept = self.exact_page
+    if not (type(kept) == "table" and kept.book_id == tostring(book_id)) then
+        kept = type(book) == "table" and book.exact_page or nil
+    end
+    if type(kept) ~= "table" or kept.path ~= path or type(kept.position) ~= "table" then return nil end
+    if self:_page_xpointer() ~= kept.xpointer then return nil end
+    return copy(kept.position)
 end
 
 function ProgressSync:_apply_remote(remote, context, options)
@@ -527,6 +627,7 @@ function ProgressSync:_apply_remote(remote, context, options)
         remote,
         {
             is_full_book = context.is_full_book,
+            document_chapters = context.is_range and context.document_chapters or nil,
             current_chapter_uid = uid_of(context.current_chapter),
             within = jump.within,
         }
@@ -559,8 +660,9 @@ function ProgressSync:_apply_remote(remote, context, options)
         end
         return true
     end
-    local ok, err = self:_goto(jump, context)
-    if not ok then return false, err or "jump_failed" end
+    local ok, detail = self:_goto(jump, context)
+    if not ok then return false, detail or "jump_failed" end
+    local precise = detail == "precise"
     self:_note_own_position()
     self.dirty = false
     self:_mark_verified(
@@ -582,6 +684,8 @@ function ProgressSync:_apply_remote(remote, context, options)
     self.scheduler:scheduleIn(0.15, function()
         local position = self:capture_local()
         if position then
+            -- The page shown holds the cloud's place: that is where the reader is.
+            position = precise and self:_remember_exact(context.book_id, position, remote) or position
             self.local_position = position
             self.dirty = false
             self:_persist(context.book_id, {
@@ -592,7 +696,8 @@ function ProgressSync:_apply_remote(remote, context, options)
     return true
 end
 
-function ProgressSync:_upload_snapshot(position, reason, show_result)
+--- options.after_next_paint: start once KOReader has painted the screen that comes next.
+function ProgressSync:_upload_snapshot(position, reason, show_result, options)
     if type(position) ~= "table" then return false end
     local book_id = tostring(position.book_id or self.current_book_id or "")
     if book_id == "" or self.uploading then return false end
@@ -607,22 +712,17 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
     end
     self.uploading = true
     self.state = "uploading"
+    UPLOADS_RUNNING[book_id] = true
     local attempts = 0
     local attempt
-    attempt = function()
-        attempts = attempts + 1
-        local ok, accepted, outcome = pcall(
-            self.upload_position,
-            book_id,
-            copy(position),
-            0
-        )
+    local function finish(ok, accepted, outcome)
         if ok and not accepted and type(outcome) == "table"
             and outcome.error_kind == "busy"
             and attempts < BUSY_RETRY_LIMIT then
             self.scheduler:scheduleIn(BUSY_RETRY_SECONDS, attempt)
             return
         end
+        UPLOADS_RUNNING[book_id] = nil
         self.uploading = false
         if ok and accepted then
             self.state = "verified"
@@ -660,12 +760,49 @@ function ProgressSync:_upload_snapshot(position, reason, show_result)
             })
         end
     end
-    local started = self.run_online("progress_upload", attempt)
-    if not started then
-        self.uploading = false
-        self.state = "offline"
+    attempt = function()
+        attempts = attempts + 1
+        if not self.upload_position_async then
+            finish(pcall(self.upload_position, book_id, copy(position), 0))
+            return
+        end
+        -- Sent from a child process, answered later: the requests never hold KOReader up
+        -- (leaving a book showed the App only after them).
+        local answered = false
+        local ok, err = pcall(self.upload_position_async, book_id, copy(position), 0,
+            function(accepted, outcome)
+                if answered then return end
+                answered = true
+                finish(true, accepted, outcome)
+            end)
+        if not ok then
+            if answered then
+                log("warn", "progress upload result failed:", tostring(err))
+            else
+                answered = true
+                finish(false, nil, err)
+            end
+        end
     end
-    return started == true
+    local function start()
+        -- An upload nobody waits for (suspend, close, interval) is quiet background work: no
+        -- offline notice, no name lookup on KOReader's thread (it froze a Kindle woken offline).
+        local started = self.run_online("progress_upload", attempt,
+            not show_result and { silent_offline = true, background = true } or nil)
+        if not started then
+            UPLOADS_RUNNING[book_id] = nil
+            self.uploading = false
+            self.state = "offline"
+        end
+        return started == true
+    end
+    if options and options.after_next_paint then
+        -- Two ticks (KOReader's tickAfterNext): the paint of what the next tick shows comes in
+        -- between. Until then the position waits as pending, counted as on its way.
+        self.scheduler:scheduleIn(0, function() self.scheduler:scheduleIn(0, start) end)
+        return true
+    end
+    return start()
 end
 
 function ProgressSync:_keep_local(local_position, remote, options)
@@ -692,19 +829,22 @@ end
 
 --- Which side wins when the two differ, as 觅阅 decides (nothing is asked): "local" or
 -- "remote", and why. Each side is compared with the position they last agreed on: only one
--- moved, that one; both moved, the later one; never agreed, the cloud (with an undo).
+-- moved, that one; both moved, the later one; never agreed, the cloud (with an undo). Moved
+-- means another place (PositionMapper.same_place), never another percent.
 function ProgressSync:_winner(local_position, remote, book_id)
-    -- Pages turned since the book opened (the cloud answered late): reading here is newest.
-    if self.moved_at then return "local", "reading_here" end
+    -- Pages turned since this check began (its answer came late, or it waited for the network):
+    -- reading here is newest. Pages turned before it are in local_position and compared below.
+    if self.moved_during_check then return "local", "reading_here" end
     local book = self.get_book(book_id)
     book = type(book) == "table" and book or {}
     local baseline = book.agreed_position or book.last_uploaded_position
     if type(baseline) ~= "table" then return "remote", "never_agreed" end
-    local local_moved = PositionMapper.compare(local_position, baseline, SAME_THRESHOLD_PERCENT) ~= "same"
-    local remote_moved = PositionMapper.compare(remote, baseline, SAME_THRESHOLD_PERCENT) ~= "same"
+    local local_moved = not PositionMapper.same_place(local_position, baseline)
+    local remote_moved = not PositionMapper.same_place(remote, baseline)
     if local_moved and not remote_moved then return "local", "only_local_moved" end
     if remote_moved and not local_moved then return "remote", "only_remote_moved" end
-    local local_at = tonumber(book.local_changed_at)
+    -- This device last moved: in this session, else as kept at the last close or suspend.
+    local local_at = tonumber(self.moved_at) or tonumber(book.local_changed_at)
     local remote_at = tonumber(remote.updated_at)
     if local_at and remote_at and local_at > remote_at then return "local", "local_later" end
     return "remote", "remote_later"
@@ -750,13 +890,11 @@ function ProgressSync:_resolve(local_position, remote, context, options)
     options = options or {}
     self.local_position = copy(local_position)
     self.remote_position = copy(remote)
-    local comparison = PositionMapper.compare(
-        local_position,
-        remote,
-        SAME_THRESHOLD_PERCENT
-    )
 
-    if comparison == "same" then
+    -- The same place: the chapter and its offset within a line (觅阅's rule). A percent apart
+    -- says nothing there: a long book's chapter is far less than one.
+    if PositionMapper.same_place(local_position, remote) then
+        trace(trigger_of(options), "same", nil, percents(local_position, remote))
         self.dirty = false
         self:_mark_verified(
             context.book_id,
@@ -774,7 +912,8 @@ function ProgressSync:_resolve(local_position, remote, context, options)
     local winner, why = self:_winner(local_position, remote, context.book_id)
     log("info", "progress differs:", "book=", context.book_id, "winner=", winner, "why=", why,
         "local=", tostring(local_position.percent), "remote=", tostring(remote.percent))
-    Diagnostics.record("progress_sync", { outcome = winner, reason = why })
+    Diagnostics.record("progress_sync", percents(local_position, remote,
+        { outcome = winner, reason = why, trigger = trigger_of(options) }))
     if winner == "remote" then
         local ok, reason = self:_apply_remote(remote, context, {
             manual = options.manual,
@@ -800,6 +939,7 @@ function ProgressSync:_schedule_pull_retry(options, retry_token)
     if attempt > PULL_MAX_RETRIES then
         log("warn", "pull retries exhausted:",
             "book=", tostring(self.current_book_id))
+        trace(trigger_of(options), "gave_up", nil, { attempt = options.retry })
         return false
     end
     local generation = self.generation
@@ -809,6 +949,7 @@ function ProgressSync:_schedule_pull_retry(options, retry_token)
         if self.verified or self.pulling then return end
         self:_pull({
             manual = false,
+            trigger = "retry",
             retry = attempt,
             retry_token = retry_token,
         })
@@ -822,11 +963,17 @@ end
 
 function ProgressSync:_pull(options)
     options = options or {}
-    if self.pulling then return false end
+    local trigger = trigger_of(options)
+    if self.pulling then
+        trace(trigger, "skipped", "busy")
+        return false
+    end
     local retry_token = options.retry_token
     if retry_token == nil then
         self.pull_retry_token = self.pull_retry_token + 1
         retry_token = self.pull_retry_token
+        -- A new check (its retries go on with it): pages turned from now on are reading here.
+        self.moved_during_check = false
     elseif retry_token ~= self.pull_retry_token then
         return false
     end
@@ -835,6 +982,7 @@ function ProgressSync:_pull(options)
         if not (options.manual == true
             and reason == "catalog_unavailable"
             and type(self.refresh_catalog) == "function") then
+            trace(trigger, "skipped", error_code(reason), { attempt = options.retry })
             if options.manual then
                 self.notify("local_unavailable", { error = reason })
             end
@@ -843,10 +991,12 @@ function ProgressSync:_pull(options)
     end
     if not self.settings:is_api_configured()
         and not self.settings:is_cookie_configured() then
+        trace(trigger, "skipped", "not_logged_in")
         if options.manual then self.notify("authentication_required", {}) end
         return false
     end
     if not self.is_online() then
+        trace(trigger, "offline", "link", { attempt = options.retry })
         self.state = "offline"
         if options.manual then
             self.notify("offline", {})
@@ -873,6 +1023,7 @@ function ProgressSync:_pull(options)
             if not local_position then
                 self.pulling = false
                 self.state = "error"
+                trace(trigger, "failed", error_code(refresh_error or reason))
                 self.notify("local_unavailable", {
                     error = refresh_error or reason,
                 })
@@ -882,37 +1033,54 @@ function ProgressSync:_pull(options)
                 log("warn", "catalog refresh returned no chapters for:", book_id)
             end
         end
-        local remote, pull_error = self:_fetch_remote(
-            context.book_id,
-            context.chapters
-        )
-        self.pulling = false
-        if generation ~= self.generation
-            or tostring(self.detect_book() or "") ~= context.book_id then
-            return
-        end
-        if not remote then
-            self.state = "error"
-            self:_persist(context.book_id, {
-                last_pull_at = self.now(),
-                last_sync_error = tostring(pull_error),
-            })
-            if options.manual then
-                self.notify("pull_failed", { error = tostring(pull_error) })
+        -- The cloud's answer, compared and acted on in KOReader's process.
+        local function answered(remote, pull_error)
+            self.pulling = false
+            if generation ~= self.generation
+                or tostring(self.detect_book() or "") ~= context.book_id then
+                trace(trigger, "skipped", "book_changed")
+                return
             end
+            if not remote then
+                trace(trigger, "failed", error_code(pull_error))
+                self.state = "error"
+                self:_persist(context.book_id, {
+                    last_pull_at = self.now(),
+                    last_sync_error = tostring(pull_error),
+                })
+                if options.manual then
+                    self.notify("pull_failed", { error = tostring(pull_error) })
+                end
+                return
+            end
+            self:_place_remote(remote, context)
+            self:_persist(context.book_id, {
+                last_remote_position = remote,
+                last_local_position = local_position,
+                last_pull_at = self.now(),
+                last_sync_error = false,
+            })
+            if self:_resend_pending(local_position, remote, context, options) then return end
+            self:_resolve(local_position, remote, context, options)
+        end
+        -- The requests (and the renewal of an expired session) run in a child process when there
+        -- is one: on a Kindle woken in a network after a time offline they held the UI loop for
+        -- seconds, one after another.
+        if self.fetch_remote_async and self.fetch_remote_async(context.book_id, context.chapters,
+            function(remote, pull_error)
+                local ok, err = pcall(answered, remote, pull_error)
+                if not ok then
+                    self.pulling = false
+                    self.state = "error"
+                    log("warn", "progress check answer failed:", tostring(err))
+                end
+            end) then
             return
         end
-        self:_place_remote(remote, context)
-        self:_persist(context.book_id, {
-            last_remote_position = remote,
-            last_local_position = local_position,
-            last_pull_at = self.now(),
-            last_sync_error = false,
-        })
-        if self:_resend_pending(local_position, remote, context, options) then return end
-        self:_resolve(local_position, remote, context, options)
-    end, { silent_offline = true })
+        answered(self:_fetch_remote(context.book_id, context.chapters))
+    end, { silent_offline = true, background = options.manual ~= true or nil })
     if not started then
+        trace(trigger, "offline", "online_check", { attempt = options.retry })
         self.pulling = false
         self.state = "offline"
         if options.manual then
@@ -945,9 +1113,39 @@ function ProgressSync:_resend_pending(local_position, remote, context, options)
         log("info", "pending progress replaced by a newer cloud position:", "book=", context.book_id)
         return false
     end
+    trace(trigger_of(options), "resent_pending", nil, percents(local_position, remote))
     self:_mark_verified(context.book_id, "pending_upload", local_position, remote)
     self.dirty = true
     self:_upload_snapshot(local_position, "pending_upload", options and options.manual == true)
+    return true
+end
+
+--- Suspend or close of a session that could not check the cloud (opened or woken without
+--- network, or the check failed): nothing goes up from it, but where the reader got to waits to
+--- be sent like a failed upload, when reading here is known to go on from the cloud's position:
+--- a position of this book waits already (replaced: the newest is kept), or the reader left the
+--- position both sides last agreed on (never agreed: the cloud decides when checked, _winner).
+--- Any other position counts, also within a chapter (same_place takes an estimated position
+--- anywhere in the chapter for the same place). It carries the time of the last page turn: a
+--- cloud write after it drops it (cloud_newer).
+function ProgressSync:_keep_unchecked(position, reason)
+    if self.verified or not self.moved_at or type(position) ~= "table" then return false end
+    local config = self:_config()
+    if config.pull_on_open ~= true or config.upload_on_close ~= true then return false end
+    local book_id = tostring(position.book_id or self.current_book_id or "")
+    if book_id == "" then return false end
+    -- On the way to the cloud's position in another chapter file: the reader follows the cloud.
+    local jump = self.pending_store.jump
+    if type(jump) == "table" and tostring(jump.book_id) == book_id then return false end
+    local book = self.get_book(book_id)
+    book = type(book) == "table" and book or {}
+    local waiting = book.pending_upload_position
+    local from = type(waiting) == "table" and waiting or book.agreed_position or book.last_uploaded_position
+    if type(from) ~= "table" or PositionMapper.same_position(position, from) then return false end
+    local kept = copy(position)
+    kept.captured_at = self.moved_at
+    self:_persist(book_id, { pending_upload_position = kept, pending_upload_reason = reason })
+    log("info", "unchecked progress kept for later:", "book=", book_id, "percent=", tostring(kept.percent))
     return true
 end
 
@@ -1007,6 +1205,60 @@ function ProgressSync:_flush_one(book_id)
     return self:_pending_failed(book_id, ok and type(outcome) == "table" and outcome.error or outcome)
 end
 
+--- _flush_one through upload_position_async: the cloud position is fetched in the child (check)
+--- and the waiting one is sent only when the cloud is older and elsewhere. done(outcome), once:
+--- "sent", "dropped", "kept" or "busy".
+function ProgressSync:_flush_one_async(book_id, done)
+    local ok_book, book = pcall(self.get_book, book_id)
+    local pending = ok_book and type(book) == "table" and book.pending_upload_position
+    if type(pending) ~= "table" then return done("dropped") end
+    UPLOADS_RUNNING[book_id] = true
+    local answered = false
+    local function answer(accepted, outcome)
+        if answered then return end
+        answered = true
+        UPLOADS_RUNNING[book_id] = nil
+        outcome = type(outcome) == "table" and outcome or { error = outcome }
+        local verdict
+        local ok, err = pcall(function()
+            if outcome.skipped == "cloud_newer" or outcome.skipped == "already_in_cloud" then
+                self:_persist(book_id, CLEAR_PENDING)
+                log("info", "pending progress dropped:", "book=", book_id, "reason=", outcome.skipped)
+                verdict = "dropped"
+            elseif accepted then
+                local patch = copy(CLEAR_PENDING)
+                patch.last_uploaded_position = pending
+                patch.last_upload_at = self.now()
+                patch.last_sync_error = false
+                self:_persist(book_id, patch)
+                log("info", "pending progress sent:", "book=", book_id, "percent=", tostring(pending.percent))
+                verdict = "sent"
+            elseif outcome.error_kind == "busy" then
+                verdict = "busy"
+            else
+                verdict = self:_pending_failed(book_id, outcome.error or "upload_failed")
+            end
+        end)
+        if not ok then
+            log("warn", "pending progress failed:", "book=", book_id, "error=", tostring(err))
+            verdict = "kept"
+        end
+        done(verdict)
+    end
+    local ok, err = pcall(self.upload_position_async, book_id, copy(pending), 0, answer, {
+        -- In the child: the cloud may have moved on since (another device), or have it already.
+        check = function()
+            local ok_chapters, chapters = pcall(self.read_chapters or self.get_chapters, book)
+            local remote, fetch_error = self:_fetch_remote(book_id, ok_chapters and chapters or nil)
+            if not remote then return { error = fetch_error or "cloud progress unavailable" } end
+            if cloud_newer(pending, remote) then return { skipped = "cloud_newer" } end
+            if PositionMapper.same_position(pending, remote) then return { skipped = "already_in_cloud" } end
+            return nil
+        end,
+    })
+    if not ok then answer(false, { error = tostring(err) }) end
+end
+
 --- Send again the positions whose upload failed, for every book but the open one (its reading
 --- session handles it). on_done({ sent, dropped, kept }). Quiet: nothing is shown.
 function ProgressSync:flush_pending(on_done)
@@ -1015,7 +1267,8 @@ function ProgressSync:flush_pending(on_done)
     local queue = {}
     for book_id, book in pairs(self.settings:get("books", {})) do
         if type(book) == "table" and type(book.pending_upload_position) == "table" then
-            if tostring(book_id) == open_book then
+            -- The open book's reading session sends it; an upload on its way is answered soon.
+            if tostring(book_id) == open_book or UPLOADS_RUNNING[tostring(book_id)] then
                 result.kept = result.kept + 1
             else
                 queue[#queue + 1] = tostring(book_id)
@@ -1033,6 +1286,31 @@ function ProgressSync:flush_pending(on_done)
     local function finish()
         self.flushing = false
         if on_done then on_done(result) end
+    end
+    if self.upload_position_async then
+        -- One book after the other, each checked and sent from a child process: this runs as the
+        -- App appears (and when Wi-Fi is back), where requests made here held it up.
+        local index = 0
+        local next_book
+        next_book = function()
+            index = index + 1
+            local book_id = queue[index]
+            if not book_id then return finish() end
+            self:_flush_one_async(book_id, function(outcome)
+                if outcome == "busy" then
+                    result.kept = result.kept + #queue - index + 1
+                    return finish()
+                end
+                result[outcome] = result[outcome] + 1
+                next_book()
+            end)
+        end
+        local started = self.run_online("progress_flush", next_book, { silent_offline = true, background = true })
+        if not started then
+            result.kept = result.kept + #queue
+            finish()
+        end
+        return started == true
     end
     local started = self.run_online("progress_flush", function()
         for index, book_id in ipairs(queue) do
@@ -1065,11 +1343,16 @@ function ProgressSync:_apply_pending_jump(book_id)
         return false
     end
     local local_position, _reason, context = self:capture_local()
-    if not context or not context.current_chapter
-        or tostring(context.current_chapter.chapterUid or context.current_chapter.chapterId)
-            ~= tostring(pending.chapter_uid) then
-        return false
+    local opened = context and context.current_chapter
+        and tostring(context.current_chapter.chapterUid or context.current_chapter.chapterId)
+            == tostring(pending.chapter_uid)
+    -- A file with several chapters (章节版) opened for one of them.
+    if context and not opened and context.is_range then
+        for _i, uid in ipairs(context.document_chapters or {}) do
+            if tostring(uid) == tostring(pending.chapter_uid) then opened = true end
+        end
     end
+    if not opened then return false end
     self.pending_store.jump = nil
     local jump = pending.jump or { fraction = pending.fraction }
     if pending.remote then
@@ -1077,6 +1360,8 @@ function ProgressSync:_apply_pending_jump(book_id)
         local fresh = self:_jump_for(pending.remote, context.book)
         if fresh.located then
             local target = PositionMapper.remote_to_local(context.chapters, pending.remote, {
+                is_full_book = context.is_full_book,
+                document_chapters = context.is_range and context.document_chapters or nil,
                 current_chapter_uid = uid_of(context.current_chapter),
                 within = fresh.within,
             })
@@ -1084,12 +1369,15 @@ function ProgressSync:_apply_pending_jump(book_id)
             jump = fresh
         end
     end
-    local ok, err = self:_goto(jump, context)
+    local ok, detail = self:_goto(jump, context)
     if not ok then
         self.state = "error"
-        self.notify("jump_failed", { error = err })
+        trace("open", "pending_jump", "jump_failed")
+        self.notify("jump_failed", { error = detail })
         return true
     end
+    local precise = detail == "precise"
+    trace("open", "pending_jump", "applied", percents(local_position, pending.remote))
     self:_note_own_position()
     self.dirty = false
     self:_mark_verified(
@@ -1111,6 +1399,8 @@ function ProgressSync:_apply_pending_jump(book_id)
     self.scheduler:scheduleIn(0.15, function()
         local position = self:capture_local()
         if position then
+            -- The page shown holds the cloud's place: that is where the reader is.
+            position = precise and self:_remember_exact(book_id, position, pending.remote) or position
             self.local_position = position
             self:_persist(book_id, { last_local_position = position })
         end
@@ -1136,15 +1426,17 @@ function ProgressSync:on_reader_ready()
     self.document_context = nil
     self.verified = false
     self.dirty = false
-    self.moved_at = nil
+    self.moved_at, self.moved_during_check = nil, false
     self.own_xpointer, self.own_fraction = nil, nil
     self.state = "waiting"
+    trace("open", "scheduled")
 
     self.scheduler:scheduleIn(OPEN_DELAY_SECONDS, function()
         if generation ~= self.generation then return end
         local book_id = self.detect_book()
         if not book_id or is_mp_book(book_id) then
             self.state = "unsupported"
+            trace("open", "skipped", book_id and "mp_book" or "not_weread")
             return
         end
         book_id = tostring(book_id)
@@ -1155,15 +1447,17 @@ function ProgressSync:on_reader_ready()
         if not local_position then
             self.state = "unsafe"
             log("warn", "local position unavailable:", tostring(reason))
+            trace("open", "skipped", error_code(reason))
             return
         end
         self.local_position = local_position
         self:_persist(book_id, { last_local_position = local_position })
         if self:_config().pull_on_open ~= true then
             self.state = "unverified"
+            trace("open", "skipped", "pull_off")
             return
         end
-        self:_pull({ manual = false })
+        self:_pull({ manual = false, trigger = "open" })
     end)
 end
 
@@ -1184,6 +1478,12 @@ function ProgressSync:_is_own_position(xpointer)
     return fraction ~= nil and math.abs(fraction - self.own_fraction) < 1e-6
 end
 
+--- The reader went to another page (not where a jump of ours put it).
+function ProgressSync:reader_moved()
+    self.moved_at = self.now()
+    self.moved_during_check = true
+end
+
 function ProgressSync:on_page_update()
     if not self.current_book_id then return end
     -- A page turn only has to be noticed: compare the page position; the page text is read
@@ -1195,7 +1495,7 @@ function ProgressSync:on_page_update()
         if ok and type(xpointer) == "string" then
             if xpointer ~= known then
                 self.dirty = true
-                if not self:_is_own_position(xpointer) then self.moved_at = self.now() end
+                if not self:_is_own_position(xpointer) then self:reader_moved() end
             end
             return
         end
@@ -1205,7 +1505,7 @@ function ProgressSync:on_page_update()
     if self.local_position
         and not PositionMapper.same_position(position, self.local_position) then
         self.dirty = true
-        if not self:_is_own_position(nil) then self.moved_at = self.now() end
+        if not self:_is_own_position(nil) then self:reader_moved() end
     end
     self.local_position = position
 end
@@ -1227,8 +1527,12 @@ function ProgressSync:on_close_document()
             self.dirty = true
         end
         if self.dirty then
-            self:_upload_snapshot(position, "document_close", false)
+            -- Started now, the upload's process would take the CPU from showing the App or the
+            -- file browser (a Kindle has one core): it waits until that has been painted.
+            self:_upload_snapshot(position, "document_close", false, { after_next_paint = true })
         end
+    elseif position then
+        self:_keep_unchecked(position, "document_close")
     end
     self.generation = self.generation + 1
     self.current_book_id = nil
@@ -1252,6 +1556,8 @@ function ProgressSync:on_suspend()
     if position and self.verified and self.dirty
         and self:_config().upload_on_close == true then
         self:_upload_snapshot(position, "suspend", false)
+    elseif position then
+        self:_keep_unchecked(position, "suspend")
     end
 end
 
@@ -1260,8 +1566,12 @@ function ProgressSync:on_resume()
     self.suspended_at = nil
     if slept >= RESUME_RECHECK_SECONDS
         and self:_config().pull_on_open == true then
+        -- Checked again as on opening: pages turned before the sleep are not reading here since
+        -- the check (another device may have read on meanwhile). Their time was kept on suspend
+        -- (local_changed_at) for the comparison.
+        self.moved_at = nil
         self:_clear_verified("resume_recheck")
-        self:_pull({ manual = false })
+        self:_pull({ manual = false, trigger = "resume" })
     end
 end
 
@@ -1274,7 +1584,7 @@ end
 function ProgressSync:recheck_if_unverified()
     if not self.current_book_id or self.verified or self.pulling then return false end
     if self:_config().pull_on_open ~= true then return false end
-    return self:_pull({ manual = false }) == true
+    return self:_pull({ manual = false, trigger = "network" }) == true
 end
 
 function ProgressSync:position_for_report(book_id)

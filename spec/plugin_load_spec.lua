@@ -65,6 +65,9 @@ local fake_settings = {
         if value == nil then return default end
         return value
     end,
+    peek = function(_self, key) return settings_values[key] end,
+    is_cookie_configured = function() return false end,
+    is_api_configured = function() return false end,
 }
 
 local migrations_ran = false
@@ -87,6 +90,14 @@ package.preload["airead.lib.diagnostics"] = function()
         configure = function() end,
         environment = function(version) return { version = version, device = "Emulator" } end,
         record = function(event, fields) diagnostic_records[#diagnostic_records + 1] = { event, fields } end,
+        watch = function(reason) diagnostic_records[#diagnostic_records + 1] = { "watch", { reason = reason } } end,
+        unwatch = function() end,
+        begin = function() return {} end,
+        finish = function() return 0 end,
+        in_main_process = function() return true end,
+        now_ms = function() return 0 end,
+        mark = function() return 0 end,
+        since = function() return nil end,
     }
 end
 local cover_installs = {}
@@ -105,8 +116,12 @@ package.preload["airead.lib.downloader"] = function()
         end,
     }
 end
+local settings_opened = 0
 package.preload["airead.lib.settings"] = function()
-    return { new = function() return fake_settings end }
+    return { new = function()
+        settings_opened = settings_opened + 1
+        return fake_settings
+    end }
 end
 package.preload["airead.lib.updater"] = function()
     return {
@@ -180,6 +195,7 @@ package.preload["airead.ui.common"] = function()
         requireLogin = function() return true end,
         runOnlineTask = function(_self, _label, fn) return fn() end,
         isNetworkConnected = function() return true end,
+        backgroundNetworkReady = function() return "probe" end,
     }
 end
 package.preload["airead.ui.menu"] = function()
@@ -205,6 +221,9 @@ package.preload["airead.ui.library"] = function()
     }
 end
 package.preload["airead.ui.annotations_controller"] = function()
+    return {}
+end
+package.preload["airead.ui.range_reader"] = function()
     return {}
 end
 package.preload["airead.ui.reader_navigation"] = function()
@@ -238,6 +257,8 @@ expect(plugin.client.settings == fake_settings, "client did not receive settings
 expect(plugin.downloader.settings == fake_settings,
     "downloader did not receive settings")
 expect(plugin.qr_login.kind == "qr_login", "QR login service was not initialized")
+expect(plugin.read_report.is_online() == "probe",
+    "the reading report must not look a name up on KOReader's thread (airead.lib.net_probe)")
 expect(migrations_ran, "migrations did not run during initialization")
 expect(dispatcher_registered, "dispatcher actions were not registered")
 expect(menu_registered, "plugin was not registered in KOReader's main menu")
@@ -271,6 +292,21 @@ local second = setmetatable({
 second:init()
 expect(migration_runs == 1 and recoveries == 1,
     "startup work once per process: " .. migration_runs .. " migrations, " .. recoveries .. " recoveries")
+-- One settings object per process: work started in one instance ends in the next (an upload
+-- answered after its book closed), and an object of its own would write back what it read before.
+expect(settings_opened == 1 and second.settings == plugin.settings,
+    "settings opened once per process: " .. settings_opened)
+
+-- Progress uploads go to the read report's child process with everything progress sync gives:
+-- the pending flush's check (is the cloud newer?) must reach the child, or a position read
+-- elsewhere since would be overwritten.
+local handed
+plugin.read_report.upload_position_async = function(_self, ...) handed = { ... } end
+local check = function() end
+local done = function() end
+plugin.progress_sync.upload_position_async("42", { percent = 5 }, 0, done, { check = check })
+expect(handed and handed[1] == "42" and handed[4] == done and handed[5] and handed[5].check == check,
+    "the upload's options reach the read report")
 -- Installs from before data owners were kept: the account logged in at start owns what waits.
 expect(adoptions == 1, "data owner adopted once per process: " .. adoptions)
 -- The lock screen's cover for chapter files: KOReader's cover lookup wrapped once per process.
@@ -284,6 +320,14 @@ for _i, entry in ipairs(diagnostic_records) do
     end
 end
 expect(starts == 1, "one start line per process: " .. starts)
+-- And with the install's picture (login, switches) and the check for a freeze while starting.
+local start_entry, start_watch
+for _i, entry in ipairs(diagnostic_records) do
+    if entry[1] == "plugin_start" then start_entry = entry[2] end
+    if entry[1] == "watch" and entry[2].reason == "start" then start_watch = true end
+end
+expect(start_entry and start_entry.login ~= nil and start_entry.sync_open ~= nil and start_watch,
+    "start line: the install's picture, and the stall check")
 
 -- 启动时打开 aiRead (我的 → 设置): off by default. On, a KOReader that starts into its file
 -- manager opens the App on the first tick, once per process; one that starts into a book (or

@@ -13,8 +13,12 @@ Updater.AUTO_CHECK_INTERVAL = 60 * 60
 Updater.REMINDER_INTERVAL = 24 * 60 * 60
 Updater.MAX_NOTES_BYTES = 64 * 1024
 Updater.MAX_PACKAGE_BYTES = 10 * 1024 * 1024
--- The update channel: GitHub Releases of this project.
+-- The update channels, GitHub Releases of this project: Release takes GitHub's latest release;
+-- Pre-release the newest version of the releases and pre-releases (X.Y.Z-label, 1.2.0-beta.1).
 Updater.API_URL = "https://api.github.com/repos/MadSkittles/airead.koplugin/releases/latest"
+Updater.LIST_URL = "https://api.github.com/repos/MadSkittles/airead.koplugin/releases?per_page=20"
+Updater.CHANNEL_RELEASE = "release"
+Updater.CHANNEL_PRERELEASE = "pre-release"
 Updater.RELEASE_PREFIX = "https://github.com/MadSkittles/airead.koplugin/releases/download/"
 -- The single top-level folder of a release archive.
 Updater.ARCHIVE_ROOT = "airead.koplugin"
@@ -134,24 +138,62 @@ local function normalize_notes(notes)
     return notes
 end
 
-function Updater.compare_versions(left, right)
-    local function parts(version)
-        local major, minor, patch = tostring(version or ""):match(
-            "^v?(%d+)%.(%d+)%.(%d+)$")
-        if not major then return nil end
-        return { tonumber(major), tonumber(minor), tonumber(patch) }
+-- X.Y.Z[-label] (with or without "v"): the three numbers and the label's dot-separated parts
+-- (nil without one), or nil for something else.
+local function version_parts(version)
+    local major, minor, patch, rest = tostring(version or ""):match("^v?(%d+)%.(%d+)%.(%d+)(.*)$")
+    if not major then return nil end
+    local label
+    if rest ~= "" then
+        local text = rest:match("^%-([0-9A-Za-z.]+)$")
+        if not text or text:find("..", 1, true) or text:sub(1, 1) == "." or text:sub(-1) == "." then
+            return nil
+        end
+        label = {}
+        for part in text:gmatch("[^.]+") do label[#label + 1] = part end
     end
-    local a, b = parts(left), parts(right)
+    return { tonumber(major), tonumber(minor), tonumber(patch) }, label
+end
+
+--- -1, 0 or 1 as `left` comes before, with or after `right`, as semantic versions; nil when one
+--- is not a version. A pre-release comes before its release (1.2.0-beta.1 < 1.2.0); labels
+--- compare part by part, numbers as numbers (beta.2 < beta.10), a number before a word.
+function Updater.compare_versions(left, right)
+    local a, a_label = version_parts(left)
+    local b, b_label = version_parts(right)
     if not a or not b then return nil end
     for i = 1, 3 do
         if a[i] < b[i] then return -1 end
         if a[i] > b[i] then return 1 end
     end
+    if not a_label or not b_label then
+        if a_label then return -1 end
+        if b_label then return 1 end
+        return 0
+    end
+    for i = 1, math.max(#a_label, #b_label) do
+        local x, y = a_label[i], b_label[i]
+        if x == nil then return -1 end
+        if y == nil then return 1 end
+        if x ~= y then
+            local nx, ny = x:match("^%d+$") and tonumber(x), y:match("^%d+$") and tonumber(y)
+            if nx and ny then return nx < ny and -1 or 1 end
+            if nx then return -1 end
+            if ny then return 1 end
+            return x < y and -1 or 1
+        end
+    end
     return 0
 end
 
+--- Whether `version` is a pre-release: a version with a label.
+function Updater.is_prerelease(version)
+    local numbers, label = version_parts(version)
+    return numbers ~= nil and label ~= nil
+end
+
 function Updater.candidate_urls(url, prefer_proxy)
-    local is_allowed = url == Updater.API_URL
+    local is_allowed = url == Updater.API_URL or url == Updater.LIST_URL
         or (type(url) == "string"
             and url:sub(1, #Updater.RELEASE_PREFIX) == Updater.RELEASE_PREFIX)
     if not is_allowed then return {} end
@@ -167,13 +209,16 @@ function Updater.candidate_urls(url, prefer_proxy)
     return out
 end
 
-function Updater.parse_release(data)
-    if type(data) ~= "table" or data.draft == true or data.prerelease == true then
+--- A GitHub release as an update, or nil and why. A pre-release (and any version with a label,
+--- however it is marked) only with `allow_prerelease` (the Pre-release channel).
+function Updater.parse_release(data, allow_prerelease)
+    if type(data) ~= "table" or data.draft == true
+        or (data.prerelease == true and not allow_prerelease) then
         return nil, "invalid release metadata"
     end
-    local version = type(data.tag_name) == "string"
-        and data.tag_name:match("^v(%d+%.%d+%.%d+)$") or nil
-    if not version then return nil, "invalid release tag" end
+    local version = type(data.tag_name) == "string" and data.tag_name:match("^v(%d+%.%d+%.%d+.*)$") or nil
+    if not version or not version_parts(version) then return nil, "invalid release tag" end
+    if Updater.is_prerelease(version) and not allow_prerelease then return nil, "invalid release tag" end
 
     local archive_name = Updater.ARCHIVE_ROOT .. "-v" .. version .. ".zip"
     local checksum_name = archive_name .. ".sha256"
@@ -226,6 +271,20 @@ function Updater:_save_state(values)
     for key, value in pairs(values) do state[key] = value end
     self.settings:set("update", state)
     self.settings:flush()
+end
+
+--- The update channel, "release" or "pre-release": the one chosen, else the kind of version that
+--- runs (whoever installed a pre-release follows pre-releases).
+function Updater:channel()
+    local chosen = self:_state().channel
+    if chosen == Updater.CHANNEL_RELEASE or chosen == Updater.CHANNEL_PRERELEASE then return chosen end
+    return Updater.is_prerelease(self.current_version) and Updater.CHANNEL_PRERELEASE or Updater.CHANNEL_RELEASE
+end
+
+--- Choose the update channel. A version found on the other channel is forgotten.
+function Updater:set_channel(channel)
+    if channel ~= Updater.CHANNEL_RELEASE and channel ~= Updater.CHANNEL_PRERELEASE then return end
+    self:_save_state{ channel = channel, available_version = "", archive_url = "", checksum_url = "" }
 end
 
 function Updater:has_update()
@@ -329,13 +388,29 @@ function Updater:_http_get_with_mirrors(url, destination, on_download, total_hin
 end
 
 function Updater:fetch_release()
-    local body, err = self:_http_get_with_mirrors(Updater.API_URL)
+    local prerelease = self:channel() == Updater.CHANNEL_PRERELEASE
+    local body, err = self:_http_get_with_mirrors(prerelease and Updater.LIST_URL or Updater.API_URL)
     if not body then return nil, err end
     local ok_json, json = pcall(require, "json")
     if not ok_json then return nil, "JSON support unavailable" end
     local ok, data = pcall(json.decode, body)
     if not ok then return nil, "invalid GitHub response" end
-    return Updater.parse_release(data)
+    if not prerelease then return Updater.parse_release(data) end
+    -- The newest version of the releases and pre-releases (the list goes by date).
+    if type(data) ~= "table" then return nil, "invalid GitHub response" end
+    local newest, first_err
+    for _i, item in ipairs(data) do
+        local release, parse_err = Updater.parse_release(item, true)
+        if release then
+            if not newest or Updater.compare_versions(release.version, newest.version) == 1 then
+                newest = release
+            end
+        else
+            first_err = first_err or parse_err
+        end
+    end
+    if newest then return newest end
+    return nil, first_err or "no release found"
 end
 
 function Updater:cache_release(release)

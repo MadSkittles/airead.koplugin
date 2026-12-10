@@ -233,6 +233,13 @@ function ReaderToolbar:progressPanel(width)
     local group = VerticalGroup:new{
         align = "left", stats, W.vspace(Theme.ref(29)), seek, W.vspace(Theme.ref(46)), interval, W.vspace(16), toggle,
     }
+    if state.download_chapters then
+        group[#group + 1] = W.vspace(10)
+        group[#group + 1] = W.pillButton(_("Download chapters") .. "  ›", function()
+            self:close()
+            self.host:chromeDownloadAhead()
+        end, { width = width, height = 42 })
+    end
     if state.last_chapter then
         group[#group + 1] = W.vspace(10)
         group[#group + 1] = W.pillButton(state.finished and _("Unmark as finished") or _("Mark as finished"),
@@ -269,32 +276,64 @@ function ReaderToolbar:sliderRow(width, row, adjust, opts)
         group[#group + 1] = RightContainer:new{ dimen = Geom:new{ w = value_w, h = h },
             W.text(row.value_text or "", Theme.font_sub + 1) }
     end
+    -- opts.hold(key): a long press anywhere on the row (the −/+ cells keep their taps).
+    if opts.hold then return W.tappable(group, nil, function() opts.hold(row.key) end) end
     return group
 end
 
-function ReaderToolbar:typesetPanel(width)
-    local indent = HorizontalGroup:new{
+--- Long press on a 排版 row: its value becomes the default for new books, as a long press in
+--- KOReader's own bottom menu does.
+function ReaderToolbar:makeTypesetDefault(key)
+    local label, value = self.host:chromeSetTypesetDefault(key)
+    if label then W.toast(T(_("Default for new books: %1 %2"), label, value)) end
+end
+
+-- A small labelled switch of the 排版 title row (划线想法, 首行缩进).
+local function titleSwitch(label, on, callback, hold_callback)
+    return W.tappable(HorizontalGroup:new{
         align = "center",
-        W.text(_("First-line indent"), Theme.ref(29)),
+        W.text(label, Theme.ref(29)),
         W.hspace(Theme.ref(24)),
-        W.switch(self.host:chromeIndentOn(), { small = true }),
+        W.switch(on, { small = true }),
         W.hspace(Theme.ref(3)),
-    }
+    }, callback, hold_callback)
+end
+
+function ReaderToolbar:typesetPanel(width)
+    local switches = HorizontalGroup:new{ align = "center" }
+    -- 划线想法: this book's underlines, thoughts and notes in the text (airead.ui.annotation_switches),
+    -- when the document belongs to a WeRead book. Off while the master switch is; a tap then says
+    -- where to turn that on.
+    local book = self.host.chromeBookAnnotations and self.host:chromeBookAnnotations()
+    if book then
+        switches[#switches + 1] = titleSwitch(_("Underlines and thoughts"), book.on and book.master, function()
+            local changed, on, guided, why = self.host:toggleBookAnnotations()
+            if why == "master_off" then
+                W.toast(_("Turn on “Underlines, thoughts and notes” in Me → Settings → Reading settings first"))
+            elseif changed and not guided then
+                W.toast(on and _("Underlines shown in this book") or _("Underlines hidden in this book"))
+            end
+            self:refresh()
+        end)
+        switches[#switches + 1] = W.hspace(Theme.ref(48))
+    end
+    switches[#switches + 1] = titleSwitch(_("First-line indent"), self.host:chromeIndentOn(), function()
+        self.host:chromeToggleIndent()
+        self:refresh()
+    end, function() self:makeTypesetDefault("indent") end)
     -- Proportions from the reference video (z02): a 96 px title row with a rule under it,
     -- six rows, then the two 84 px pill buttons.
     local group = VerticalGroup:new{
         align = "left",
-        W.spread(width, W.text(_("Typesetting"), Theme.font_row_title, { bold = true }),
-            W.tappable(indent, function()
-                self.host:chromeToggleIndent()
-                self:refresh()
-            end), px(Theme.ref(96))),
+        W.spread(width, W.text(_("Typesetting"), Theme.font_row_title, { bold = true }), switches,
+            px(Theme.ref(96))),
         W.hline(width, Theme.light),
         W.vspace(Theme.ref(11)),
     }
     local adjust = function(key, delta) self.host:chromeAdjustTypeset(key, delta) end
+    local hold = function(key) self:makeTypesetDefault(key) end
     for _i, row in ipairs(self.host:chromeTypesetRows()) do
-        group[#group + 1] = self:sliderRow(width, row, adjust)
+        group[#group + 1] = self:sliderRow(width, row, adjust, { hold = hold })
     end
     -- "Noto Serif ›" (fonts) and "阅读状态栏 ›" as in the reference App, then KOReader's own
     -- bottom menu, for its settings and defaults.

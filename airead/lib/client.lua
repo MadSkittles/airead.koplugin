@@ -3,6 +3,7 @@ local logger = require("airead.lib.logger")
 local socketutil = require("socketutil")
 local http = require("socket.http")
 local Cookie = require("airead.lib.cookie")
+local DerivedLogin = require("airead.lib.derived_login")
 local WeRead = require("airead.lib.protocol")
 local SafetyGuard = require("airead.lib.safety_guard")
 local RateLimit = require("airead.lib.rate_limit")
@@ -10,6 +11,7 @@ local Keepalive = require("airead.lib.keepalive")
 local TrustedClock = require("airead.lib.trusted_clock")
 local Diagnostics = require("airead.lib.diagnostics")
 local ErrorText = require("airead.lib.error_text")
+local NetErrors = require("airead.lib.net_errors")
 
 local ok_json, json = pcall(require, "json")
 if not ok_json then
@@ -17,6 +19,8 @@ if not ok_json then
 end
 
 local DEFAULT_TIMEOUT_SECONDS = 15
+-- A request on KOReader's own thread taking this long or more goes to the diagnostics log.
+local SLOW_REQUEST_MS = 2000
 local Client = {}
 Client.__index = Client
 
@@ -371,7 +375,15 @@ function Client:request(opts)
         end
     end
 
+    -- What KOReader's thread waits on: a stall meanwhile names it (airead.lib.diagnostics), and a
+    -- request of SLOW_REQUEST_MS or more there is written (other services without their name).
+    local activity = Diagnostics.begin(to_weread and api_code(opts.url, diagnostic_api) or "other")
     local results = { pcall(http.request, req_opts) }
+    local elapsed_ms = Diagnostics.finish(activity)
+    if elapsed_ms and elapsed_ms >= SLOW_REQUEST_MS and Diagnostics.in_main_process() then
+        Diagnostics.record("http_slow", { api = to_weread and api_code(opts.url, diagnostic_api) or "other",
+            ms = math.floor(elapsed_ms) })
+    end
     if session then
         pool:finish(session, results[1] == true and results[2] == 1, tonumber(results[3]), results[4])
     end
@@ -684,7 +696,27 @@ function Client:get_binary(url, opts)
     error(http_error(self, code, text, resp_headers))
 end
 
+--- Whether `err` is a child process's expired web session (see renewal_disabled).
+Client.is_renewal_needed = NetErrors.renewal_needed
+
+--- Renew an expired web session. In a child process (renewal_disabled set there) it is reported
+--- to KOReader's own process instead: the renewal writes the settings file, which belongs to that
+--- process. A login made from the e-ink authorization (一次扫码登录) renews through the e-ink
+--- refresh token; a web login through /web/login/renewal, and when WeRead refuses that, the same
+--- account's e-ink authorization takes over (airead.lib.derived_login), so no new scan is needed.
 function Client:renew_cookie()
+    if self.renewal_disabled then error(NetErrors.RENEWAL_NEEDED, 0) end
+    if DerivedLogin.active(self.settings) then return DerivedLogin.renew(self) end
+    local ok, result, code, resp_headers = pcall(self._renew_web_session, self)
+    if ok then return result, code, resp_headers end
+    if ErrorText.kind(result) == "login_expired" and DerivedLogin.adopt(self.settings) then
+        logger.info("web login could not renew; continuing with the e-ink authorization of the same account")
+        return DerivedLogin.renew(self)
+    end
+    error(result, 0)
+end
+
+function Client:_renew_web_session()
     local result, code, resp_headers = self:post_json("https://weread.qq.com/web/login/renewal", {
         rq = "%2Fweb%2Fbook%2Fread",
         ql = false,

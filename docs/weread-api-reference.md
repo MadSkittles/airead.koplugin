@@ -1330,8 +1330,9 @@ see 7.4.
 
 ## 7. E-Ink App Protocol (`i.weread.qq.com`)
 
-The WeRead e-ink app (2.1.2) has interfaces the web version lacks. The plugin uses them after a
-separate WeChat QR authorization (墨水屏客户端授权). Request and paging rules follow 觅阅
+The WeRead e-ink app (2.1.2) has interfaces the web version lacks. The plugin's login is the
+e-ink QR scan, which also makes the web session (see 7.1); after a web QR login the interfaces
+need a separate WeChat QR authorization (墨水屏客户端授权). Request and paging rules follow 觅阅
 MiuRead (AGPL-3.0) and weread-omni (MIT); every interface below was checked on the real service
 with `scripts/verify_eink_protocol.py` (read-only, except the approved tests noted).
 
@@ -1354,6 +1355,27 @@ The plugin checks the authorization with `GET /config?synckey=0` when the accoun
 (renewing once). A refused renewal marks the kept credentials expired: no more requests with
 them, the account page asks for a new scan, and that scan reuses the device ids (as 觅阅 does).
 
+**The e-ink token as the web session (一次扫码登录).** Checked on a real account on 2026-12-07
+(`scripts/verify_token_reuse.py`; the renewal through the plugin):
+
+- weread.qq.com accepts the e-ink `accessToken` as the web session: cookies `wr_vid` = `vid` and
+  `wr_skey` = `accessToken` (those two alone are enough). With them `GET /web/book/getProgress`,
+  the reader page and the chapter shards `e_0`…`e_3` (decoded identical to the web login's),
+  `POST /web/book/read` (`succ: 1`) and `GET /api/skills/apikeyGet?only_show=1` (the Skills API
+  key, so the gateway too) all work. The web `wr_skey` is not accepted the other way (e-ink
+  host: HTTP 401, -2012).
+- Lifetime: about 1.5 h; the e-ink host and the web refused the token in the same 10 minutes.
+- Renewal (`POST /login` with the refresh token): a valid token comes back unchanged; an expired
+  one is replaced by a new token usable on both hosts at once; the refresh token stays the same,
+  and renewing again right after returns the same new token, so renewals in two processes agree.
+- Authorizing or renewing on one device did not end another device's e-ink authorization (two
+  devices, one account).
+
+The plugin's login is this scan (`airead/lib/derived_login.lua`): it keeps the e-ink credentials,
+the web cookies made from them (with the installation's `wr_fp`) and the API key. An expired web
+session renews through the e-ink refresh token instead of `/web/login/renewal`; a web QR login
+(still offered) whose renewal is refused moves to the same account's e-ink authorization.
+
 ### 7.2 Weekly Reading Rewards
 
 `POST /weekly/exchange {awardLevelId, awardChoiceType, isExchangeAward, pf}`: `isExchangeAward: 0`
@@ -1369,6 +1391,7 @@ account with the owner's chosen book; the gateway `/shelf/sync` no longer lists 
 
 - `GET /config?synckey=0` → `accountsets.mpBookGranted` (true/false) → the `showWx` parameter
 - `GET /mp/list?count=50&listType=0|1&showWx=1&synckey=0` (first page) or `&maxIdx=<smallest idx so far>` → `{lists: [{reviewId, idx, title, account, key}], removedKeys, continueFlag, synckey}`; listType 0 = 文章收藏, 1 = 微信浮窗文章
+- Checked 2026-12-01 (`scripts/verify_eink_protocol.py article-variants`, an account with 234 saved WeChat articles): any `count` gives `{lists: [], synckey}` for every listType (0–4, showWx 1 or 0). Without `count` the service answers the whole 文章收藏 at once, whatever listType says: `{lists: [{reviewId, bookId (MP_WXS_…), account, mpavatar, title, url, thumbUrl, type 0, fromWechat 1, updateTime, key}], removed, removedKeys, synckey}`, no `idx`, no paging fields, oldest saved first; the returned `synckey` then gives an empty delta. The plugin asks 文章收藏 with `listType=0&showWx&synckey=0` and shows it newest first; 微信浮窗文章 keeps the paged query (without `count` it would get the 文章收藏). The e-ink `/shelf/sync` that day had `mp` but no `mpEx`
 - `GET /shelf/sync` (e-ink) has, besides `books`, `mp` (`mpbook` 文章收藏) and `mpEx`: `wxFloatingBook` (微信浮窗文章), `subscribedMPBook` (订阅的公众号: the accounts followed in WeChat) and `storyFeedBook` (朋友在看). The gateway `/shelf/sync` only has `mp`; followed accounts are not shelf `books`
 - `GET /mp/list?count=20&listType=2&showWx=1&synckey=0`, then `&maxIdx=<last idx>` → 订阅的公众号 feed: `{lists: [{bookId (MP_WXS_…), account, mpavatar, idx (1, 2, …), reviewId, title, url, type, fromWechat, updateTime}], hasMore, synckey}`; the plugin collects the followed accounts from its newest three pages
 - `GET /mp/chapters` → `{data: [{reviewId, createTime, mpInfo}], clearAll, synckey}`: one account's articles, newest first. Like the official clients, the first page sends `bookId, count, synckey` and later pages `bookId, count, offset` (weread-omni notes that mixing both matches neither). For a followed account `mpInfo` is only `{title, pic_url, payType}` (the link comes from `/review/single`); an account neither followed nor on the shelf answered a few reads, then HTTP 499 with `errcode -2041` (verification needed), as did `/book/articles`; `GET /mp/cover?bookId=` (`{avatar, name, pic, title, reviewId, …}`) still answered. On 2026-11-30 the same session got `-2041` from `/mp/chapters` for followed accounts too, after a token renewal, while `/config`, `/mp/list` (listType 0, 1 and 2) and `/review/single` kept answering; the plugin then shows the rows it kept from earlier reads plus the account's items from the followed feed (`scripts/verify_eink_protocol.py mp-feed`) and does not ask `/mp/chapters` again for an hour

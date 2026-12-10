@@ -1,4 +1,6 @@
--- Focused regression tests for the global annotation visibility toggle.
+-- The text follows the 划线想法与笔记 switches: applyAnnotationVisibility enables the overlay only
+-- when both the master switch and the book's switch are on; the master toggle (menu, gesture)
+-- hides at once, and showing an unmatched document opens the matching guide.
 
 package.path = "./?.lua;" .. package.path
 
@@ -29,6 +31,7 @@ package.preload["airead.lib.plugin_util"] = function()
 end
 
 local Controller = require("airead.ui.annotations_controller")
+local Switches = require("airead.ui.annotation_switches")
 
 local checks = 0
 local function expect(value, message)
@@ -37,9 +40,12 @@ local function expect(value, message)
 end
 
 local cache = { show_annotations = true }
-local ensure_count, apply_count, flush_count = 0, 0, 0
+local rows = {}
+local enabled
+local guides, flushes = 0, 0
 local notice
-local host = {
+local bound = true
+local host = setmetatable({
     settings = {
         get = function(_self, key)
             if key == "cache" then return cache end
@@ -47,43 +53,58 @@ local host = {
         set = function(_self, key, value)
             if key == "cache" then cache = value end
         end,
-        flush = function() flush_count = flush_count + 1 end,
+        flush = function() flushes = flushes + 1 end,
     },
-    ensureAnnotationDisplay = function()
-        ensure_count = ensure_count + 1
-        return true
+    ui = { document = { file = "/books/b/b.epub" } },
+    _xpointer_overlay = { setEnabled = function(_self, on) enabled = on end },
+    _refreshAnnotationOverlay = function() end,
+    detectWeReadBook = function() return nil end,
+    _annotationBinding = function() return { book_id = "b" } end,
+    _annotationStore = function()
+        return {
+            get = function(_self, book_id, kind, key) return rows[book_id .. kind .. key] end,
+            put = function(_self, book_id, kind, key, value) rows[book_id .. kind .. key] = value end,
+        }
     end,
-    applyAnnotationVisibility = function() apply_count = apply_count + 1 end,
+    _cancelUnifiedAnnotationSync = function() end,
+    -- Shown again: the automatic work starts; with no WeRead book bound a match is offered
+    -- first (true: a question is on screen).
+    ensureAnnotationDisplay = function()
+        guides = guides + 1
+        return not bound
+    end,
     showTransientInfo = function(_self, text) notice = text end,
-    _annotationSummary = function() return { chapters = 0 } end,
-}
-host.toggleAnnotationVisibility = Controller.toggleAnnotationVisibility
+}, { __index = function(_t, key) return Switches[key] or Controller[key] end })
 
--- Hiding is always immediate, even when the current document has no matches.
+-- Both switches on: the overlay shows.
+host:applyAnnotationVisibility()
+expect(enabled == true, "both on: the overlay is enabled")
+
+-- This book hidden: the overlay is off although the master switch is on.
+host:setBookAnnotationsOn(false)
+expect(enabled == false and popup_close_count == 1, "the book's switch hides this book at once")
+
+-- The master toggle hides every book at once, with its toast.
+host:setBookAnnotationsOn(true)
+expect(enabled == true, "shown again")
 host:toggleAnnotationVisibility()
-expect(cache.show_annotations == false, "unmatched document could not disable the global setting")
-expect(ensure_count == 0, "hiding annotations unexpectedly opened the matching guide")
-expect(apply_count == 1 and flush_count == 1,
-    "hidden state was not persisted and applied exactly once")
-expect(popup_close_count == 1 and notice == "Underlines and thoughts hidden",
-    "hiding did not close the popup or report the new state")
+expect(cache.show_annotations == false and enabled == false and notice == "Underlines, thoughts and notes off",
+    "master off: hidden, reported")
+expect(guides == 1, "hiding starts nothing (the one call was the book shown again)")
 
--- Showing persists the global choice first, then guides an unmatched document.
+-- Master on while this book is hidden: still hidden.
+host:setBookAnnotationsOn(false)
 notice = nil
 host:toggleAnnotationVisibility()
-expect(cache.show_annotations == true, "showing did not persist the global setting")
-expect(ensure_count == 1 and apply_count == 2 and flush_count == 2,
-    "showing an unmatched document did not apply before opening the guide")
-expect(notice == nil, "matching guide competed with a visibility notification")
+expect(cache.show_annotations == true and enabled == false and notice == "Underlines, thoughts and notes on",
+    "master on, book off: still hidden")
 
--- Existing matches enable immediately without reopening the guide.
-cache.show_annotations = false
-host._annotation_context = {}
-host._annotationSummary = function() return { chapters = 1 } end
+-- Shown again with no WeRead book bound: the match question instead of a toast.
+host:setBookAnnotationsOn(true)
 host:toggleAnnotationVisibility()
-expect(cache.show_annotations == true and ensure_count == 1,
-    "matched document reopened the matching guide")
-expect(notice == "Underlines and thoughts shown",
-    "matched document did not report the shown state")
+bound = false
+notice = nil
+host:toggleAnnotationVisibility()
+expect(cache.show_annotations == true and enabled == true and notice == nil, "unbound: the question, no toast")
 
 print(("annotation_visibility_spec: %d checks"):format(checks))

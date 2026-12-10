@@ -44,17 +44,35 @@ function ProfileTab:render(width, _height)
     local host = self.host
     local inner = width - 2 * px(Theme.margin)
     local p = self.profile or {}
-    local name = p.name or host:appAccountName() or _("Not logged in")
-    local week = minutes_text(_("This week %1 min"), p.week_minutes)
-    if p.read_days then week = week .. "  |  " .. T(_("%1 reading days"), p.read_days) end
+    local header
+    if host:appLoggedIn() then
+        local name = p.name or host:appAccountName() or _("Not logged in")
+        local week = minutes_text(_("This week %1 min"), p.week_minutes)
+        if p.read_days then week = week .. "  |  " .. T(_("%1 reading days"), p.read_days) end
+        header = VerticalGroup:new{
+            align = "left",
+            W.text(name, Theme.ref(61), { bold = true, max_width = inner }),
+            W.vspace(8.3),
+            W.text(minutes_text(_("Total reading %1 min"), p.total_minutes), Theme.ref(36)),
+            W.vspace(9.2),
+            W.text(week, Theme.font_sub + 1),
+        }
+    else
+        -- Logged out: the header is the way in (扫码登录).
+        header = W.tappable(VerticalGroup:new{
+            align = "left",
+            W.text(_("Not logged in"), Theme.ref(61), { bold = true, max_width = inner }),
+            W.vspace(8.3),
+            W.text(_("Tap here to log in with WeChat"), Theme.ref(36), { max_width = inner }),
+            W.vspace(9.2),
+            W.text(_("Your bookshelf, reading progress and notes sync after logging in"), Theme.font_sub + 1,
+                { color = Theme.gray, max_width = inner }),
+        }, function() host:startLogin() end)
+    end
     local body = VerticalGroup:new{
         align = "left",
         W.vspace(24),
-        W.text(name, Theme.ref(61), { bold = true, max_width = inner }),
-        W.vspace(8.3),
-        W.text(minutes_text(_("Total reading %1 min"), p.total_minutes), Theme.ref(36)),
-        W.vspace(9.2),
-        W.text(week, Theme.font_sub + 1),
+        header,
         W.vspace(19),
         W.hline(inner, Theme.light),
         W.entryRow(inner, "account", _("Account"), p.account_text or _("Login status and account"),

@@ -110,7 +110,7 @@ function ChapterListView:toolbar()
         callback = function() if self.on_refresh then self.on_refresh() end end,
     }
     local select_button = Button:new{
-        text = _("✓ Select chapters to download"),
+        text = _("✓ Download a chapter range"),
         width = self.screen_w - half,
         radius = 0, margin = 0,
         bordersize = Size.border.thin,
