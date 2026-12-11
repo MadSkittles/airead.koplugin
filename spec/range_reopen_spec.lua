@@ -99,11 +99,18 @@ host:openBookForReading(book)
 expect(opened[#opened] == SECOND, "opened again: the second file, where the book was left (got "
     .. tostring(opened[#opened]) .. ")")
 expect(RangeReader._pendingOpen() == nil, "at the page KOReader saved in it: no chapter to go to")
+-- The reader that opens goes on where this device left the book: progress sync goes back there
+-- if KOReader's saved page in the file is elsewhere (a file that changed under it).
+local ReopenNote = require("airead.lib.reopen_note")
+local note = ReopenNote.take()
+expect(note and note.book_id == "q" and note.position.chapter_uid == "1005",
+    "the open is noted with the place this device left the book")
 
 -- No local position (a record from before, or never read here): WeRead's context, as before.
 book.last_local_position = nil
 host:openBookForReading(book)
 expect(opened[#opened] == FIRST, "without a local position: the file of WeRead's chapter")
+expect(ReopenNote.take() == nil, "nothing to go back to")
 
 -- The page KOReader saved in that file is in another chapter (files joined since): the
 -- chapter left opens at its start.

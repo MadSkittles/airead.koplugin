@@ -188,7 +188,10 @@ function M:rangeReopen(book, chapters, path, uid)
     local index = range and index_in(chapters, uid)
     if not index or index < range.first or index > range.last then return false end
     local open = self.ui and self.ui.document and self.ui.document.file
-    if open == path or saved_chapter_index(range) == index then
+    local saved = open ~= path and saved_chapter_index(range) or nil
+    logger.info("range reopen:", "chapter=", tostring(index), "file=", tostring(range.first) .. "-" .. tostring(range.last),
+        "saved page in chapter=", tostring(saved), "open=", tostring(open == path))
+    if open == path or saved == index then
         self:openFile(path)
         return true
     end
@@ -279,14 +282,18 @@ function M:onRangeReaderReady()
     local pending = pending_open
     pending_open = nil
     local path = self.ui and self.ui.document and self.ui.document.file
-    if not pending or pending.path ~= path or os.time() - pending.created_at > PENDING_OPEN_SECONDS then
+    if not pending then return false end
+    if pending.path ~= path or os.time() - pending.created_at > PENDING_OPEN_SECONDS then
+        logger.info("range: chapter to open dropped:", pending.path ~= path and "another file opened" or "too late")
         return false
     end
-    return self:rangeGoto(pending.uid, false)
+    local went = self:rangeGoto(pending.uid, false)
+    if not went then logger.info("range: chapter to open not in the file:", tostring(pending.uid)) end
+    return went
 end
 
---- KOReader saved the settings of the file it closes (reader_lifecycle onCloseDocument): a new
---- version of it waiting goes in place now.
+--- KOReader closed a file and saved its settings (airead.lib.reader_lifecycle): a new version
+--- of it waiting goes in place now.
 function M:onRangeCloseDocument(path)
     self._range_document = nil
     self._range_opened = nil

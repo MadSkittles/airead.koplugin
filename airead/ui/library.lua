@@ -8,6 +8,8 @@ local ShelfGroups = require("airead.lib.shelf_groups")
 local InputDialog = require("ui/widget/inputdialog")
 local logger = require("airead.lib.logger")
 local ProgressbarDialog = require("ui/widget/progressbardialog")
+local RangeFiles = require("airead.lib.range_files")
+local ReopenNote = require("airead.lib.reopen_note")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
 local WeRead = require("airead.lib.protocol")
@@ -1378,6 +1380,9 @@ function M:showChapterList(book, on_close)
         -- Always rebuild from that persisted record instead of the snapshot
         -- captured when the chapter list was first opened.
         reloadBookCache()
+        -- The chapters of a new version of the 章节版 file open in the reader are downloaded too
+        -- (they open from it); the record learns them when the reader lets go of the file.
+        local downloaded = RangeFiles.with_waiting(book) or book
         local rows = {}
         for _i, chapter in ipairs(chapters) do
             local chapter_uid = chapter.chapterUid or chapter.chapterId
@@ -1387,6 +1392,8 @@ function M:showChapterList(book, on_close)
                 book.cached_chapters[tostring(chapter_uid)] = nil
                 cached = nil
             end
+            local waiting = downloaded.cached_chapters and downloaded.cached_chapters[tostring(chapter_uid)]
+            if not cached and waiting and file_exists(waiting) then cached = waiting end
             rows[#rows + 1] = {
                 title = chapter.title or T(_("Chapter %1"), tostring(chapter_uid)),
                 status = cached and _("Cached")
@@ -1455,6 +1462,8 @@ function M:showChapterDownloadSelection(book, chapters, on_downloaded)
     local items = {}
     local perpage = list_items_per_page()
     local chapters_per_page = math.max(1, perpage - 1)
+    -- The chapters of a new version of the 章节版 file open in the reader are downloaded too.
+    local downloaded = RangeFiles.with_waiting(book) or book
     local function appendDownloadAction()
         items[#items + 1] = {
             text_func = function()
@@ -1481,7 +1490,7 @@ function M:showChapterDownloadSelection(book, chapters, on_downloaded)
         for chapter_index = page_start, page_end do
             local chapter = chapters[chapter_index]
             local uid = tostring(chapter.chapterUid or chapter.chapterId or chapter_index)
-            local cached = book.cached_chapters and book.cached_chapters[uid]
+            local cached = downloaded.cached_chapters and downloaded.cached_chapters[uid]
             local is_cached = file_exists(cached)
             local function inside()
                 local from, to = bounds()
@@ -1593,6 +1602,9 @@ end
 -- (else the last known chapter/progress), with a slight preference for the
 -- preceding chapter when distances are equal.
 function M:openBookForReading(book)
+    -- To go on where this device left the book: progress sync goes back there if the file opens at
+    -- another page (KOReader's saved page in a file that changed, airead.lib.reopen_note).
+    ReopenNote.expect(book.book_id or book.bookId, book.last_local_position)
     local full_path = self:getFullBookCachePath(book)
     if file_exists(full_path) then
         self:openFile(full_path)
