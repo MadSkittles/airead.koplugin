@@ -251,13 +251,39 @@ function M:onCloseDocument()
     end
 
     self.read_report:on_close_document()
-    -- KOReader has saved the file's settings: a new version of a 章节版 file goes in place.
-    if self.onRangeCloseDocument then
-        local ok, err = pcall(self.onRangeCloseDocument, self, closing_file)
-        if not ok then logger.warn("range file release failed:", log_error(err)) end
+    -- A new version of a 章节版 file goes in place once KOReader has saved the file's settings:
+    -- the page left and the notes move with chapters put before the file's first one, and saved
+    -- after that, KOReader's own copy would put the old positions back (the book opened again at
+    -- the joined file's first chapter). A reader that is its own dialog saves them after this,
+    -- when its widget closes (FlushSettings, then CloseWidget); one inside another dialog, before.
+    if self.onRangeCloseDocument and closing_file then
+        local ui = self.ui
+        if ui and ui.dialog ~= nil and ui.dialog ~= ui then
+            self:_releaseClosedRangeFile(closing_file)
+        else
+            self._range_closed_file = closing_file
+            -- Without the widget's close (another plugin kept the event): once KOReader's close
+            -- is over. A reader opening the file again does so a tick later (ReaderUI:showReader).
+            UIManager:nextTick(function() self:_releaseClosedRangeFile() end)
+        end
     end
     Diagnostics.record("reader_close", { ms = Diagnostics.now_ms() - started })
     Diagnostics.watch("reader_close")
+end
+
+--- The closed reader's widget closes: KOReader has saved the file's settings.
+function M:onCloseWidget()
+    self:_releaseClosedRangeFile()
+end
+
+-- The 章节版 file of the reader just closed, released once (airead.ui.range_reader).
+function M:_releaseClosedRangeFile(path)
+    path = path or self._range_closed_file
+    self._range_closed_file = nil
+    if not path or not self.onRangeCloseDocument then return false end
+    local ok, err = pcall(self.onRangeCloseDocument, self, path)
+    if not ok then logger.warn("range file release failed:", log_error(err)) end
+    return ok
 end
 
 function M:showPrefetchNotice(text, timeout)

@@ -2,10 +2,10 @@
 章节版 files in place (parent process). A range download (airead.lib.range_worker) packs each
 file next to its place ("<path>.new"); here it replaces the file and the book record learns
 its chapters (airead.lib.range_plan.apply). The file open in the reader is left to KOReader
-until it lets go of it (airead.lib.reader_lifecycle: the document closes, or reloads to read
-on): its open copy stays as it was, and a file that grew at its start moves the reader's saved
-positions (DocFragment numbers) by as many chapters. Files no longer needed are deleted with
-their KOReader settings, the open one once it is closed.
+until it lets go of it (airead.lib.reader_lifecycle: the document closed, or reloaded to read
+on, and its settings saved): its open copy stays as it was, and a file that grew at its start
+moves the reader's saved positions (DocFragment numbers) by as many chapters. Files no longer
+needed are deleted with their KOReader settings, the open one once it is closed.
 
 The waiting files are kept for the whole KOReader process (every plugin instance), not in the
 book record: after a restart the chapters are still in the range workspace and the next
@@ -101,6 +101,12 @@ function RangeFiles.install(book, book_id, plan_file, built, opts)
     if prepended > 0 then
         local shifted, shift_err = pcall(RangeFiles.shift_settings, built.path, prepended, opts.DocSettings)
         if not shifted then logger.warn("range file positions not moved:", tostring(shift_err)) end
+        -- The exact place progress sync keeps for a page of this file (a jump to the cloud's
+        -- place) is on the same page, as many chapters on.
+        local exact = book.exact_page
+        if type(exact) == "table" and exact.path == built.path then
+            exact.xpointer = shift_pointer(exact.xpointer, prepended)
+        end
     end
     for _i, old in ipairs(RangePlan.apply(book, plan_file, built.path)) do
         local stale = waiting[old]

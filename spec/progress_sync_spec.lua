@@ -4,6 +4,7 @@
 
 package.path = "./?.lua;" .. package.path
 local ProgressSync = require("airead.lib.progress_sync")
+local ReopenNote = require("airead.lib.reopen_note")
 
 local failures, checks = 0, 0
 local current_test
@@ -284,6 +285,63 @@ test("progress never agreed on goes to the cloud, with an undo", function()
     eq(#f.uploads, 1, "this device's position goes up")
     eq(f.uploads[1].chapter_offset, 150, "the position from before the jump")
     eq(f.book.agreed_position.chapter_offset, 150, "and is the agreed one")
+end)
+
+-- The App's 继续阅读 (airead.ui.library openBookForReading) opens a book to go on where this
+-- device left it. KOReader opens a file at the page it saved for it, which may no longer be that
+-- place: a 章节版 file joined with the chapters before it kept the old page number, and the book
+-- opened at the joined file's first chapter (a user's 355 instead of 499, 2026-12-10); the check
+-- then took that page for reading here and sent it up. Back there first, then the usual check.
+local left_at_33 = { book_id = "book", percent = 50, chapter_uid = 33, chapter_offset = 100 }
+local cloud_at_33 = { bookId = "book", progress = 50, chapterUid = 33, chapterIdx = 3, chapterOffset = 100, updateTime = 10 }
+
+test("opened to go on where this device left the book, at another page: back there first", function()
+    local f = fixture(cloud_at_33, { book = { agreed_position = left_at_33, last_local_position = left_at_33 } })
+    ReopenNote.expect("book", left_at_33)
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 1, "went back where this device left the book")
+    eq(f.jumps[1], 0.5, "chapter 33's place")
+    eq(#f.uploads, 0, "the page the file opened at does not go up")
+    eq(f.book.last_local_position.chapter_uid, 33, "where this device left the book stays")
+    eq(f.sync:status().verified, true, "the cloud agrees: verified")
+    eq(last_note(f, "remote_applied_undo"), nil, "nothing to undo")
+end)
+
+test("opened otherwise (a chapter chosen, a file opened): the page shown is where the reader is", function()
+    local f = fixture(cloud_at_33, { book = { agreed_position = left_at_33, last_local_position = left_at_33 } })
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "stays on its page")
+    eq(#f.uploads, 1, "only this device moved: its page goes up")
+end)
+
+test("the note to go on is for one open of that book", function()
+    local f = fixture(cloud_at_33, { book = { agreed_position = left_at_33, last_local_position = left_at_33 } })
+    ReopenNote.expect("another book", left_at_33)
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "another book's note does nothing here")
+    ReopenNote.expect("book", left_at_33)
+    local g = fixture(cloud_at_33, { book = { agreed_position = left_at_33, last_local_position = left_at_33 } })
+    g.sync:on_reader_ready()
+    g.drain()
+    eq(#g.jumps, 1, "this book's note: back there")
+    local h = fixture(cloud_at_33, { book = { agreed_position = left_at_33, last_local_position = left_at_33 } })
+    h.sync:on_reader_ready()
+    h.drain()
+    eq(#h.jumps, 0, "used once")
+end)
+
+test("opened where this device left the book: nothing moves", function()
+    local here = { book_id = "book", percent = 25, chapter_uid = 22, chapter_offset = 150 }
+    local f = fixture({ bookId = "book", progress = 25, chapterUid = 22, chapterIdx = 2, chapterOffset = 150, updateTime = 10 },
+        { book = { agreed_position = here, last_local_position = here } })
+    ReopenNote.expect("book", here)
+    f.sync:on_reader_ready()
+    f.drain()
+    eq(#f.jumps, 0, "already there")
+    eq(#f.uploads, 0, "nothing goes up")
 end)
 
 test("only this device moved since they agreed: its position goes up without a word", function()
