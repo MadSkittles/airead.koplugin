@@ -38,11 +38,15 @@ local function cover_subprocess_runner()
     }
 end
 
+-- This device's downloads of a book: kept when another account logs in, and brought into an open
+-- chapter list after a download. 章节版 files need their ranges and what each file holds too.
 local local_cache_fields = {
     cache_dir = true,
     cached_file = true,
     cached_full_book = true,
     cached_chapters = true,
+    cached_ranges = true,
+    annotation_documents = true,
 }
 
 local function keep_local_cache(record)
