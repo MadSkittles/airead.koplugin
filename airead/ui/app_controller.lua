@@ -700,6 +700,7 @@ function M:onNetworkConnected()
     -- What goes out now runs while the network settles: a freeze then shows in the log.
     Diagnostics.watch("network")
     require("airead.lib.net_probe").invalidate()
+    if self.chromeWifiChanged then self:chromeWifiChanged() end
     UIManager:scheduleIn(3, function()
         self:appFlushPendingProgress()
         if self.syncAllWeReadWrites then self:syncAllWeReadWrites() end
@@ -716,6 +717,7 @@ end
 
 function M:onNetworkDisconnected()
     Diagnostics.record("network", { result = "disconnected" })
+    if self.chromeWifiChanged then self:chromeWifiChanged() end
 end
 
 function M:appSyncSubtitle()

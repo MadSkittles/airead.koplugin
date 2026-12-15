@@ -30,7 +30,13 @@ local host = setmetatable({
     syncAllWeReadWrites = function() calls[#calls + 1] = "notes" end,
     startReadingTimeBackfill = function() calls[#calls + 1] = "reading time" end,
     progress_sync = { recheck_if_unverified = function() calls[#calls + 1] = "open book" end },
+    -- The reader's top bar shows the Wi-Fi: at once, not at the next page turn.
+    chromeWifiChanged = function() calls[#calls + 1] = "top bar" end,
 }, { __index = App })
 host:onNetworkConnected()
-expect(table.concat(calls, ",") == "forget the network,progress,notes,reading time,open book", table.concat(calls, ","))
+expect(table.concat(calls, ",") == "forget the network,top bar,progress,notes,reading time,open book",
+    table.concat(calls, ","))
+calls = {}
+host:onNetworkDisconnected()
+expect(table.concat(calls, ",") == "top bar", "Wi-Fi gone: the top bar shows it (" .. table.concat(calls, ",") .. ")")
 print(("app_reconnect_spec: %d checks"):format(checks))
