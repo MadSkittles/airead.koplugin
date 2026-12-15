@@ -405,6 +405,8 @@ function ReaderToolbar:syncWifi()
         if switch.key == "wifi" then
             if switch.on == self.wifi_shown then return false end
             self:refresh()
+            -- The top bar's Wi-Fi icon too (reader_chrome).
+            if self.host.chromeWifiChanged then self.host:chromeWifiChanged() end
             return true
         end
     end

@@ -74,8 +74,9 @@ end
 local ReaderToolbar = require("airead.ui.app.reader_toolbar")
 
 -- The device: its Wi-Fi state changes some time after a toggle, as on a Kindle.
-local wifi_on, toggles = false, 0
+local wifi_on, toggles, topbar = false, 0, 0
 local host = {
+    chromeWifiChanged = function() topbar = topbar + 1 end,
     chromeDeviceRows = function() return {} end,
     chromeDeviceSwitches = function()
         return { { key = "wifi", title = "Wi-Fi", on = wifi_on }, { key = "night", title = "Night mode", on = false } }
@@ -115,9 +116,10 @@ expect(rows["Wi-Fi"].on == false and dirty == painted, "nothing changed yet: not
 wifi_on = true
 tick()
 expect(rows["Wi-Fi"].on == true and dirty > painted, "on once the Wi-Fi is on")
+expect(topbar == 1, "the top bar's Wi-Fi icon is told too")
 painted = dirty
 tick()
-expect(dirty == painted, "no repaint while the state stays")
+expect(dirty == painted and topbar == 1, "no repaint while the state stays")
 
 -- Turning it off: KOReader says NetworkDisconnected once the Wi-Fi is down.
 rows["Wi-Fi"].tap()
