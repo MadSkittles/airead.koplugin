@@ -3,6 +3,7 @@ local Diagnostics = require("airead.lib.diagnostics")
 local ErrorText = require("airead.lib.error_text")
 local PositionMapper = require("airead.lib.position_mapper")
 local ReaderAnchor = require("airead.lib.reader_anchor")
+local ReopenNote = require("airead.lib.reopen_note")
 local SourcePosition = require("airead.lib.source_position")
 
 local logger = require("airead.lib.logger").scoped("ProgressSync")
@@ -1417,9 +1418,41 @@ function ProgressSync:cancel_pending_jump(reason)
     return true
 end
 
+--- Back to `left`, where this device left the book, in the open file (opened at `opened`): the
+--- jump made to a cloud position. The position there, or nil when the file does not hold it.
+function ProgressSync:_return_to(left, book_id, opened)
+    local context = self.document_context
+    if type(context) ~= "table" or context.book_id ~= tostring(book_id) then return nil end
+    local jump = self:_jump_for(left, context.book)
+    local target = PositionMapper.remote_to_local(context.chapters, left, {
+        is_full_book = context.is_full_book,
+        document_chapters = context.is_range and context.document_chapters or nil,
+        current_chapter_uid = uid_of(context.current_chapter),
+        within = jump.within,
+    })
+    if not target or target.requires_chapter_open then
+        log("info", "the place this device left is not in the open file:", "book=", book_id)
+        return nil
+    end
+    jump.within = target.within
+    jump.fraction = target.fraction
+    local ok, detail = self:_goto(jump, context)
+    if not ok then return nil end
+    self:_note_own_position()
+    local here = self:capture_local()
+    if not here then return nil end
+    if detail == "precise" then here = self:_remember_exact(book_id, here, left) or here end
+    log("info", "opened at another page: back where this device left the book:", "book=", book_id,
+        "opened=", tostring(opened and opened.percent), "left=", tostring(left.percent))
+    Diagnostics.record("reopen_returned", percents(opened or {}, {}, { left_percent = tonumber(left.percent) }))
+    return here
+end
+
 function ProgressSync:on_reader_ready()
     self.generation = self.generation + 1
     local generation = self.generation
+    -- Opened by the App's 继续阅读: where this device left the book (airead.lib.reopen_note).
+    local reopen = ReopenNote.take()
     self.current_book_id = nil
     self.local_position = nil
     self.remote_position = nil
@@ -1449,6 +1482,12 @@ function ProgressSync:on_reader_ready()
             log("warn", "local position unavailable:", tostring(reason))
             trace("open", "skipped", error_code(reason))
             return
+        end
+        -- Opened to go on where this device left the book, but at another page: that page was
+        -- not read here (KOReader's saved page in a file that changed). Back there first.
+        if reopen and reopen.book_id == book_id and not self.moved_at
+            and not PositionMapper.same_place(local_position, reopen.position) then
+            local_position = self:_return_to(reopen.position, book_id, local_position) or local_position
         end
         self.local_position = local_position
         self:_persist(book_id, { last_local_position = local_position })

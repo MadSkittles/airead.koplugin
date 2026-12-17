@@ -179,14 +179,14 @@ There are two kinds of versions, named like GitHub's and like the updater's chan
 When the user asks to publish a new version:
 
 1. Pull the latest remote `beta` and `main` with fast-forward-only updates and verify the worktree is clean.
-2. Compare the latest release or pre-release tag with `beta`, then draft a concise, user-facing Chinese Changelog. Avoid implementation jargon and thank the relevant contributors. Read the tags from `origin` (`git ls-remote --tags origin`): tags fetched from another remote may share names.
-3. Show the draft to the user and wait for explicit approval. Do not change version files, commit, push, tag, or publish before approval.
-4. After approval, add the matching version section (`## [X.Y.Z-beta.N]` or `## [X.Y.Z]`) to `CHANGELOG.md` and update both `_meta.lua` and `main.lua` to the same version.
+2. Compare the latest release or pre-release tag with `beta`, then write a concise, user-facing Chinese Changelog. Avoid implementation jargon. Add no acknowledgements or thanks, to contributors or anyone, in the Changelog, the release notes or a poster. Read the tags from `origin` (`git ls-remote --tags origin`): tags fetched from another remote may share names.
+3. Once the user has asked to publish, carry the release through to the end without stopping to confirm anything, the Changelog included: it goes into the final report. Raise everything that needs the user (README wording, open decisions) before proposing or asking about a release, so the release itself never pauses. The README rule still holds: without confirmed wording, leave `README.md` as it is and say so in the report.
+4. Add the matching version section (`## [X.Y.Z-beta.N]` or `## [X.Y.Z]`) to `CHANGELOG.md` and update both `_meta.lua` and `main.lua` to the same version.
 5. Run the repository's release checks: Lua specs, namespace checks, Luacheck, Python compilation, release-note extraction, package verification, and sensitive-information scanning.
    Before opening the release pull request, also complete `docs/macos-release-testing.md`: all core cases, applicable extended cases and Kindle checks, with a candidate-package result record. Do not treat the PluginLoader CI or mocked specs as UI acceptance, and report missing fixtures or unexecuted required cases as BLOCKED. Revalidate affected cases after code changes.
 6. Commit the release changes on a release branch from `beta`, open a pull request into `beta`, and merge it (squash, noreply author) once CI passes. For a release, then take `beta` into `main` and bring `main` back into `beta` (see Branches and Pull Requests). Do not create the release tag manually; let GitHub Actions create the tag and the GitHub Release or pre-release.
 7. Wait for normal CI, the pinned KOReader integration test, and the Release workflow on the publishing branch (`beta` for a pre-release, `main` for a release). Verify the tag, release URL, package, and checksum before reporting success.
-8. For a release (and a pre-release when the user asks), generate a vertical release poster in the established warm ivory, forest-green, minimalist editorial style. Give the main feature the strongest visual emphasis and summarize other improvements in smaller cards. Keep contributor acknowledgements in the Changelog unless the user asks to place them on the poster.
+8. Make a release poster only when the user asks for one, for a release or a pre-release alike; otherwise skip it, and do not offer or ask about one. When asked, generate a vertical poster in the established warm ivory, forest-green, minimalist editorial style. Give the main feature the strongest visual emphasis and summarize other improvements in smaller cards.
 
 ## Unimplemented Features (WIP)
 

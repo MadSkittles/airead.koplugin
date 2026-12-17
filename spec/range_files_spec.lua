@@ -84,6 +84,10 @@ expect(state == "waiting" and read(range_path) == "v1" and RangeFiles.waiting(ra
 expect(#book.cached_ranges[1].uids == 5, "the record still describes the open file")
 
 -- KOReader saved its settings and closes the file: in place, the positions moved by three.
+-- The exact place progress sync keeps for a page of this file (a jump to the cloud's place)
+-- moves too: its page is three chapters on; another file's stays.
+book.exact_page = { book_id = "q", path = range_path, xpointer = "/body/DocFragment[3]/body/p[2]/text().0",
+    position = { chapter_uid = 1012, chapter_offset = 40 } }
 local saved
 local store = { q = book }
 expect(RangeFiles.release(range_path, function() return store end, function(books) saved = books end), "put in place")
@@ -92,6 +96,14 @@ expect(saved and #saved.q.cached_ranges[1].uids == 14 and saved.q.cached_chapter
 expect(sidecars[range_path].last_xpointer == "/body/DocFragment[6]/body/p[2]/text().0", "the page left")
 expect(sidecars[range_path].annotations[1].pos0 == "/body/DocFragment[5]/body/p[1]/text().4"
     and sidecars[range_path].annotations[1].page == "/body/DocFragment[5]/body/p[1]/text().4", "a highlight")
+expect(saved.q.exact_page.xpointer == "/body/DocFragment[6]/body/p[2]/text().0"
+    and saved.q.exact_page.position.chapter_offset == 40, "the exact place kept for the page: " .. tostring(saved.q.exact_page.xpointer))
+local elsewhere = { path = dir .. "/q - range-9.epub", xpointer = "/body/DocFragment[2]/body/p[1]/text().0" }
+local other_book = { exact_page = elsewhere, cached_chapters = {} }
+local eighth = dir .. "/q - range-8.epub"
+write(eighth .. ".new", "r8")
+RangeFiles.install(other_book, "q", plan.files[1], { path = eighth, pending = eighth .. ".new" }, {})
+expect(other_book.exact_page.xpointer == "/body/DocFragment[2]/body/p[1]/text().0", "another file's page stays")
 expect(not RangeFiles.release(range_path, function() return store end, function() end), "nothing more to do")
 
 -- crengine's lone DocFragment (a one-chapter file) gets its number.

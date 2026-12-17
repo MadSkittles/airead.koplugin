@@ -631,6 +631,17 @@ function M:removeWeReadTopBar(closing)
     self._weread_header_font = nil
 end
 
+--- The Wi-Fi changed (设备控制's switch, KOReader's menu or a gesture, the network coming or going):
+--- the top bar shows it now. The bar is part of the page and repaints with it, so it showed the
+--- Wi-Fi as it was until the next page turn. Only the bar's strip repaints.
+function M:chromeWifiChanged()
+    local area = self._weread_topbar_area
+    if not (self._weread_topbar and area and self.ui and self.ui.dialog) then return end
+    if not self:chromeStatus().wifi then return end
+    UIManager:setDirty(self.ui.dialog, "ui", require("ui/geometry"):new{
+        x = 0, y = area.y, w = require("device").screen:getWidth(), h = area.h })
+end
+
 --- "(<)": back to the App / file browser. A tap counts only on the bar itself (painted; a
 --- quarter of its height of slack under it): its zone is KOReader's whole top-left corner, and
 --- under the bar a tap meant for the first lines (the previous page) closed the book.

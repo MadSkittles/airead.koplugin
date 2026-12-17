@@ -367,10 +367,11 @@ function ReaderToolbar:devicePanel(width)
             label_w = Theme.ref(97), label_size = Theme.font_row_title, label_bold = true })
         if index < #sliders or #switches > 0 then rows[#rows + 1] = W.hline(inner, Theme.light) end
     end
+    self.wifi_shown = nil
     for index, switch in ipairs(switches) do
+        if switch.key == "wifi" then self.wifi_shown = switch.on end
         rows[#rows + 1] = W.toggleRow(inner, switch.title, switch.subtitle, switch.on, function()
-            self.host:chromeToggleDeviceSwitch(switch.key)
-            self:refresh()
+            self:toggleDeviceSwitch(switch.key)
         end, { rule = index < #switches })
     end
     return VerticalGroup:new{
@@ -380,6 +381,65 @@ function ReaderToolbar:devicePanel(width)
         W.vspace(Theme.ref(3)),
         HorizontalGroup:new{ W.hspace(DEVICE_INSET), rows },
     }
+end
+
+function ReaderToolbar:toggleDeviceSwitch(key)
+    self.host:chromeToggleDeviceSwitch(key)
+    self:refresh()
+    if key == "wifi" then self:followWifi() end
+end
+
+-- A Wi-Fi tap only starts the change: a Kindle loads or unloads its Wi-Fi module first (KOReader
+-- says NetworkConnected / NetworkDisconnected once done), Android only opens its Wi-Fi settings
+-- (KOReader says Resume when it is back). Read once at the tap, the switch kept the old state and
+-- the next tap painted the first change while starting another. The device panel follows the
+-- device's Wi-Fi: on those events, and for a while after a tap or a return by looking twice a
+-- second; it repaints only when the state differs from the switch shown.
+local WIFI_LOOK_SECONDS = 0.5
+local WIFI_LOOKS = 40
+
+--- Repaint the device panel when the device's Wi-Fi state is not the one its switch shows.
+function ReaderToolbar:syncWifi()
+    if self.closed or self.panel ~= "device" then return false end
+    for _i, switch in ipairs(self.host:chromeDeviceSwitches()) do
+        if switch.key == "wifi" then
+            if switch.on == self.wifi_shown then return false end
+            self:refresh()
+            -- The top bar's Wi-Fi icon too (reader_chrome).
+            if self.host.chromeWifiChanged then self.host:chromeWifiChanged() end
+            return true
+        end
+    end
+    return false
+end
+
+function ReaderToolbar:followWifi()
+    self.wifi_looks = WIFI_LOOKS
+    if self.wifi_look then return end -- already looking: the count starts again
+    self.wifi_look = function()
+        if self.closed or self.panel ~= "device" then
+            self.wifi_look = nil
+            return
+        end
+        self:syncWifi()
+        self.wifi_looks = self.wifi_looks - 1
+        if self.wifi_looks > 0 then
+            UIManager:scheduleIn(WIFI_LOOK_SECONDS, self.wifi_look)
+        else
+            self.wifi_look = nil
+        end
+    end
+    UIManager:scheduleIn(WIFI_LOOK_SECONDS, self.wifi_look)
+end
+
+function ReaderToolbar:onNetworkConnected() self:syncWifi() end
+function ReaderToolbar:onNetworkDisconnected() self:syncWifi() end
+
+-- Back from Android's Wi-Fi settings (or awake again): the connection may still be settling.
+function ReaderToolbar:onResume()
+    if self.closed or self.panel ~= "device" then return end
+    self:syncWifi()
+    self:followWifi()
 end
 
 function ReaderToolbar:build()
@@ -437,6 +497,10 @@ end
 function ReaderToolbar:close()
     if self.closed then return end
     self.closed = true
+    if self.wifi_look then
+        UIManager:unschedule(self.wifi_look)
+        self.wifi_look = nil
+    end
     UIManager:close(self, "ui", self.panel_rect)
     if self.on_close then self.on_close() end
 end

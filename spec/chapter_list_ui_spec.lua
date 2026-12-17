@@ -171,6 +171,34 @@ expect(returned_to_parent, "a successful download returns to the parent list")
 expect(catalog_view_data.chapters[1].status == "Cached",
     "a successful download refreshes cached chapter status")
 
+-- The 章节版 file open in the reader has a new version waiting with more chapters (a download
+-- joined them while it is read, airead.lib.range_files): they are downloaded and open from it,
+-- so both lists call them cached, as they do once the reader lets go of the file.
+local RangeFiles = require("airead.lib.range_files")
+local open_path = "/cache/range.epub"
+existing_files[open_path] = true
+local reading = { bookId = "book-1", book_id = "book-1", title = "Book",
+    cached_ranges = { { path = open_path, name = "range", uids = { "1", "2" } } },
+    cached_chapters = { ["1"] = open_path, ["2"] = open_path } }
+local grown = { first = 1, last = 4, name = "range", absorbs = {}, chapters = {} }
+for index = 1, 4 do grown.chapters[index] = { chapter = chapters[index], index = index } end
+RangeFiles.install(reading, "book-1", grown, { path = open_path, pending = open_path .. ".new" },
+    { is_open = function(path) return path == open_path end })
+shown = {}
+host:showChapterDownloadSelection(reading, chapters)
+local picker = shown[1]
+-- Rows 2..5 are chapters 1..4; row 7 (second page) is chapter 5.
+expect(picker.items[4].mandatory_func() == "Cached" and picker.items[5].mandatory_func() == "Cached",
+    "the picker: chapters of the waiting version are cached")
+expect(picker.items[7].mandatory_func() == "500 words", "the picker: a chapter not downloaded is not")
+persisted_books["book-1"] = reading
+host:showChapterList(reading)
+expect(catalog_view_data.chapters[3].status == "Cached" and catalog_view_data.chapters[4].status == "Cached",
+    "the chapter list: chapters of the waiting version are cached")
+expect(catalog_view_data.chapters[5].status == "500 words", "the chapter list: not the others")
+expect(reading.cached_chapters["3"] == nil, "the record itself waits for the reader")
+RangeFiles._reset()
+
 print(string.format(
     "chapter_list_ui_spec: %d checks, %d failure(s)", checks, failures))
 os.exit(failures == 0 and 0 or 1)

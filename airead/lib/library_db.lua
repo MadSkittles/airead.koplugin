@@ -287,10 +287,37 @@ function LibraryDB:getShelf()
     return ok and books or nil
 end
 
+-- Plugin-named fields that hold what WeRead says: the book's id, when its page was loaded, and
+-- the reading context (the chapter it was read in: a book opened again from the App opens there).
+local WEREAD_FIELDS = { book_id = true, detail_updated_at = true,
+    chapter_uid = true, chapter_idx = true, chapter_offset = true }
+-- Fields without an underscore that hold this device's state: the catalog (in its own table),
+-- Web Reader session values and this device's figures on the App's shelf.
+local DEVICE_FIELDS = { chapters = true, psvts = true, pclts = true, token = true,
+    localPercent = true, localReadTime = true }
+
+--- What the library keeps of a book record: what WeRead says about the book (its fields are
+--- camelCase: the shelf's and the book page's) and the reading context, to browse it offline.
+--- Never this device's state of the book (the plugin's snake_case fields and DEVICE_FIELDS: its
+--- downloaded files, where it was left here, what waits to be synced, sessions), which the record
+--- holds. Whole records kept here filled a record opened from the App again with what it had
+--- dropped since: a book whose downloads were cleared got its deleted files and old positions back.
+function LibraryDB.book_details(book)
+    local details = {}
+    if type(book) ~= "table" then return details end
+    for key, value in pairs(book) do
+        if type(key) == "string" and (WEREAD_FIELDS[key]
+                or (not key:find("_", 1, true) and not DEVICE_FIELDS[key])) then
+            details[key] = value
+        end
+    end
+    return details
+end
+
 function LibraryDB:putBook(book)
     if type(book) ~= "table" then return false end
     local book_id = book.book_id or book.bookId
-    local payload = encode(book)
+    local payload = encode(LibraryDB.book_details(book))
     if not book_id or not payload then return false end
     local db = self:open()
     if not db then return false end
@@ -327,7 +354,8 @@ function LibraryDB:getBook(book_id)
     end)
     close_statement(stmt)
     pcall(function() db:close() end)
-    return ok and result or nil
+    -- Rows written by older versions hold whole records: what WeRead says only.
+    return ok and result and LibraryDB.book_details(result) or nil
 end
 
 function LibraryDB:putChapters(book_id, chapters)

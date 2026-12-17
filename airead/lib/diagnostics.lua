@@ -18,6 +18,8 @@ local FIELDS = {
     version = true, koreader = true, device = true, memory_kb = true,
     -- Progress checks: what started one, how many tries, both positions as percents.
     trigger = true, attempt = true, local_percent = true, remote_percent = true,
+    -- A book opened to go on reading at another page: where this device had left it.
+    left_percent = true,
     -- Online checks and the tasks that waited on them (background: decided without a lookup on
     -- KOReader's thread); WeChat article lists.
     task = true, show_wx = true, fields = true, more = true, background = true,
